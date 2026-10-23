@@ -1,0 +1,271 @@
+package net.mapple.auth.database;
+
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+import net.mapple.auth.MappleAuth;
+import org.bukkit.configuration.file.FileConfiguration;
+
+import java.io.File;
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.logging.Level;
+
+public class DatabaseManager {
+
+    private final MappleAuth plugin;
+    private DatabaseType databaseType = DatabaseType.SQLITE;
+    private HikariDataSource dataSource;
+
+    public DatabaseManager(MappleAuth plugin) {
+        this.plugin = plugin;
+    }
+
+    public void initialize() {
+        FileConfiguration config = plugin.getConfig();
+        String typeString = config.getString("database.type", "SQLITE");
+        this.databaseType = DatabaseType.fromString(typeString);
+
+        plugin.getLogger().info("Initializing database with storage type: " + databaseType);
+
+        HikariConfig hikariConfig = new HikariConfig();
+
+        switch (databaseType) {
+            case MYSQL -> {
+                String host = config.getString("database.mysql.host", "localhost");
+                int port = config.getInt("database.mysql.port", 3306);
+                String database = config.getString("database.mysql.database", "mappledata");
+                String username = config.getString("database.mysql.username", "mappledata_user");
+                String password = config.getString("database.mysql.password", "");
+                boolean useSsl = config.getBoolean("database.mysql.use-ssl", false);
+
+                int maxPool = config.getInt("database.mysql.pool.maximum-pool-size", 10);
+                int minIdle = config.getInt("database.mysql.pool.minimum-idle", 2);
+                long connTimeout = config.getLong("database.mysql.pool.connection-timeout-ms", 10000L);
+                long idleTimeout = config.getLong("database.mysql.pool.idle-timeout-ms", 600000L);
+                long maxLifetime = config.getLong("database.mysql.pool.max-lifetime-ms", 1800000L);
+
+                hikariConfig.setDriverClassName("com.mysql.cj.jdbc.Driver");
+                String jdbcUrl = String.format(
+                    "jdbc:mysql://%s:%d/%s?useSSL=%s&allowPublicKeyRetrieval=true&serverTimezone=UTC&characterEncoding=utf8&autoReconnect=true",
+                    host, port, database, useSsl
+                );
+                hikariConfig.setJdbcUrl(jdbcUrl);
+                hikariConfig.setUsername(username);
+                hikariConfig.setPassword(password);
+                hikariConfig.setMaximumPoolSize(maxPool);
+                hikariConfig.setMinimumIdle(minIdle);
+                hikariConfig.setConnectionTimeout(connTimeout);
+                hikariConfig.setIdleTimeout(idleTimeout);
+                hikariConfig.setMaxLifetime(maxLifetime);
+                hikariConfig.setPoolName("MappleAuth-MySQLPool");
+
+                hikariConfig.addDataSourceProperty("cachePrepStmts", "true");
+                hikariConfig.addDataSourceProperty("prepStmtCacheSize", "250");
+                hikariConfig.addDataSourceProperty("prepStmtCacheSqlLimit", "2048");
+                hikariConfig.addDataSourceProperty("useServerPrepStmts", "true");
+            }
+            case SQLITE -> {
+                if (!plugin.getDataFolder().exists()) {
+                    plugin.getDataFolder().mkdirs();
+                }
+
+                String fileName = config.getString("database.sqlite.file", "database.db");
+                File dbFile = new File(plugin.getDataFolder(), fileName);
+
+                hikariConfig.setDriverClassName("org.sqlite.JDBC");
+                hikariConfig.setJdbcUrl("jdbc:sqlite:" + dbFile.getAbsolutePath());
+                hikariConfig.setMaximumPoolSize(1); // SQLite is single-writer file-based
+                hikariConfig.setConnectionTestQuery("SELECT 1");
+                hikariConfig.setPoolName("MappleAuth-SQLitePool");
+            }
+        }
+
+        this.dataSource = new HikariDataSource(hikariConfig);
+        createTables();
+    }
+
+    private void createTables() {
+        if (databaseType == DatabaseType.MYSQL) {
+            createMySQLTables();
+        } else {
+            createSQLiteTables();
+        }
+    }
+
+    private void createMySQLTables() {
+        String createAuthUsersTable = """
+            CREATE TABLE IF NOT EXISTS auth_users (
+                uuid VARCHAR(36) NOT NULL PRIMARY KEY,
+                username VARCHAR(16) NOT NULL,
+                account_type VARCHAR(10) NOT NULL,
+                password_hash VARCHAR(255) DEFAULT NULL,
+                is_official_locked TINYINT DEFAULT 0,
+                bedrock_xuid VARCHAR(32) DEFAULT NULL,
+                session_expiry TIMESTAMP NULL DEFAULT NULL,
+                first_login TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                last_login TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                last_ip VARCHAR(45),
+                tos_accepted INT DEFAULT 0
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+            """;
+
+        String createMojangCacheTable = """
+            CREATE TABLE IF NOT EXISTS mojang_cache (
+                username VARCHAR(16) NOT NULL PRIMARY KEY,
+                is_premium INT NOT NULL,
+                mojang_uuid VARCHAR(36),
+                cached_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+            """;
+
+        String createBedrockLinksTable = """
+            CREATE TABLE IF NOT EXISTS auth_bedrock_links (
+                id INT AUTO_INCREMENT PRIMARY KEY,
+                java_uuid VARCHAR(36) NOT NULL,
+                bedrock_xuid VARCHAR(32) NOT NULL UNIQUE,
+                bedrock_name VARCHAR(32) NOT NULL,
+                linked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                INDEX idx_java_uuid (java_uuid),
+                INDEX idx_bedrock_xuid (bedrock_xuid)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+            """;
+
+        String createSyncTokensTable = """
+            CREATE TABLE IF NOT EXISTS auth_sync_tokens (
+                token VARCHAR(6) NOT NULL PRIMARY KEY,
+                initiator_uuid VARCHAR(36) NOT NULL,
+                initiator_type VARCHAR(10) NOT NULL,
+                expires_at BIGINT NOT NULL
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+            """;
+
+        try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
+            stmt.execute(createAuthUsersTable);
+            stmt.execute(createMojangCacheTable);
+            stmt.execute(createBedrockLinksTable);
+            stmt.execute(createSyncTokensTable);
+
+            // Indexes
+            executeIgnore(stmt, "CREATE INDEX idx_auth_username ON auth_users(username);");
+            executeIgnore(stmt, "CREATE INDEX idx_auth_xuid ON auth_users(bedrock_xuid);");
+
+            // Column migrations for existing tables
+            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN password_hash VARCHAR(255) DEFAULT NULL;");
+            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN is_official_locked TINYINT DEFAULT 0;");
+            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN bedrock_xuid VARCHAR(32) DEFAULT NULL;");
+            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN session_expiry TIMESTAMP NULL DEFAULT NULL;");
+            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN tos_accepted INT DEFAULT 0;");
+
+            plugin.getLogger().info("MySQL database tables & migrations initialized successfully.");
+        } catch (SQLException e) {
+            plugin.getLogger().log(Level.SEVERE, "Failed to create MySQL database tables!", e);
+        }
+    }
+
+    private void createSQLiteTables() {
+        String createAuthUsersTable = """
+            CREATE TABLE IF NOT EXISTS auth_users (
+                uuid VARCHAR(36) PRIMARY KEY,
+                username VARCHAR(16) NOT NULL,
+                account_type VARCHAR(10) NOT NULL,
+                password_hash VARCHAR(255) DEFAULT NULL,
+                is_official_locked INTEGER DEFAULT 0,
+                bedrock_xuid VARCHAR(32) DEFAULT NULL,
+                session_expiry TIMESTAMP NULL DEFAULT NULL,
+                first_login TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                last_login TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                last_ip VARCHAR(45),
+                tos_accepted INTEGER DEFAULT 0
+            );
+            """;
+
+        String createIndexUsername = """
+            CREATE INDEX IF NOT EXISTS idx_auth_username ON auth_users(username);
+            """;
+
+        String createIndexXuid = """
+            CREATE INDEX IF NOT EXISTS idx_auth_xuid ON auth_users(bedrock_xuid);
+            """;
+
+        String createMojangCacheTable = """
+            CREATE TABLE IF NOT EXISTS mojang_cache (
+                username VARCHAR(16) PRIMARY KEY,
+                is_premium INTEGER NOT NULL,
+                mojang_uuid VARCHAR(36),
+                cached_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            """;
+
+        String createBedrockLinksTable = """
+            CREATE TABLE IF NOT EXISTS auth_bedrock_links (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                java_uuid VARCHAR(36) NOT NULL,
+                bedrock_xuid VARCHAR(32) NOT NULL UNIQUE,
+                bedrock_name VARCHAR(32) NOT NULL,
+                linked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            );
+            """;
+
+        String createSyncTokensTable = """
+            CREATE TABLE IF NOT EXISTS auth_sync_tokens (
+                token VARCHAR(6) PRIMARY KEY,
+                initiator_uuid VARCHAR(36) NOT NULL,
+                initiator_type VARCHAR(10) NOT NULL,
+                expires_at BIGINT NOT NULL
+            );
+            """;
+
+        try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
+            stmt.execute(createAuthUsersTable);
+            stmt.execute(createMojangCacheTable);
+            stmt.execute(createBedrockLinksTable);
+            stmt.execute(createSyncTokensTable);
+
+            // Column migrations for existing SQLite setups (must run before creating index on new columns)
+            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN password_hash VARCHAR(255) DEFAULT NULL;");
+            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN is_official_locked INTEGER DEFAULT 0;");
+            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN bedrock_xuid VARCHAR(32) DEFAULT NULL;");
+            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN session_expiry TIMESTAMP NULL DEFAULT NULL;");
+            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN tos_accepted INTEGER DEFAULT 0;");
+
+            // Indexes
+            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_auth_username ON auth_users(username);");
+            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_auth_xuid ON auth_users(bedrock_xuid);");
+
+            plugin.getLogger().info("SQLite database tables & migrations initialized successfully.");
+        } catch (SQLException e) {
+            plugin.getLogger().log(Level.SEVERE, "Failed to create SQLite database tables!", e);
+        }
+    }
+
+    private void executeIgnore(Statement stmt, String sql) {
+        try {
+            stmt.execute(sql);
+        } catch (SQLException ignored) {
+            // Kolom atau indeks sudah ada
+        }
+    }
+
+    public Connection getConnection() throws SQLException {
+        if (dataSource == null || dataSource.isClosed()) {
+            throw new SQLException("DataSource is closed or not initialized!");
+        }
+        return dataSource.getConnection();
+    }
+
+    public DatabaseType getDatabaseType() {
+        return databaseType;
+    }
+
+    public boolean isMySQL() {
+        return databaseType == DatabaseType.MYSQL;
+    }
+
+    public void close() {
+        if (dataSource != null && !dataSource.isClosed()) {
+            dataSource.close();
+            plugin.getLogger().info("Database connection closed cleanly.");
+        }
+    }
+}
