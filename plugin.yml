@@ -1,0 +1,17 @@
+name: MappleAuth
+version: '1.0.0-SNAPSHOT'
+main: net.mapple.auth.MappleAuth
+api-version: '1.21'
+author: MappleMC Team
+description: Hybrid Authentication Engine (Crack & Premium) for Paper 1.21.1
+
+commands:
+  mappleauth:
+    description: Main administrative command for MappleAuth
+    permission: mappleauth.admin
+    usage: /mappleauth <info|reload>
+
+permissions:
+  mappleauth.admin:
+    description: Allows administrative control over MappleAuth
+    default: op

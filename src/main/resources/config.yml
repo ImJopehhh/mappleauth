@@ -1,0 +1,91 @@
+# ========================================================
+#            MappleAuth - Configuration File
+#       Hybrid Authentication for PaperMC 1.21.1
+# ========================================================
+
+database:
+  # Pilihan tipe database: SQLITE atau MYSQL
+  type: MYSQL
+
+  # Pengaturan koneksi MySQL (digunakan jika type: MYSQL)
+  mysql:
+    host: localhost
+    port: 3306
+    database: mappledata
+    username: mappledata_user
+    password: ""
+    use-ssl: false
+    pool:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout-ms: 10000
+      idle-timeout-ms: 600000
+      max-lifetime-ms: 1800000
+
+  # Pengaturan SQLite (digunakan jika type: SQLITE)
+  sqlite:
+    file: database.db
+
+settings:
+  # Berapa jam hasil pengecekan Mojang API disimpan di database lokal (L2 Cache)
+  mojang-cache-hours: 24
+
+  # Berapa lama Title autentikasi ditampilkan ke player saat masuk (dalam detik)
+  title-duration-seconds: 5
+
+  # ========================================================
+  # Pengaturan Bedrock & Floodgate
+  # ========================================================
+  bedrock:
+    # Prefix default username Bedrock dari Floodgate (contoh: .Budi)
+    prefix: "."
+
+  # ========================================================
+  # Pengaturan Autentikasi Cracked (Offline)
+  # ========================================================
+  cracked:
+    # Durasi sesi auto-login (maksimal jam pada IP yang persis sama)
+    session-duration-hours: 3
+
+    # Batas maksimal percobaan password salah sebelum IP dikunci 5 menit
+    max-failed-attempts: 5
+
+    # Batas waktu maksimal (detik) bagi pemain di limbo sebelum di-kick
+    timeout-seconds: 60
+
+  # ========================================================
+  # Kebijakan Akun Crack yang Menggunakan Username Official Mojang
+  # ========================================================
+  # allow-cracked-on-official-name:
+  #   - true  : Pemain crack diizinkan masuk sebagai CRACKED (Offline Mode).
+  #             Jika enable-tos-dialog aktif, mereka akan melihat Dialog ToS peringatan resiko data.
+  #   - false : Pemain crack yang memakai nama official akan langsung ditolak/ditendang (Strict Mode).
+  allow-cracked-on-official-name: true
+
+  # Tampilkan popup Paper Dialog API persetujuan ToS Resiko Data untuk pemain crack ber-username official
+  enable-tos-dialog: true
+
+  # Pesan kick jika launcher crack mencoba masuk dengan akun yang sudah di-lock sebagai Official
+  official-spoof-kick-message: "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline><gray>Akun <b><yellow>{player}</yellow></b> telah terverifikasi sebagai <gold><b>Akun Resmi Microsoft</b></gold>.</gray><newline><white>Silakan gunakan launcher Minecraft Original resmi untuk melanjutkan.</white>"
+
+messages:
+  timeout-kick: "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline><gray>Batas waktu autentikasi habis (60 detik).</gray><newline><white>Silakan hubungkan kembali dan login tepat waktu.</white>"
+
+  title:
+    official:
+      main: "<gradient:#f5af19:#e17055><bold>AUTHENTICATED</bold></gradient>"
+      sub: "<gray>Status: <gold><bold>OFFICIAL</bold></gold> <dark_gray>(Mojang Verified)</dark_gray></gray>"
+    bedrock:
+      main: "<gradient:#f5af19:#e17055><bold>MAPPLEAUTH</bold></gradient>"
+      sub: "<gray>Status: <green><bold>BEDROCK</bold></green> <dark_gray>(Xbox Live Verified)</dark_gray></gray>"
+    crack:
+      main: "<gradient:#f5af19:#e17055><bold>AUTHENTICATED</bold></gradient>"
+      sub: "<gray>Status: <yellow><bold>CRACK</bold></yellow> <dark_gray>(Offline Mode)</dark_gray></gray>"
+
+  dialog:
+    width: 340
+    button-width: 290
+    title: "<gradient:#f5af19:#e17055><b>MAPPLEMC</b></gradient> <dark_gray>•</dark_gray> <gold><b>Peringatan Akun Resmi</b></gold>"
+    checkbox: "<gold>Saya mengerti & menerima risiko kehilangan data jika akun diklaim pemilik asli.</gold>"
+    proceed-button: "<gradient:#f5af19:#e17055><b>✔ Saya Mengerti & Lanjutkan (Proceed)</b></gradient>"
+    disconnect-button: "<red><b>✕ Keluar dari Server (Disconnect)</b></red>"

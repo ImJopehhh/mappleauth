@@ -1,0 +1,58 @@
+name: MappleAuth
+version: '1.0.0-SNAPSHOT'
+main: net.mapple.auth.MappleAuth
+api-version: '1.21'
+author: MappleMC Team
+description: Hybrid Authentication Engine (Crack, Official & Bedrock SJB) for Paper 1.21.1
+depend: [ProtocolLib]
+softdepend: [floodgate]
+
+commands:
+  mappleauth:
+    description: Perintah otentikasi pemain MappleAuth
+    aliases: [mauth]
+    permission: mappleauth.use
+    usage: /mappleauth <login|register|logout|sync|changepw>
+
+  mappleauthadmin:
+    description: Perintah administrator MappleAuth
+    aliases: [mauthadmin, authadmin]
+    permission: mappleauth.admin
+    usage: /mappleauthadmin <info|setpassword|unregister|lock|unlock|forcelink|unlink|reload>
+
+  login:
+    description: Masuk ke akun MappleMC
+    aliases: [l]
+    permission: mappleauth.use
+    usage: /login <password>
+
+  register:
+    description: Mendaftar akun MappleMC
+    aliases: [reg]
+    permission: mappleauth.use
+    usage: /register <password> <confirmPassword>
+
+  logout:
+    description: Keluar dan mencabut sesi auto-login
+    permission: mappleauth.use
+    usage: /logout
+
+  sync:
+    description: Sinkronisasi akun Java-Bedrock Edition
+    permission: mappleauth.use
+    usage: /sync <token|targetJava>
+
+  changepw:
+    description: Mengubah kata sandi akun
+    aliases: [changepassword]
+    permission: mappleauth.use
+    usage: /changepw <oldPassword> <newPassword>
+
+permissions:
+  mappleauth.use:
+    description: Izin untuk menggunakan perintah dasar otentikasi pemain
+    default: true
+
+  mappleauth.admin:
+    description: Izin kontrol administrator MappleAuth
+    default: op
