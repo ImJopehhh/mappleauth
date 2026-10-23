@@ -42,26 +42,35 @@ public class PlayerJoinListener implements Listener {
                             plugin.getFloodgateService().isFloodgateId(uuid) ||
                             plugin.getFloodgateService().isBedrockUsername(username);
 
+        InetSocketAddress address = player.getAddress();
+        LoginSession session = (address != null && plugin.getProtocolListener() != null)
+                ? plugin.getProtocolListener().getSession(address) : null;
+
         if (isBedrock) {
+            if (address != null && plugin.getProtocolListener() != null) {
+                plugin.getProtocolListener().removeSession(address);
+            }
             handleBedrockJoin(player, ip);
             return;
         }
 
         // 2. JAVA OFFICIAL (Mojang Verified) Player Detection
-        InetSocketAddress address = player.getAddress();
-        LoginSession session = (address != null && plugin.getProtocolListener() != null)
-                ? plugin.getProtocolListener().getSession(address) : null;
-
         boolean isOfficialHandshake = (session != null && session.getAccountType() == AccountType.OFFICIAL);
         boolean isV4Uuid = (uuid.version() == 4);
 
         if (isOfficialHandshake || isV4Uuid) {
+            if (address != null && plugin.getProtocolListener() != null) {
+                plugin.getProtocolListener().removeSession(address);
+            }
             handleOfficialJoin(player, ip);
             return;
         }
 
         // 3. JAVA CRACKED Player Handling
         handleCrackedJoin(player, ip, session);
+        if (address != null && plugin.getProtocolListener() != null) {
+            plugin.getProtocolListener().removeSession(address);
+        }
     }
 
     private void handleBedrockJoin(Player player, String ip) {
@@ -109,33 +118,31 @@ public class PlayerJoinListener implements Listener {
     }
 
     private void handleCrackedJoin(Player player, String ip, LoginSession session) {
-        boolean isFlaggedCrackedUsingOfficial = (session != null && session.isFlaggedCrackedUsingOfficial());
+        boolean isFlagged = session != null && session.isFlaggedCrackedUsingOfficial();
 
-        plugin.getMojangService().isOfficialUsername(player.getName()).thenAccept(isOfficialName -> {
-            if (isOfficialName && plugin.getConfig().getBoolean("settings.enable-tos-dialog", true)) {
-                plugin.getAuthRepository().isTosAccepted(player.getUniqueId()).thenAccept(isAccepted -> {
-                    if (!isAccepted || isFlaggedCrackedUsingOfficial) {
-                        plugin.getServer().getScheduler().runTask(plugin, () -> {
-                            plugin.getDialogRenderer().showTosWarningDialog(player);
-                        });
-                    }
-                });
-            }
+        if (isFlagged && plugin.getConfig().getBoolean("settings.enable-tos-dialog", true)) {
+            plugin.getAuthRepository().isTosAccepted(player.getUniqueId()).thenAccept(isAccepted -> {
+                if (!isAccepted) {
+                    plugin.getServer().getScheduler().runTask(plugin, () -> {
+                        plugin.getDialogRenderer().showTosWarningDialog(player);
+                    });
+                }
+            });
+        }
 
-            // Cek status registrasi dan sesi auto-login (3 jam pada IP yang sama)
-            plugin.getAuthRepository().findByUuid(player.getUniqueId()).thenAccept(optPlayer -> {
-                boolean hasActiveSession = optPlayer.isPresent() && optPlayer.get().isSessionActive(ip);
+        // Cek status registrasi dan sesi auto-login (3 jam pada IP yang sama)
+        plugin.getAuthRepository().findByUuid(player.getUniqueId()).thenAccept(optPlayer -> {
+            boolean hasActiveSession = optPlayer.isPresent() && optPlayer.get().isSessionActive(ip);
 
-                plugin.getServer().getScheduler().runTask(plugin, () -> {
-                    if (hasActiveSession) {
-                        // Auto-login aktif!
-                        showSessionRestoredWelcome(player);
-                    } else {
-                        // Masukkan ke limbo (freeze + godmode + blind)
-                        boolean isRegistered = optPlayer.isPresent() && optPlayer.get().isRegistered();
-                        plugin.getLimboManager().putInLimbo(player, isRegistered);
-                    }
-                });
+            plugin.getServer().getScheduler().runTask(plugin, () -> {
+                if (hasActiveSession) {
+                    // Auto-login aktif!
+                    showSessionRestoredWelcome(player);
+                } else {
+                    // Masukkan ke limbo (freeze + godmode + blind)
+                    boolean isRegistered = optPlayer.isPresent() && optPlayer.get().isRegistered();
+                    plugin.getLimboManager().putInLimbo(player, isRegistered);
+                }
             });
         });
     }
@@ -219,6 +226,9 @@ public class PlayerJoinListener implements Listener {
         Player player = event.getPlayer();
         plugin.getDialogRenderer().removePending(player.getUniqueId());
         plugin.getLimboManager().cleanup(player.getUniqueId());
+        if (plugin.getProtocolListener() != null && player.getAddress() != null) {
+            plugin.getProtocolListener().removeSession(player.getAddress());
+        }
     }
 
     private String getPlayerIp(Player player) {

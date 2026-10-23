@@ -217,6 +217,10 @@ public class DatabaseManager {
             """;
 
         try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
+            // Enable WAL mode & normal synchronous for high-concurrency non-blocking reads/writes
+            executeIgnore(stmt, "PRAGMA journal_mode = WAL;");
+            executeIgnore(stmt, "PRAGMA synchronous = NORMAL;");
+
             stmt.execute(createAuthUsersTable);
             stmt.execute(createMojangCacheTable);
             stmt.execute(createBedrockLinksTable);
