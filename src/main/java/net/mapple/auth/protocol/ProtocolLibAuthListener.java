@@ -10,6 +10,7 @@ import com.comphenix.protocol.injector.temporary.TemporaryPlayerFactory;
 import com.comphenix.protocol.reflect.FuzzyReflection;
 import com.comphenix.protocol.reflect.accessors.Accessors;
 import com.comphenix.protocol.reflect.accessors.FieldAccessor;
+import com.comphenix.protocol.reflect.accessors.MethodAccessor;
 import com.comphenix.protocol.wrappers.WrappedChatComponent;
 import net.mapple.auth.MappleAuth;
 import net.mapple.auth.model.AccountType;
@@ -41,19 +42,30 @@ public class ProtocolLibAuthListener extends PacketAdapter {
     private final MappleAuth plugin;
     private final Map<InetSocketAddress, LoginSession> sessions = new ConcurrentHashMap<>();
 
+    // Cached Reflection Objects
+    private static MethodAccessor INJECTOR_METHOD_ACCESSOR;
+    private static FieldAccessor NETWORK_MANAGER_FIELD_ACCESSOR;
+    private static volatile Field CACHED_CHANNEL_FIELD;
+    private static volatile Method CACHED_CIPHER_METHOD;
+    private static volatile Method CACHED_SECRET_KEY_METHOD;
+    private static volatile Field CACHED_SPOOFED_UUID_FIELD;
+    private static volatile Field CACHED_SPOOFED_PROFILE_FIELD;
+    private static volatile Class<?> CACHED_PROPERTY_CLASS;
+    private static volatile java.lang.reflect.Constructor<?> CACHED_PROP_CONST_3;
+    private static volatile java.lang.reflect.Constructor<?> CACHED_PROP_CONST_2;
+
     public ProtocolLibAuthListener(MappleAuth plugin) {
         super(params()
                 .plugin(plugin)
                 .types(START, ENCRYPTION_BEGIN)
                 .optionAsync());
         this.plugin = plugin;
-    }
 
-    public static void register(MappleAuth plugin) {
-        ProtocolLibrary.getProtocolManager()
-                .getAsynchronousManager()
-                .registerAsyncHandler(new ProtocolLibAuthListener(plugin))
-                .start();
+        // Periodic TTL cleanup: buang sesi handshake basi (> 5 menit) untuk mencegah memory leak
+        plugin.getServer().getScheduler().runTaskTimerAsynchronously(plugin, () -> {
+            long maxAge = 5 * 60 * 1000L;
+            sessions.entrySet().removeIf(entry -> entry.getValue().isExpired(maxAge));
+        }, 1200L, 1200L);
     }
 
     @Override
@@ -80,12 +92,10 @@ public class ProtocolLibAuthListener extends PacketAdapter {
         }
 
         InetSocketAddress address = player.getAddress();
-
         UUID clientUuid = packet.getUUIDs().readSafely(0);
 
         boolean isBedrock = plugin.getFloodgateService().isBedrockUsername(username)
                 || plugin.getFloodgateService().isFloodgateId(clientUuid)
-                || plugin.getFloodgateService().isBedrockAddress(address)
                 || isFloodgateChannel(player);
 
         if (isBedrock) {
@@ -115,16 +125,14 @@ public class ProtocolLibAuthListener extends PacketAdapter {
         // Tahan paket di processing pipeline ProtocolLib
         packetEvent.getAsyncMarker().incrementProcessingDelay();
 
-        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+        // Query non-blocking database lokal
+        plugin.getAuthRepository().findByUsername(username).thenAcceptAsync(optDbPlayer -> {
             try {
-                // Cek apakah akun sudah terdaftar dan di-lock sebagai Official di database lokal
-                java.util.Optional<AuthPlayer> optDbPlayer = plugin.getAuthRepository().findByUsername(username).join();
                 boolean isLockedOfficial = optDbPlayer.isPresent() && optDbPlayer.get().isOfficialLocked();
 
                 if (isLockedOfficial) {
                     boolean isClientClaimingOnline = (clientUuid != null && clientUuid.version() == 4);
                     if (!isClientClaimingOnline) {
-                        // Tolak secara sopan launcher crack yang mencoba membajak akun resmi yang telah terkunci
                         plugin.getLogger().warning("[MappleAuth] Blocked cracked client trying to join locked official account: " + username);
                         String kickMsg = plugin.getConfig().getString("settings.official-spoof-kick-message",
                                 "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
@@ -134,10 +142,11 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                         synchronized (packetEvent.getAsyncMarker().getProcessingLock()) {
                             packetEvent.setCancelled(true);
                         }
+                        ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
                         return;
                     }
 
-                    // FAST-PATH: Akun resmi terdaftar, langsung kirim Encryption Request tanpa query Mojang UUID API lagi!
+                    // FAST-PATH: Akun resmi terdaftar, langsung kirim Encryption Request
                     byte[] verifyToken = EncryptionUtil.generateVerifyToken();
                     LoginSession session = new LoginSession(username);
                     session.setVerifyToken(verifyToken);
@@ -156,78 +165,74 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                     synchronized (packetEvent.getAsyncMarker().getProcessingLock()) {
                         packetEvent.setCancelled(true);
                     }
+                    ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
                     return;
                 }
 
-                java.util.Optional<UUID> optMojangUuid = plugin.getMojangService().getMojangUuid(username).join();
+                // Query non-blocking Mojang API jika belum di-lock
+                plugin.getMojangService().getOfficialUuid(username).thenAcceptAsync(optMojangUuid -> {
+                    try {
+                        if (optMojangUuid.isPresent()) {
+                            UUID mojangUuid = optMojangUuid.get();
+                            boolean isClientClaimingOnline = (clientUuid != null && (clientUuid.equals(mojangUuid) || clientUuid.version() == 4));
 
-                if (optMojangUuid.isPresent()) {
-                    UUID mojangUuid = optMojangUuid.get();
-                    // Cek apakah launcher ini mengklaim online resmi (Official Microsoft Launcher):
-                    // Launcher resmi 1.20.2+ mengirimkan official mojangUuid (v4).
-                    // Launcher crack mengirimkan offline UUID (v3) atau null.
-                    boolean isClientClaimingOnline = (clientUuid != null && (clientUuid.equals(mojangUuid) || clientUuid.version() == 4));
+                            if (isClientClaimingOnline) {
+                                byte[] verifyToken = EncryptionUtil.generateVerifyToken();
+                                LoginSession session = new LoginSession(username);
+                                session.setVerifyToken(verifyToken);
+                                session.setOfficialCandidate(true);
+                                sessions.put(address, session);
 
-                    if (isClientClaimingOnline) {
-                        // CALON AKUN OFFICIAL (Official Launcher): Kirim Encryption Request resmi
-                        byte[] verifyToken = EncryptionUtil.generateVerifyToken();
-                        LoginSession session = new LoginSession(username);
-                        session.setVerifyToken(verifyToken);
-                        session.setOfficialCandidate(true);
-                        sessions.put(address, session);
+                                PacketContainer encRequest = new PacketContainer(PacketType.Login.Server.ENCRYPTION_BEGIN);
+                                encRequest.getStrings().write(0, "");
+                                encRequest.getByteArrays().write(0, EncryptionUtil.getPublicKey().getEncoded());
+                                encRequest.getByteArrays().write(1, verifyToken);
+                                encRequest.getBooleans().writeSafely(0, true);
 
-                        PacketContainer encRequest = new PacketContainer(PacketType.Login.Server.ENCRYPTION_BEGIN);
-                        encRequest.getStrings().write(0, "");
-                        encRequest.getByteArrays().write(0, EncryptionUtil.getPublicKey().getEncoded());
-                        encRequest.getByteArrays().write(1, verifyToken);
-                        encRequest.getBooleans().writeSafely(0, true);
+                                ProtocolLibrary.getProtocolManager().sendServerPacket(player, encRequest);
+                                plugin.getLogger().info("[MappleAuth] " + username + " (Official Launcher) is OFFICIAL candidate. Sent Mojang Encryption Request.");
 
-                        ProtocolLibrary.getProtocolManager().sendServerPacket(player, encRequest);
-                        plugin.getLogger().info("[MappleAuth] " + username + " (Official Launcher) is OFFICIAL candidate. Sent Mojang Encryption Request.");
+                                synchronized (packetEvent.getAsyncMarker().getProcessingLock()) {
+                                    packetEvent.setCancelled(true);
+                                }
+                            } else {
+                                boolean allowCracked = plugin.getConfig().getBoolean("settings.allow-cracked-on-official-name",
+                                        plugin.getConfig().getBoolean("settings.allow-cracked-on-premium-name", true));
+                                if (allowCracked) {
+                                    LoginSession session = new LoginSession(username);
+                                    session.setAccountType(AccountType.CRACK);
+                                    session.setAuthenticated(true);
+                                    session.setFlaggedCrackedUsingOfficial(true);
+                                    sessions.put(address, session);
 
-                        synchronized (packetEvent.getAsyncMarker().getProcessingLock()) {
-                            packetEvent.setCancelled(true);
-                        }
-                    } else {
-                        boolean allowCracked = plugin.getConfig().getBoolean("settings.allow-cracked-on-official-name",
-                                plugin.getConfig().getBoolean("settings.allow-cracked-on-premium-name", true));
-                        if (allowCracked) {
-                            // PEMAIN CRACK MENGGUNAKAN NAMA RESMI MOJANG (Misal: ElestialNdut di TLauncher):
-                            // Izinkan masuk sebagai CRACKED (Offline Mode), tandai untuk ToS Dialog saat join!
+                                    plugin.getLogger().warning("[MappleAuth] " + username + " detected as CRACK launcher using an OFFICIAL username! Proceeding with offline login + ToS Dialog.");
+                                } else {
+                                    plugin.getLogger().warning("[MappleAuth] " + username + " blocked: strict anti-spoofing enabled in config.yml.");
+                                    String kickMsg = plugin.getConfig().getString("settings.official-spoof-kick-message",
+                                            "Akun ini terdaftar sebagai Akun Official Mojang / Microsoft.\nHarap gunakan launcher resmi atau ganti nama Anda.");
+                                    kickPlayer(player, kickMsg);
+                                    synchronized (packetEvent.getAsyncMarker().getProcessingLock()) {
+                                        packetEvent.setCancelled(true);
+                                    }
+                                }
+                            }
+                        } else {
                             LoginSession session = new LoginSession(username);
                             session.setAccountType(AccountType.CRACK);
                             session.setAuthenticated(true);
-                            session.setFlaggedCrackedUsingOfficial(true);
+                            session.setFlaggedCrackedUsingOfficial(false);
                             sessions.put(address, session);
 
-                            plugin.getLogger().warning("[MappleAuth] " + username + " detected as CRACK launcher using an OFFICIAL username! Proceeding with offline login + ToS Dialog.");
-                            // Biarkan paket START diteruskan ke Paper normal
-                        } else {
-                            // STRICT ANTI-SPOOFING MODE: Tolak launcher crack yang menggunakan nama official
-                            plugin.getLogger().warning("[MappleAuth] " + username + " blocked: strict anti-spoofing enabled in config.yml.");
-                            String kickMsg = plugin.getConfig().getString("settings.official-spoof-kick-message",
-                                    plugin.getConfig().getString("settings.premium-spoof-kick-message",
-                                            "Akun ini terdaftar sebagai Akun Official Mojang / Microsoft.\nHarap gunakan launcher resmi atau ganti nama Anda."));
-                            kickPlayer(player, kickMsg);
-                            synchronized (packetEvent.getAsyncMarker().getProcessingLock()) {
-                                packetEvent.setCancelled(true);
-                            }
+                            plugin.getLogger().info("[MappleAuth] " + username + " is OFFLINE account. Proceeding with cracked login.");
                         }
+                    } catch (Exception e) {
+                        plugin.getLogger().log(Level.SEVERE, "Error checking Mojang UUID for " + username, e);
+                    } finally {
+                        ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
                     }
-                } else {
-                    // PEMAIN CRACK / OFFLINE MURNI (Username belum terdaftar di Mojang):
-                    LoginSession session = new LoginSession(username);
-                    session.setAccountType(AccountType.CRACK);
-                    session.setAuthenticated(true);
-                    session.setFlaggedCrackedUsingOfficial(false);
-                    sessions.put(address, session);
-
-                    plugin.getLogger().info("[MappleAuth] " + username + " is OFFLINE account. Proceeding with cracked login.");
-                    // Biarkan paket START diteruskan ke Paper normal
-                }
+                });
             } catch (Exception e) {
-                plugin.getLogger().log(Level.SEVERE, "Error checking username " + username, e);
-            } finally {
+                plugin.getLogger().log(Level.SEVERE, "Error checking username in database: " + username, e);
                 ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
             }
         });
@@ -242,7 +247,7 @@ public class ProtocolLibAuthListener extends PacketAdapter {
             packetEvent.setCancelled(true);
         }
 
-        if (session == null || !session.isPremiumCandidate()) {
+        if (session == null || !session.isOfficialCandidate()) {
             kickPlayer(player, "Sesi otentikasi tidak valid.");
             ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
             return;
@@ -261,6 +266,7 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                 if (!Arrays.equals(session.getVerifyToken(), decryptedToken)) {
                     plugin.getLogger().warning("[MappleAuth] Token mismatch for " + session.getUsername());
                     kickPlayer(player, "Verifikasi token handshake gagal (Token Mismatch).");
+                    ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
                     return;
                 }
 
@@ -268,12 +274,13 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                 byte[] sharedSecret = EncryptionUtil.decryptRsa(encryptedSecret);
                 SecretKey loginKey = new SecretKeySpec(sharedSecret, "AES");
 
-                // 3. Aktifkan enkripsi AES/CFB8 di socket Netty Paper DULU!
+                // 3. Aktifkan enkripsi AES/CFB8 di socket Netty Paper
                 Object networkManager = getNetworkManager(player);
                 if (networkManager != null) {
                     boolean encOk = enableEncryption(networkManager, loginKey);
                     if (!encOk) {
                         kickPlayer(player, "Gagal mengaktifkan enkripsi jaringan Minecraft.");
+                        ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
                         return;
                     }
                 }
@@ -281,53 +288,53 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                 // 4. Hitung Minecraft SHA-1 server hash
                 String serverHash = EncryptionUtil.computeServerHash("", sharedSecret, EncryptionUtil.getPublicKey());
 
-                // 5. Verifikasi session ke Mojang Session Server (hasJoined)
+                // 5. Verifikasi session ke Mojang Session Server secara non-blocking
                 String ip = address.getAddress().getHostAddress();
-                MojangService.SessionResult result = plugin.getMojangService().verifySession(session.getUsername(), serverHash, ip).join();
+                plugin.getMojangService().verifySession(session.getUsername(), serverHash, ip).thenAcceptAsync(result -> {
+                    try {
+                        if (result.verified() && result.onlineUuid() != null) {
+                            session.setAuthenticated(true);
+                            session.setAccountType(AccountType.OFFICIAL);
+                            session.setOnlineUuid(result.onlineUuid());
+                            session.setExactName(result.exactName());
 
-                if (result.verified() && result.onlineUuid() != null) {
-                    // TERBUKTI PEMAIN OFFICIAL RESMI!
-                    session.setAuthenticated(true);
-                    session.setAccountType(AccountType.OFFICIAL);
-                    session.setOnlineUuid(result.onlineUuid());
-                    session.setExactName(result.exactName());
+                            plugin.getLogger().info("[MappleAuth] " + session.getUsername() + " SUCCESS Mojang verification! Assigning Online UUID: " + result.onlineUuid());
 
-                    plugin.getLogger().info("[MappleAuth] " + session.getUsername() + " SUCCESS Mojang verification! Assigning Online UUID: " + result.onlineUuid());
+                            if (networkManager != null) {
+                                setSpoofedData(networkManager, result.onlineUuid(), result.texturesValue(), result.texturesSignature());
+                            }
 
-                    // Injeksi spoofedUUID dan spoofedProfile ke Paper Connection
-                    if (networkManager != null) {
-                        setSpoofedData(networkManager, result.onlineUuid(), result.texturesValue(), result.texturesSignature());
+                            plugin.getAuthRepository().saveOrUpdate(new AuthPlayer(
+                                    result.onlineUuid(),
+                                    result.exactName() != null ? result.exactName() : session.getUsername(),
+                                    AccountType.OFFICIAL,
+                                    null,
+                                    true,
+                                    null,
+                                    null,
+                                    new Timestamp(System.currentTimeMillis()),
+                                    new Timestamp(System.currentTimeMillis()),
+                                    ip
+                            ));
+
+                            PacketContainer fakeStart = new PacketContainer(START);
+                            fakeStart.getStrings().write(0, result.exactName() != null ? result.exactName() : session.getUsername());
+                            fakeStart.getUUIDs().write(0, result.onlineUuid());
+                            ProtocolLibrary.getProtocolManager().receiveClientPacket(player, fakeStart, false);
+                        } else {
+                            plugin.getLogger().warning("[MappleAuth] SPOOFING DETECTED! " + session.getUsername() + " failed Mojang session verification.");
+                            kickPlayer(player, "Akun ini terdaftar sebagai Akun Official Mojang / Microsoft.\nHarap login menggunakan Minecraft Original resmi!");
+                        }
+                    } catch (Exception e) {
+                        plugin.getLogger().log(Level.SEVERE, "Error finalizing Mojang verification for " + session.getUsername(), e);
+                        kickPlayer(player, "Terjadi kesalahan saat memproses sesi Mojang.");
+                    } finally {
+                        ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
                     }
-
-                    // Catat ke Database
-                    // Catat ke Database dengan is_official_locked = 1
-                    plugin.getAuthRepository().saveOrUpdate(new AuthPlayer(
-                            result.onlineUuid(),
-                            result.exactName() != null ? result.exactName() : session.getUsername(),
-                            AccountType.OFFICIAL,
-                            null,
-                            true,
-                            null,
-                            null,
-                            new Timestamp(System.currentTimeMillis()),
-                            new Timestamp(System.currentTimeMillis()),
-                            ip
-                    ));
-
-                    // Kirim fake START packet dengan Online UUID asli agar Paper melanjutkan login sebagai Official
-                    PacketContainer fakeStart = new PacketContainer(START);
-                    fakeStart.getStrings().write(0, result.exactName() != null ? result.exactName() : session.getUsername());
-                    fakeStart.getUUIDs().write(0, result.onlineUuid());
-                    ProtocolLibrary.getProtocolManager().receiveClientPacket(player, fakeStart, false);
-                } else {
-                    // GAGAL VERIFIKASI (KASUS 1: CRACK MEMBAJAK NAMA OFFICIAL SEPERTI ElestialNdut)
-                    plugin.getLogger().warning("[MappleAuth] SPOOFING DETECTED! " + session.getUsername() + " failed Mojang session verification.");
-                    kickPlayer(player, "Akun ini terdaftar sebagai Akun Official Mojang / Microsoft.\nHarap login menggunakan Minecraft Original resmi!");
-                }
+                });
             } catch (Exception e) {
                 plugin.getLogger().log(Level.SEVERE, "Error verifying encryption response for " + session.getUsername(), e);
                 kickPlayer(player, "Terjadi kesalahan saat memverifikasi sesi Mojang.");
-            } finally {
                 ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
             }
         });
@@ -346,14 +353,19 @@ public class ProtocolLibAuthListener extends PacketAdapter {
 
     private Object getNetworkManager(Player player) {
         try {
-            Object injector = Accessors.getMethodAccessorOrNull(
-                    TemporaryPlayerFactory.class, "getInjectorFromPlayer", Player.class
-            ).invoke(null, player);
-
-            FieldAccessor accessor = Accessors.getFieldAccessorOrNull(
-                    NettyChannelInjector.class, "networkManager", Object.class
-            );
-            return accessor.get(injector);
+            if (INJECTOR_METHOD_ACCESSOR == null) {
+                INJECTOR_METHOD_ACCESSOR = Accessors.getMethodAccessorOrNull(
+                        TemporaryPlayerFactory.class, "getInjectorFromPlayer", Player.class
+                );
+            }
+            if (NETWORK_MANAGER_FIELD_ACCESSOR == null) {
+                NETWORK_MANAGER_FIELD_ACCESSOR = Accessors.getFieldAccessorOrNull(
+                        NettyChannelInjector.class, "networkManager", Object.class
+                );
+            }
+            if (INJECTOR_METHOD_ACCESSOR == null || NETWORK_MANAGER_FIELD_ACCESSOR == null) return null;
+            Object injector = INJECTOR_METHOD_ACCESSOR.invoke(null, player);
+            return NETWORK_MANAGER_FIELD_ACCESSOR.get(injector);
         } catch (Exception e) {
             plugin.getLogger().log(Level.WARNING, "Failed to get networkManager from player " + player, e);
             return null;
@@ -362,23 +374,27 @@ public class ProtocolLibAuthListener extends PacketAdapter {
 
     private boolean enableEncryption(Object networkManager, SecretKey loginKey) {
         try {
-            Method cipherMethod = null;
-            Method secretKeyMethod = null;
+            Method cipherMethod = CACHED_CIPHER_METHOD;
+            Method secretKeyMethod = CACHED_SECRET_KEY_METHOD;
 
-            Class<?> current = networkManager.getClass();
-            while (current != null && cipherMethod == null && secretKeyMethod == null) {
-                for (Method m : current.getDeclaredMethods()) {
-                    Class<?>[] params = m.getParameterTypes();
-                    if (params.length == 2 && params[0] == Cipher.class && params[1] == Cipher.class) {
-                        cipherMethod = m;
-                        cipherMethod.setAccessible(true);
-                        break;
-                    } else if (params.length == 1 && params[0] == SecretKey.class) {
-                        secretKeyMethod = m;
-                        secretKeyMethod.setAccessible(true);
+            if (cipherMethod == null && secretKeyMethod == null) {
+                Class<?> current = networkManager.getClass();
+                while (current != null && cipherMethod == null && secretKeyMethod == null) {
+                    for (Method m : current.getDeclaredMethods()) {
+                        Class<?>[] params = m.getParameterTypes();
+                        if (params.length == 2 && params[0] == Cipher.class && params[1] == Cipher.class) {
+                            cipherMethod = m;
+                            cipherMethod.setAccessible(true);
+                            CACHED_CIPHER_METHOD = cipherMethod;
+                            break;
+                        } else if (params.length == 1 && params[0] == SecretKey.class) {
+                            secretKeyMethod = m;
+                            secretKeyMethod.setAccessible(true);
+                            CACHED_SECRET_KEY_METHOD = secretKeyMethod;
+                        }
                     }
+                    current = current.getSuperclass();
                 }
-                current = current.getSuperclass();
             }
 
             if (cipherMethod != null) {
@@ -408,21 +424,22 @@ public class ProtocolLibAuthListener extends PacketAdapter {
     private void setSpoofedData(Object networkManager, UUID premiumUUID, String textureValue, String textureSignature) {
         if (networkManager == null || premiumUUID == null) return;
         try {
-            Field uuidField = null;
-            Class<?> clazz = networkManager.getClass();
-            while (clazz != null && uuidField == null) {
-                try {
-                    uuidField = clazz.getDeclaredField("spoofedUUID");
-                } catch (NoSuchFieldException ignored) {
-                    clazz = clazz.getSuperclass();
+            Field uuidField = CACHED_SPOOFED_UUID_FIELD;
+            if (uuidField == null) {
+                Class<?> clazz = networkManager.getClass();
+                while (clazz != null && uuidField == null) {
+                    try {
+                        uuidField = clazz.getDeclaredField("spoofedUUID");
+                        uuidField.setAccessible(true);
+                        CACHED_SPOOFED_UUID_FIELD = uuidField;
+                    } catch (NoSuchFieldException ignored) {
+                        clazz = clazz.getSuperclass();
+                    }
                 }
             }
             if (uuidField != null) {
-                uuidField.setAccessible(true);
                 uuidField.set(networkManager, premiumUUID);
                 plugin.getLogger().info("[MappleAuth] Successfully set spoofedUUID: " + premiumUUID);
-            } else {
-                plugin.getLogger().warning("[MappleAuth] Could not find field spoofedUUID on " + networkManager.getClass());
             }
         } catch (Exception e) {
             plugin.getLogger().log(Level.WARNING, "Failed to set spoofedUUID on networkManager", e);
@@ -430,27 +447,30 @@ public class ProtocolLibAuthListener extends PacketAdapter {
 
         if (textureValue != null) {
             try {
-                Field profileField = null;
-                Class<?> clazz = networkManager.getClass();
-                while (clazz != null && profileField == null) {
-                    try {
-                        profileField = clazz.getDeclaredField("spoofedProfile");
-                    } catch (NoSuchFieldException ignored) {
-                        clazz = clazz.getSuperclass();
+                Field profileField = CACHED_SPOOFED_PROFILE_FIELD;
+                if (profileField == null) {
+                    Class<?> clazz = networkManager.getClass();
+                    while (clazz != null && profileField == null) {
+                        try {
+                            profileField = clazz.getDeclaredField("spoofedProfile");
+                            profileField.setAccessible(true);
+                            CACHED_SPOOFED_PROFILE_FIELD = profileField;
+                        } catch (NoSuchFieldException ignored) {
+                            clazz = clazz.getSuperclass();
+                        }
                     }
                 }
                 if (profileField != null) {
-                    profileField.setAccessible(true);
-                    Class<?> propClass = Class.forName("com.mojang.authlib.properties.Property");
-                    Object prop;
-                    if (textureSignature != null) {
-                        prop = propClass.getConstructor(String.class, String.class, String.class)
-                                .newInstance("textures", textureValue, textureSignature);
-                    } else {
-                        prop = propClass.getConstructor(String.class, String.class)
-                                .newInstance("textures", textureValue);
+                    if (CACHED_PROPERTY_CLASS == null) {
+                        CACHED_PROPERTY_CLASS = Class.forName("com.mojang.authlib.properties.Property");
+                        CACHED_PROP_CONST_3 = CACHED_PROPERTY_CLASS.getConstructor(String.class, String.class, String.class);
+                        CACHED_PROP_CONST_2 = CACHED_PROPERTY_CLASS.getConstructor(String.class, String.class);
                     }
-                    Object array = java.lang.reflect.Array.newInstance(propClass, 1);
+                    Object prop = (textureSignature != null)
+                            ? CACHED_PROP_CONST_3.newInstance("textures", textureValue, textureSignature)
+                            : CACHED_PROP_CONST_2.newInstance("textures", textureValue);
+
+                    Object array = java.lang.reflect.Array.newInstance(CACHED_PROPERTY_CLASS, 1);
                     java.lang.reflect.Array.set(array, 0, prop);
                     profileField.set(networkManager, array);
                     plugin.getLogger().info("[MappleAuth] Successfully set spoofedProfile skin textures for " + premiumUUID);
@@ -465,21 +485,30 @@ public class ProtocolLibAuthListener extends PacketAdapter {
         return sessions.get(address);
     }
 
+    public void removeSession(InetSocketAddress address) {
+        if (address != null) {
+            sessions.remove(address);
+        }
+    }
+
     private boolean isFloodgateChannel(Player player) {
         Object networkManager = getNetworkManager(player);
         if (networkManager == null) return false;
         try {
-            Field channelField = null;
-            Class<?> clazz = networkManager.getClass();
-            while (clazz != null && channelField == null) {
-                try {
-                    channelField = clazz.getDeclaredField("channel");
-                } catch (NoSuchFieldException ignored) {
-                    clazz = clazz.getSuperclass();
+            Field channelField = CACHED_CHANNEL_FIELD;
+            if (channelField == null) {
+                Class<?> clazz = networkManager.getClass();
+                while (clazz != null && channelField == null) {
+                    try {
+                        channelField = clazz.getDeclaredField("channel");
+                        channelField.setAccessible(true);
+                        CACHED_CHANNEL_FIELD = channelField;
+                    } catch (NoSuchFieldException ignored) {
+                        clazz = clazz.getSuperclass();
+                    }
                 }
             }
             if (channelField != null) {
-                channelField.setAccessible(true);
                 io.netty.channel.Channel ch = (io.netty.channel.Channel) channelField.get(networkManager);
                 if (ch != null) {
                     for (String name : ch.pipeline().names()) {
@@ -494,4 +523,5 @@ public class ProtocolLibAuthListener extends PacketAdapter {
         return false;
     }
 }
+
 

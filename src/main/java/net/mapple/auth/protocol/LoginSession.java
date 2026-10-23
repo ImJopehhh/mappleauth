@@ -17,8 +17,19 @@ public class LoginSession {
     private String texturesSignature;
     private boolean flaggedCrackedUsingOfficial;
 
+    private final long creationTime;
+
     public LoginSession(String username) {
         this.username = username;
+        this.creationTime = System.currentTimeMillis();
+    }
+
+    public long getCreationTime() {
+        return creationTime;
+    }
+
+    public boolean isExpired(long maxAgeMillis) {
+        return (System.currentTimeMillis() - creationTime) > maxAgeMillis;
     }
 
     public boolean isFlaggedCrackedUsingOfficial() {
@@ -27,16 +38,6 @@ public class LoginSession {
 
     public void setFlaggedCrackedUsingOfficial(boolean flaggedCrackedUsingOfficial) {
         this.flaggedCrackedUsingOfficial = flaggedCrackedUsingOfficial;
-    }
-
-    @Deprecated
-    public boolean isFlaggedCrackedUsingPremium() {
-        return isFlaggedCrackedUsingOfficial();
-    }
-
-    @Deprecated
-    public void setFlaggedCrackedUsingPremium(boolean flagged) {
-        setFlaggedCrackedUsingOfficial(flagged);
     }
 
     public String getUsername() {
@@ -57,16 +58,6 @@ public class LoginSession {
 
     public void setOfficialCandidate(boolean officialCandidate) {
         this.officialCandidate = officialCandidate;
-    }
-
-    @Deprecated
-    public boolean isPremiumCandidate() {
-        return isOfficialCandidate();
-    }
-
-    @Deprecated
-    public void setPremiumCandidate(boolean candidate) {
-        setOfficialCandidate(candidate);
     }
 
     public boolean isAuthenticated() {
