@@ -43,6 +43,7 @@ public class PlayerJoinListener implements Listener {
         if (plugin.getBedrockSyncService().hasPendingSession(uuid)) {
             boolean valid = plugin.getBedrockSyncService().validatePendingHandshake(uuid, name);
             if (!valid) {
+                plugin.getBedrockSyncService().cancelPendingHandshake(uuid);
                 event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
                         miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
                                 "<red>Fatal Security Error: Linked identity verification failed during pre-login!</red>"));
@@ -68,6 +69,7 @@ public class PlayerJoinListener implements Listener {
 
         if (hasPendingSjb || (optLink.isPresent() && plugin.getFloodgateService().isBedrockPlayer(uuid))) {
             if (optLink.isEmpty()) {
+                if (plugin.getBedrockSyncService() != null) plugin.getBedrockSyncService().cancelPendingHandshake(uuid);
                 player.kick(miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
                         "<red>Fatal Security Error: SJB Link data missing!</red>"));
                 return;
@@ -76,6 +78,7 @@ public class PlayerJoinListener implements Listener {
 
             // Guard 1: Must be recognized by Floodgate engine!
             if (!plugin.getFloodgateService().isBedrockPlayer(uuid)) {
+                if (plugin.getBedrockSyncService() != null) plugin.getBedrockSyncService().cancelPendingHandshake(uuid);
                 plugin.getLogger().severe("[SJB Guard] Fatal security violation: " + username + " (" + uuid + ") failed Floodgate engine verification!");
                 player.kick(miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
                         "<red>FATAL SECURITY ERROR: Connection is not recognized by Floodgate engine!</red>"));
@@ -84,6 +87,7 @@ public class PlayerJoinListener implements Listener {
 
             // Guard 2: UUID must match linked Java UUID!
             if (!uuid.equals(link.javaUuid())) {
+                if (plugin.getBedrockSyncService() != null) plugin.getBedrockSyncService().cancelPendingHandshake(uuid);
                 plugin.getLogger().severe("[SJB Guard] Fatal security violation: Player UUID " + uuid + " does not match linked Java UUID " + link.javaUuid() + "!");
                 player.kick(miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
                         "<red>FATAL SECURITY ERROR: Player UUID does not match linked Java UUID!</red>"));
@@ -92,6 +96,7 @@ public class PlayerJoinListener implements Listener {
 
             // Guard 3: Username prefix must be stripped and match linked Java username!
             if (!username.equalsIgnoreCase(link.javaUsername())) {
+                if (plugin.getBedrockSyncService() != null) plugin.getBedrockSyncService().cancelPendingHandshake(uuid);
                 plugin.getLogger().severe("[SJB Guard] Fatal security violation: Username '" + username + "' does not match linked Java username '" + link.javaUsername() + "'!");
                 player.kick(miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
                         "<red>FATAL SECURITY ERROR: Username prefix stripping or identity mismatch!</red>"));

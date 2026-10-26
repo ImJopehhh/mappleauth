@@ -184,6 +184,9 @@ public class BedrockSyncService {
 
     public void removeActiveLinkedBedrock(UUID javaUuid) {
         activeLinkedBedrockPlayers.remove(javaUuid);
+    }
+
+    public void cancelPendingHandshake(UUID javaUuid) {
         PendingSjbSession session = pendingSessions.remove(javaUuid);
         if (session != null) {
             pendingSessionsByUsername.remove(session.javaUsername().toLowerCase());
