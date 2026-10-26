@@ -11,12 +11,12 @@ commands:
   mappleauth:
     description: MappleAuth player authentication commands
     aliases: [mauth]
-    usage: /mappleauth <login|register|logout|changepassword|profile>
+    usage: /mappleauth <login|register|logout|changepassword|profile|sync>
 
   mappleauthadmin:
     description: MappleAuth administrator management commands
     aliases: [mauthadmin, authadmin]
-    usage: /mappleauthadmin <info|profile|setpassword|unregister|lock|unlock|reload>
+    usage: /mappleauthadmin <info|profile|setpassword|unregister|lock|unlock|forcelink|unlink|reload>
 
   login:
     description: Log in to your MappleMC account
@@ -37,6 +37,10 @@ commands:
     aliases: [changepw]
     usage: /changepassword <oldPassword> <newPassword>
 
+  sync:
+    description: Synchronize Bedrock and Java accounts
+    usage: /sync [code|name|unlink]
+
 permissions:
   mappleauth.player.*:
     description: Grants access to all MappleAuth player commands
@@ -47,6 +51,7 @@ permissions:
       mappleauth.player.logout: true
       mappleauth.player.changepassword: true
       mappleauth.player.profile: true
+      mappleauth.player.sync: true
 
   mappleauth.player.login:
     description: Permission to log in
@@ -63,6 +68,9 @@ permissions:
   mappleauth.player.profile:
     description: Permission to view own account profile
     default: true
+  mappleauth.player.sync:
+    description: Permission to synchronize Bedrock and Java accounts
+    default: true
 
   mappleauth.admin.*:
     description: Grants access to MappleAuth administrator commands (excluding reload)
@@ -74,7 +82,16 @@ permissions:
       mappleauth.admin.unregister: true
       mappleauth.admin.lock: true
       mappleauth.admin.unlock: true
+      mappleauth.admin.forcelink: true
+      mappleauth.admin.unlink: true
       mappleauth.admin.stats: true
+
+  mappleauth.admin.forcelink:
+    description: Permission to force link accounts
+    default: op
+  mappleauth.admin.unlink:
+    description: Permission to unlink accounts
+    default: op
 
   mappleauth.admin.reload:
     description: Permission to reload MappleAuth configuration

@@ -24,7 +24,7 @@ public class AuthRepository {
 
     public CompletableFuture<Optional<AuthPlayer>> findByUuid(UUID uuid) {
         return CompletableFuture.supplyAsync(() -> {
-            String query = "SELECT " + SELECT_COLS + " FROM auth_users WHERE uuid = ?;";
+            String query = "SELECT " + SELECT_COLS + " FROM mappleauth_users WHERE uuid = ?;";
             try (Connection conn = databaseManager.getConnection();
                  PreparedStatement stmt = conn.prepareStatement(query)) {
                 stmt.setString(1, uuid.toString());
@@ -34,7 +34,7 @@ public class AuthRepository {
                     }
                 }
             } catch (SQLException e) {
-                plugin.getLogger().log(Level.SEVERE, "Error querying auth_users by UUID: " + uuid, e);
+                plugin.getLogger().log(Level.SEVERE, "Error querying mappleauth_users by UUID: " + uuid, e);
             }
             return Optional.empty();
         });
@@ -42,7 +42,7 @@ public class AuthRepository {
 
     public CompletableFuture<Optional<AuthPlayer>> findByUsername(String username) {
         return CompletableFuture.supplyAsync(() -> {
-            String query = "SELECT " + SELECT_COLS + " FROM auth_users WHERE LOWER(username) = LOWER(?) ORDER BY is_official_locked DESC, (account_type = 'OFFICIAL') DESC LIMIT 1;";
+            String query = "SELECT " + SELECT_COLS + " FROM mappleauth_users WHERE LOWER(username) = LOWER(?) ORDER BY is_official_locked DESC, (account_type = 'OFFICIAL') DESC LIMIT 1;";
             try (Connection conn = databaseManager.getConnection();
                  PreparedStatement stmt = conn.prepareStatement(query)) {
                 stmt.setString(1, username);
@@ -52,7 +52,7 @@ public class AuthRepository {
                     }
                 }
             } catch (SQLException e) {
-                plugin.getLogger().log(Level.SEVERE, "Error querying auth_users by username: " + username, e);
+                plugin.getLogger().log(Level.SEVERE, "Error querying mappleauth_users by username: " + username, e);
             }
             return Optional.empty();
         });
@@ -60,7 +60,7 @@ public class AuthRepository {
 
     public CompletableFuture<Optional<AuthPlayer>> findByBedrockXuid(String xuid) {
         return CompletableFuture.supplyAsync(() -> {
-            String query = "SELECT " + SELECT_COLS + " FROM auth_users WHERE bedrock_xuid = ?;";
+            String query = "SELECT " + SELECT_COLS + " FROM mappleauth_users WHERE bedrock_xuid = ?;";
             try (Connection conn = databaseManager.getConnection();
                  PreparedStatement stmt = conn.prepareStatement(query)) {
                 stmt.setString(1, xuid);
@@ -70,7 +70,7 @@ public class AuthRepository {
                     }
                 }
             } catch (SQLException e) {
-                plugin.getLogger().log(Level.SEVERE, "Error querying auth_users by XUID: " + xuid, e);
+                plugin.getLogger().log(Level.SEVERE, "Error querying mappleauth_users by XUID: " + xuid, e);
             }
             return Optional.empty();
         });
@@ -80,7 +80,7 @@ public class AuthRepository {
         return CompletableFuture.runAsync(() -> {
             String upsertQuery = databaseManager.isMySQL()
                 ? """
-                    INSERT INTO auth_users (uuid, username, account_type, password_hash, is_official_locked, bedrock_xuid, session_expiry, first_login, last_login, last_ip)
+                    INSERT INTO mappleauth_users (uuid, username, account_type, password_hash, is_official_locked, bedrock_xuid, session_expiry, first_login, last_login, last_ip)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON DUPLICATE KEY UPDATE
                         username = VALUES(username),
@@ -93,7 +93,7 @@ public class AuthRepository {
                         last_ip = VALUES(last_ip);
                   """
                 : """
-                    INSERT INTO auth_users (uuid, username, account_type, password_hash, is_official_locked, bedrock_xuid, session_expiry, first_login, last_login, last_ip)
+                    INSERT INTO mappleauth_users (uuid, username, account_type, password_hash, is_official_locked, bedrock_xuid, session_expiry, first_login, last_login, last_ip)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(uuid) DO UPDATE SET
                         username = excluded.username,
@@ -120,14 +120,14 @@ public class AuthRepository {
                 stmt.setString(10, player.getLastIp());
                 stmt.executeUpdate();
             } catch (SQLException e) {
-                plugin.getLogger().log(Level.SEVERE, "Error saving/updating auth_users for: " + player.getUsername(), e);
+                plugin.getLogger().log(Level.SEVERE, "Error saving/updating mappleauth_users for: " + player.getUsername(), e);
             }
         });
     }
 
     public CompletableFuture<Void> updatePassword(UUID uuid, String passwordHash) {
         return CompletableFuture.runAsync(() -> {
-            String query = "UPDATE auth_users SET password_hash = ? WHERE uuid = ?;";
+            String query = "UPDATE mappleauth_users SET password_hash = ? WHERE uuid = ?;";
             try (Connection conn = databaseManager.getConnection();
                  PreparedStatement stmt = conn.prepareStatement(query)) {
                 stmt.setString(1, passwordHash);
@@ -141,7 +141,7 @@ public class AuthRepository {
 
     public CompletableFuture<Void> updateSessionExpiry(UUID uuid, String ip, Timestamp sessionExpiry) {
         return CompletableFuture.runAsync(() -> {
-            String query = "UPDATE auth_users SET session_expiry = ?, last_ip = ?, last_login = CURRENT_TIMESTAMP WHERE uuid = ?;";
+            String query = "UPDATE mappleauth_users SET session_expiry = ?, last_ip = ?, last_login = CURRENT_TIMESTAMP WHERE uuid = ?;";
             try (Connection conn = databaseManager.getConnection();
                  PreparedStatement stmt = conn.prepareStatement(query)) {
                 stmt.setTimestamp(1, sessionExpiry);
@@ -160,7 +160,7 @@ public class AuthRepository {
 
     public CompletableFuture<Void> setOfficialLocked(UUID uuid, boolean locked) {
         return CompletableFuture.runAsync(() -> {
-            String query = "UPDATE auth_users SET is_official_locked = ? WHERE uuid = ?;";
+            String query = "UPDATE mappleauth_users SET is_official_locked = ? WHERE uuid = ?;";
             try (Connection conn = databaseManager.getConnection();
                  PreparedStatement stmt = conn.prepareStatement(query)) {
                 stmt.setInt(1, locked ? 1 : 0);
@@ -174,7 +174,7 @@ public class AuthRepository {
 
     public CompletableFuture<Boolean> setOfficialLockedByUsername(String username, boolean locked) {
         return CompletableFuture.supplyAsync(() -> {
-            String query = "UPDATE auth_users SET is_official_locked = ?, account_type = 'OFFICIAL' WHERE LOWER(username) = LOWER(?);";
+            String query = "UPDATE mappleauth_users SET is_official_locked = ?, account_type = 'OFFICIAL' WHERE LOWER(username) = LOWER(?);";
             try (Connection conn = databaseManager.getConnection();
                  PreparedStatement stmt = conn.prepareStatement(query)) {
                 stmt.setInt(1, locked ? 1 : 0);
@@ -189,7 +189,7 @@ public class AuthRepository {
 
     public CompletableFuture<Boolean> deleteByUsername(String username) {
         return CompletableFuture.supplyAsync(() -> {
-            String query = "DELETE FROM auth_users WHERE LOWER(username) = LOWER(?);";
+            String query = "DELETE FROM mappleauth_users WHERE LOWER(username) = LOWER(?);";
             try (Connection conn = databaseManager.getConnection();
                  PreparedStatement stmt = conn.prepareStatement(query)) {
                 stmt.setString(1, username);
@@ -203,7 +203,7 @@ public class AuthRepository {
 
     public CompletableFuture<Boolean> isTosAccepted(UUID uuid) {
         return CompletableFuture.supplyAsync(() -> {
-            String query = "SELECT tos_accepted FROM auth_users WHERE uuid = ?;";
+            String query = "SELECT tos_accepted FROM mappleauth_users WHERE uuid = ?;";
             try (Connection conn = databaseManager.getConnection();
                  PreparedStatement stmt = conn.prepareStatement(query)) {
                 stmt.setString(1, uuid.toString());
@@ -221,7 +221,7 @@ public class AuthRepository {
 
     public CompletableFuture<Void> setTosAccepted(UUID uuid, boolean accepted) {
         return CompletableFuture.runAsync(() -> {
-            String query = "UPDATE auth_users SET tos_accepted = ? WHERE uuid = ?;";
+            String query = "UPDATE mappleauth_users SET tos_accepted = ? WHERE uuid = ?;";
             try (Connection conn = databaseManager.getConnection();
                  PreparedStatement stmt = conn.prepareStatement(query)) {
                 stmt.setInt(1, accepted ? 1 : 0);

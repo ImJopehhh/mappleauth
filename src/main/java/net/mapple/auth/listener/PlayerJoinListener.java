@@ -5,6 +5,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.title.Title;
 import net.mapple.auth.MappleAuth;
+import net.mapple.auth.database.BedrockSyncRepository.BedrockLink;
 import net.mapple.auth.model.AccountType;
 import net.mapple.auth.model.AuthPlayer;
 import net.mapple.auth.protocol.LoginSession;
@@ -19,6 +20,7 @@ import org.bukkit.event.player.*;
 import java.net.InetSocketAddress;
 import java.sql.Timestamp;
 import java.time.Duration;
+import java.util.Optional;
 import java.util.UUID;
 
 public class PlayerJoinListener implements Listener {
@@ -30,6 +32,25 @@ public class PlayerJoinListener implements Listener {
         this.plugin = plugin;
     }
 
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onPreLogin(AsyncPlayerPreLoginEvent event) {
+        UUID uuid = event.getUniqueId();
+        String name = event.getName();
+
+        if (plugin.getBedrockSyncService() == null) return;
+
+        // CHECKPOINT 2: Verifikasi pengawalan identitas Java pada saat Pre-Login
+        if (plugin.getBedrockSyncService().hasPendingSession(uuid)) {
+            boolean valid = plugin.getBedrockSyncService().validatePendingHandshake(uuid, name);
+            if (!valid) {
+                event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
+                        miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                                "<red>Fatal Security Error: Linked identity verification failed during pre-login!</red>"));
+                plugin.getLogger().severe("[SJB Guard] Blocked pre-login for " + name + " (" + uuid + "): Linked identity mismatch!");
+            }
+        }
+    }
+
     @EventHandler(priority = EventPriority.HIGH)
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
@@ -37,14 +58,60 @@ public class PlayerJoinListener implements Listener {
         String username = player.getName();
         String ip = getPlayerIp(player);
 
-        // 1. BEDROCK (Floodgate) Player Detection
-        boolean isBedrock = plugin.getFloodgateService().isBedrockPlayer(uuid) ||
-                            plugin.getFloodgateService().isFloodgateId(uuid) ||
-                            plugin.getFloodgateService().isBedrockUsername(username);
-
         InetSocketAddress address = player.getAddress();
         LoginSession session = (address != null && plugin.getProtocolListener() != null)
                 ? plugin.getProtocolListener().getSession(address) : null;
+
+        // 0. CHECKPOINT 4: Guarded SJB Linked Bedrock Verification
+        boolean hasPendingSjb = plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().hasPendingSession(uuid);
+        Optional<BedrockLink> optLink = plugin.getBedrockSyncService() != null ? plugin.getBedrockSyncService().getCachedLinkByJavaUuid(uuid) : Optional.empty();
+
+        if (hasPendingSjb || (optLink.isPresent() && plugin.getFloodgateService().isBedrockPlayer(uuid))) {
+            if (optLink.isEmpty()) {
+                player.kick(miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                        "<red>Fatal Security Error: SJB Link data missing!</red>"));
+                return;
+            }
+            BedrockLink link = optLink.get();
+
+            // Guard 1: Must be recognized by Floodgate engine!
+            if (!plugin.getFloodgateService().isBedrockPlayer(uuid)) {
+                plugin.getLogger().severe("[SJB Guard] Fatal security violation: " + username + " (" + uuid + ") failed Floodgate engine verification!");
+                player.kick(miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                        "<red>FATAL SECURITY ERROR: Connection is not recognized by Floodgate engine!</red>"));
+                return;
+            }
+
+            // Guard 2: UUID must match linked Java UUID!
+            if (!uuid.equals(link.javaUuid())) {
+                plugin.getLogger().severe("[SJB Guard] Fatal security violation: Player UUID " + uuid + " does not match linked Java UUID " + link.javaUuid() + "!");
+                player.kick(miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                        "<red>FATAL SECURITY ERROR: Player UUID does not match linked Java UUID!</red>"));
+                return;
+            }
+
+            // Guard 3: Username prefix must be stripped and match linked Java username!
+            if (!username.equalsIgnoreCase(link.javaUsername())) {
+                plugin.getLogger().severe("[SJB Guard] Fatal security violation: Username '" + username + "' does not match linked Java username '" + link.javaUsername() + "'!");
+                player.kick(miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                        "<red>FATAL SECURITY ERROR: Username prefix stripping or identity mismatch!</red>"));
+                return;
+            }
+
+            // Mark active linked bedrock
+            plugin.getBedrockSyncService().markActiveLinkedBedrock(uuid);
+            if (address != null && plugin.getProtocolListener() != null) {
+                plugin.getProtocolListener().removeSession(address);
+            }
+
+            handleLinkedBedrockJoin(player, ip, link);
+            return;
+        }
+
+        // 1. BEDROCK (Floodgate) Player Detection (Standard unlinked)
+        boolean isBedrock = plugin.getFloodgateService().isBedrockPlayer(uuid) ||
+                            plugin.getFloodgateService().isFloodgateId(uuid) ||
+                            plugin.getFloodgateService().isBedrockUsername(username);
 
         if (isBedrock) {
             if (address != null && plugin.getProtocolListener() != null) {
@@ -217,11 +284,54 @@ public class PlayerJoinListener implements Listener {
         }
     }
 
+    private void handleLinkedBedrockJoin(Player player, String ip, BedrockLink link) {
+        plugin.getLogger().info("[SJB Guard] Player " + player.getName() + " (" + player.getUniqueId() + ") successfully verified as linked Bedrock client!");
+
+        plugin.getAuthRepository().findByUuid(link.javaUuid()).thenAccept(optJavaUser -> {
+            boolean isOfficial = optJavaUser.isPresent() && optJavaUser.get().getAccountType() == AccountType.OFFICIAL;
+            boolean isRegistered = optJavaUser.isPresent() && optJavaUser.get().isRegistered();
+            boolean hasActiveSession = optJavaUser.isPresent() && optJavaUser.get().isSessionActive(ip);
+
+            plugin.getServer().getScheduler().runTask(plugin, () -> {
+                if (isOfficial) {
+                    // Java account is Official: Bedrock player is authenticated via Xbox Live and linked by the owner
+                    showLinkedBedrockWelcome(player, link, true);
+                } else if (hasActiveSession) {
+                    // Cracked Java account with active session on this IP
+                    showLinkedBedrockWelcome(player, link, false);
+                    showSessionRestoredWelcome(player);
+                } else {
+                    // Cracked Java account without session: Must enter password of Java account
+                    showLinkedBedrockWelcome(player, link, false);
+                    plugin.getLimboManager().putInLimbo(player, isRegistered);
+                }
+            });
+        });
+    }
+
+    private void showLinkedBedrockWelcome(Player player, BedrockLink link, boolean isOfficial) {
+        Title.Times times = Title.Times.times(Duration.ofSeconds(1), Duration.ofSeconds(4), Duration.ofSeconds(1));
+        Component title = miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MAPPLEAUTH SJB</b></gradient>");
+        Component sub = miniMessage.deserialize("<gray>Linked to Java: <gold><b>" + link.javaUsername() + "</b></gold></gray>");
+        player.showTitle(Title.title(title, sub, times));
+        player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.2f);
+
+        ChatUI.sendHeader(player, "MAPPLEAUTH", "SYNCHRONIZED IDENTITY");
+        ChatUI.sendItem(player, "Bedrock Gamertag", "<green>" + link.bedrockName() + "</green>");
+        ChatUI.sendItem(player, "Linked Java Profile", "<yellow><b>" + link.javaUsername() + "</b></yellow>");
+        ChatUI.sendItem(player, "Java UUID", "<gray>" + link.javaUuid() + "</gray>");
+        ChatUI.sendItem(player, "Platform Guard", "<white>Verified Floodgate Client</white>");
+        ChatUI.sendFooter(player);
+    }
+
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
         plugin.getDialogRenderer().removePending(player.getUniqueId());
         plugin.getLimboManager().cleanup(player.getUniqueId());
+        if (plugin.getBedrockSyncService() != null) {
+            plugin.getBedrockSyncService().removeActiveLinkedBedrock(player.getUniqueId());
+        }
         if (plugin.getProtocolListener() != null && player.getAddress() != null) {
             plugin.getProtocolListener().removeSession(player.getAddress());
         }

@@ -102,18 +102,26 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                 || isFloodgateChannel(player);
 
         if (isBedrock) {
-            String prefix = plugin.getFloodgateService().getPlayerPrefix();
-            if (prefix == null || prefix.isEmpty()) {
-                prefix = ".";
-            }
-            String bedrockUsername = username.startsWith(prefix) ? username : (prefix + username);
-            packet.getStrings().write(0, bedrockUsername);
+            boolean isLinkedBedrock = plugin.getBedrockSyncService() != null &&
+                    plugin.getBedrockSyncService().isPendingJavaLogin(clientUuid, username);
 
-            LoginSession session = new LoginSession(bedrockUsername);
+            String finalUsername = username;
+            if (!isLinkedBedrock) {
+                String prefix = plugin.getFloodgateService().getPlayerPrefix();
+                if (prefix == null || prefix.isEmpty()) {
+                    prefix = ".";
+                }
+                finalUsername = username.startsWith(prefix) ? username : (prefix + username);
+                packet.getStrings().write(0, finalUsername);
+                plugin.getLogger().info("[MappleAuth] " + finalUsername + " is Bedrock player. Injected prefix into START packet.");
+            } else {
+                plugin.getLogger().info("[MappleAuth] " + finalUsername + " is LINKED Bedrock player. Preserving Java username without prefix.");
+            }
+
+            LoginSession session = new LoginSession(finalUsername);
             session.setAccountType(AccountType.BEDROCK);
             session.setAuthenticated(true);
             sessions.put(address, session);
-            plugin.getLogger().info("[MappleAuth] " + bedrockUsername + " is Bedrock player. Injected prefix into START packet.");
             return;
         }
 
