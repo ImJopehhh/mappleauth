@@ -60,7 +60,7 @@ public class AuthPlayer {
     }
 
     public boolean isOfficialLocked() {
-        return officialLocked;
+        return officialLocked || accountType == AccountType.OFFICIAL;
     }
 
     public void setOfficialLocked(boolean officialLocked) {
