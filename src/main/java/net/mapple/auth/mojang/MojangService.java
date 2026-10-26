@@ -237,7 +237,7 @@ public class MojangService {
 
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(url))
-                .timeout(Duration.ofSeconds(4))
+                .timeout(Duration.ofSeconds(10))
                 .header("User-Agent", "MappleMC-Auth/1.0")
                 .GET()
                 .build();

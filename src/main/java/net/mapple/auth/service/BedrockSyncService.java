@@ -160,6 +160,15 @@ public class BedrockSyncService {
         return getPendingJavaLogin(clientUuid, username).isPresent();
     }
 
+    public boolean hasPendingSessionByUsername(String username) {
+        if (username == null || username.trim().isEmpty()) {
+            return false;
+        }
+        String clean = username.startsWith(".") ? username.substring(1) : username;
+        PendingSjbSession session = pendingSessionsByUsername.get(clean.toLowerCase());
+        return session != null && !session.isExpired();
+    }
+
     public boolean validatePendingHandshake(UUID javaUuid, String javaUsername) {
         PendingSjbSession session = pendingSessions.get(javaUuid);
         if (session == null || session.isExpired()) {

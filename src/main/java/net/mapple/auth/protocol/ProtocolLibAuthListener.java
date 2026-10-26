@@ -136,6 +136,17 @@ public class ProtocolLibAuthListener extends PacketAdapter {
 
         sessions.remove(address);
 
+        // Collision Protection: Prevent Java from trampling an in-transit Bedrock login
+        if (plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().hasPendingSessionByUsername(username)) {
+            plugin.getLogger().warning("[SJB Guard] Temporarily blocked incoming Java login for " + username + ": Bedrock login is currently in progress!");
+            String kickMsg = "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                    "<yellow>Your account is currently logging in from Bedrock Edition.</yellow><newline>" +
+                    "<gray>Please wait a few moments for the Bedrock session to finish connecting.</gray>";
+            kickPlayer(player, kickMsg);
+            packetEvent.setCancelled(true);
+            return;
+        }
+
         // Tahan paket di processing pipeline ProtocolLib
         packetEvent.getAsyncMarker().incrementProcessingDelay();
 
