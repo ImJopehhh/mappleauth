@@ -531,7 +531,7 @@ public class ProtocolLibAuthListener extends PacketAdapter {
         }
     }
 
-    private boolean isFloodgateChannel(Player player) {
+    public boolean isFloodgateChannel(Player player) {
         Object networkManager = getNetworkManager(player);
         if (networkManager == null) return false;
         try {
