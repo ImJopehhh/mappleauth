@@ -39,8 +39,10 @@ public class BedrockSyncService {
     private final Map<UUID, BedrockLink> linksByJavaUuid = new ConcurrentHashMap<>();
     private final Map<UUID, PendingSjbSession> pendingSessions = new ConcurrentHashMap<>();
     private final Map<UUID, PendingSjbSession> pendingByBedrockUuid = new ConcurrentHashMap<>();
-    private final Map<String, PendingSjbSession> pendingSessionsByUsername = new ConcurrentHashMap<>();
+    private final Map<String, PendingSjbSession> pendingByBedrockUsername = new ConcurrentHashMap<>();
+    private final Map<String, PendingSjbSession> pendingByJavaUsername = new ConcurrentHashMap<>();
     private final Set<UUID> activeLinkedBedrockPlayers = ConcurrentHashMap.newKeySet();
+    private final Set<String> activeLinkedBedrockUsernames = ConcurrentHashMap.newKeySet();
 
     private int handshakeHandlerId = -1;
 
@@ -62,8 +64,11 @@ public class BedrockSyncService {
                 boolean expired = entry.getValue().isExpired();
                 if (expired) {
                     PendingSjbSession s = entry.getValue();
-                    pendingSessionsByUsername.remove(s.javaUsername().toLowerCase());
-                    pendingSessionsByUsername.remove(s.bedrockUsername().toLowerCase());
+                    pendingByJavaUsername.remove(s.javaUsername().toLowerCase());
+                    if (s.bedrockUsername() != null) {
+                        String cleanBedrock = s.bedrockUsername().startsWith(".") ? s.bedrockUsername().substring(1) : s.bedrockUsername();
+                        pendingByBedrockUsername.remove(cleanBedrock.toLowerCase());
+                    }
                     if (s.bedrockUuid() != null) pendingByBedrockUuid.remove(s.bedrockUuid());
                 }
                 return expired;
@@ -129,10 +134,11 @@ public class BedrockSyncService {
         if (bedrockUuid != null) {
             pendingByBedrockUuid.put(bedrockUuid, session);
         }
-        pendingSessionsByUsername.put(javaUsername.toLowerCase(), session);
         if (bedrockUsername != null) {
-            pendingSessionsByUsername.put(bedrockUsername.toLowerCase(), session);
+            String cleanBedrock = bedrockUsername.startsWith(".") ? bedrockUsername.substring(1) : bedrockUsername;
+            pendingByBedrockUsername.put(cleanBedrock.toLowerCase(), session);
         }
+        pendingByJavaUsername.put(javaUsername.toLowerCase(), session);
     }
 
     public boolean hasPendingSession(UUID javaUuid) {
@@ -141,32 +147,41 @@ public class BedrockSyncService {
         return session != null && !session.isExpired();
     }
 
-    public Optional<PendingSjbSession> getPendingJavaLogin(UUID clientUuid, String username) {
+    /**
+     * Strictly detects an incoming Bedrock handshake by Bedrock UUID or Bedrock username.
+     * NEVER matches Java username to avoid false-positives for incoming Java clients.
+     */
+    public Optional<PendingSjbSession> getPendingBedrockLogin(UUID clientUuid, String username) {
         if (clientUuid != null) {
-            PendingSjbSession session = pendingSessions.get(clientUuid);
-            if (session != null && !session.isExpired()) return Optional.of(session);
-            session = pendingByBedrockUuid.get(clientUuid);
+            PendingSjbSession session = pendingByBedrockUuid.get(clientUuid);
             if (session != null && !session.isExpired()) return Optional.of(session);
         }
         if (username != null) {
             String clean = username.startsWith(".") ? username.substring(1) : username;
-            PendingSjbSession session = pendingSessionsByUsername.get(clean.toLowerCase());
+            PendingSjbSession session = pendingByBedrockUsername.get(clean.toLowerCase());
             if (session != null && !session.isExpired()) return Optional.of(session);
         }
         return Optional.empty();
     }
 
-    public boolean isPendingJavaLogin(UUID clientUuid, String username) {
-        return getPendingJavaLogin(clientUuid, username).isPresent();
+    public boolean isPendingBedrockLogin(UUID clientUuid, String username) {
+        return getPendingBedrockLogin(clientUuid, username).isPresent();
+    }
+
+    /**
+     * Checks if a Bedrock player is currently in-transit connecting to this Java username.
+     */
+    public boolean isBedrockLoginInProgress(String javaUsername) {
+        if (javaUsername == null || javaUsername.trim().isEmpty()) {
+            return false;
+        }
+        String clean = javaUsername.startsWith(".") ? javaUsername.substring(1) : javaUsername;
+        PendingSjbSession session = pendingByJavaUsername.get(clean.toLowerCase());
+        return session != null && !session.isExpired();
     }
 
     public boolean hasPendingSessionByUsername(String username) {
-        if (username == null || username.trim().isEmpty()) {
-            return false;
-        }
-        String clean = username.startsWith(".") ? username.substring(1) : username;
-        PendingSjbSession session = pendingSessionsByUsername.get(clean.toLowerCase());
-        return session != null && !session.isExpired();
+        return isBedrockLoginInProgress(username);
     }
 
     public boolean validatePendingHandshake(UUID javaUuid, String javaUsername) {
@@ -177,29 +192,58 @@ public class BedrockSyncService {
         return session.javaUuid().equals(javaUuid) && session.javaUsername().equalsIgnoreCase(javaUsername);
     }
 
-    public void markActiveLinkedBedrock(UUID javaUuid) {
+    public void markActiveLinkedBedrock(UUID javaUuid, String javaUsername) {
         activeLinkedBedrockPlayers.add(javaUuid);
+        if (javaUsername != null) {
+            activeLinkedBedrockUsernames.add(javaUsername.toLowerCase());
+        }
         PendingSjbSession session = pendingSessions.remove(javaUuid);
         if (session != null) {
-            pendingSessionsByUsername.remove(session.javaUsername().toLowerCase());
-            pendingSessionsByUsername.remove(session.bedrockUsername().toLowerCase());
+            pendingByJavaUsername.remove(session.javaUsername().toLowerCase());
+            if (session.bedrockUsername() != null) {
+                String clean = session.bedrockUsername().startsWith(".") ? session.bedrockUsername().substring(1) : session.bedrockUsername();
+                pendingByBedrockUsername.remove(clean.toLowerCase());
+            }
             if (session.bedrockUuid() != null) pendingByBedrockUuid.remove(session.bedrockUuid());
         }
+    }
+
+    public void markActiveLinkedBedrock(UUID javaUuid) {
+        Optional<BedrockLink> opt = getCachedLinkByJavaUuid(javaUuid);
+        markActiveLinkedBedrock(javaUuid, opt.map(BedrockLink::javaUsername).orElse(null));
     }
 
     public boolean isActiveLinkedBedrock(UUID javaUuid) {
         return activeLinkedBedrockPlayers.contains(javaUuid);
     }
 
+    public boolean isActiveLinkedBedrockByUsername(String javaUsername) {
+        if (javaUsername == null) return false;
+        String clean = javaUsername.startsWith(".") ? javaUsername.substring(1) : javaUsername;
+        return activeLinkedBedrockUsernames.contains(clean.toLowerCase());
+    }
+
+    public void removeActiveLinkedBedrock(UUID javaUuid, String javaUsername) {
+        activeLinkedBedrockPlayers.remove(javaUuid);
+        if (javaUsername != null) {
+            activeLinkedBedrockUsernames.remove(javaUsername.toLowerCase());
+        }
+    }
+
     public void removeActiveLinkedBedrock(UUID javaUuid) {
         activeLinkedBedrockPlayers.remove(javaUuid);
+        Optional<BedrockLink> opt = getCachedLinkByJavaUuid(javaUuid);
+        opt.ifPresent(bedrockLink -> activeLinkedBedrockUsernames.remove(bedrockLink.javaUsername().toLowerCase()));
     }
 
     public void cancelPendingHandshake(UUID javaUuid) {
         PendingSjbSession session = pendingSessions.remove(javaUuid);
         if (session != null) {
-            pendingSessionsByUsername.remove(session.javaUsername().toLowerCase());
-            pendingSessionsByUsername.remove(session.bedrockUsername().toLowerCase());
+            pendingByJavaUsername.remove(session.javaUsername().toLowerCase());
+            if (session.bedrockUsername() != null) {
+                String clean = session.bedrockUsername().startsWith(".") ? session.bedrockUsername().substring(1) : session.bedrockUsername();
+                pendingByBedrockUsername.remove(clean.toLowerCase());
+            }
             if (session.bedrockUuid() != null) pendingByBedrockUuid.remove(session.bedrockUuid());
         }
     }

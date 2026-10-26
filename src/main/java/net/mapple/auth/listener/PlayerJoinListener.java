@@ -39,6 +39,31 @@ public class PlayerJoinListener implements Listener {
 
         if (plugin.getBedrockSyncService() == null) return;
 
+        // 1. Guard against duplicate online connections under the same username
+        Player existing = plugin.getServer().getPlayerExact(name);
+        if (existing != null && existing.isOnline()) {
+            boolean isBedrockTakeover = plugin.getBedrockSyncService().hasPendingSession(uuid);
+            if (!isBedrockTakeover) {
+                event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
+                        miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                                "<red>An account with this username is already connected to the server.</red>"));
+                plugin.getLogger().warning("[SJB Guard] Disallowed duplicate pre-login for username " + name + " (UUID: " + uuid + ")");
+                return;
+            }
+        }
+
+        // 2. Guard against Java pre-login while Bedrock login is currently in progress
+        if (plugin.getBedrockSyncService().isBedrockLoginInProgress(name)) {
+            if (!plugin.getBedrockSyncService().hasPendingSession(uuid)) {
+                event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
+                        miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                                "<yellow>Your account is currently logging in from Bedrock Edition.</yellow><newline>" +
+                                "<gray>Please wait a few moments for the Bedrock session to finish connecting.</gray>"));
+                plugin.getLogger().warning("[SJB Guard] Disallowed Java pre-login for " + name + ": Bedrock handshake in progress.");
+                return;
+            }
+        }
+
         // CHECKPOINT 2: Verifikasi pengawalan identitas Java pada saat Pre-Login
         if (plugin.getBedrockSyncService().hasPendingSession(uuid)) {
             boolean valid = plugin.getBedrockSyncService().validatePendingHandshake(uuid, name);
@@ -58,6 +83,10 @@ public class PlayerJoinListener implements Listener {
         UUID uuid = player.getUniqueId();
         String username = player.getName();
         String ip = getPlayerIp(player);
+
+        if (plugin.getProtocolListener() != null) {
+            plugin.getProtocolListener().releaseLoginLock(username);
+        }
 
         InetSocketAddress address = player.getAddress();
         LoginSession session = (address != null && plugin.getProtocolListener() != null)
@@ -109,7 +138,7 @@ public class PlayerJoinListener implements Listener {
             }
 
             // Mark active linked bedrock
-            plugin.getBedrockSyncService().markActiveLinkedBedrock(uuid);
+            plugin.getBedrockSyncService().markActiveLinkedBedrock(uuid, username);
             if (address != null && plugin.getProtocolListener() != null) {
                 plugin.getProtocolListener().removeSession(address);
             }
@@ -341,10 +370,13 @@ public class PlayerJoinListener implements Listener {
         plugin.getDialogRenderer().removePending(player.getUniqueId());
         plugin.getLimboManager().cleanup(player.getUniqueId());
         if (plugin.getBedrockSyncService() != null) {
-            plugin.getBedrockSyncService().removeActiveLinkedBedrock(player.getUniqueId());
+            plugin.getBedrockSyncService().removeActiveLinkedBedrock(player.getUniqueId(), player.getName());
         }
-        if (plugin.getProtocolListener() != null && player.getAddress() != null) {
-            plugin.getProtocolListener().removeSession(player.getAddress());
+        if (plugin.getProtocolListener() != null) {
+            plugin.getProtocolListener().releaseLoginLock(player.getName());
+            if (player.getAddress() != null) {
+                plugin.getProtocolListener().removeSession(player.getAddress());
+            }
         }
     }
 
