@@ -94,52 +94,83 @@ public class DatabaseManager {
     }
 
     private void createMySQLTables() {
-        String createAuthUsersTable = """
-            CREATE TABLE IF NOT EXISTS auth_users (
-                uuid VARCHAR(36) NOT NULL PRIMARY KEY,
-                username VARCHAR(16) NOT NULL,
-                account_type VARCHAR(10) NOT NULL,
-                password_hash VARCHAR(255) DEFAULT NULL,
-                is_official_locked TINYINT DEFAULT 0,
-                bedrock_xuid VARCHAR(32) DEFAULT NULL,
-                session_expiry TIMESTAMP NULL DEFAULT NULL,
-                first_login TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                last_login TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-                last_ip VARCHAR(45),
-                tos_accepted INT DEFAULT 0
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-            """;
-
-        String createMojangCacheTable = """
-            CREATE TABLE IF NOT EXISTS mojang_cache (
-                username VARCHAR(16) NOT NULL PRIMARY KEY,
-                is_premium INT NOT NULL,
-                mojang_uuid VARCHAR(36),
-                cached_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-            """;
-
         try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
+            // Auto-migration from legacy table names if present
+            executeIgnore(stmt, "RENAME TABLE auth_users TO mappleauth_users;");
+            executeIgnore(stmt, "RENAME TABLE mojang_cache TO mappleauth_cache;");
+
+            String createAuthUsersTable = """
+                CREATE TABLE IF NOT EXISTS mappleauth_users (
+                    uuid VARCHAR(36) NOT NULL PRIMARY KEY,
+                    username VARCHAR(16) NOT NULL,
+                    account_type VARCHAR(10) NOT NULL,
+                    password_hash VARCHAR(255) DEFAULT NULL,
+                    is_official_locked TINYINT DEFAULT 0,
+                    bedrock_xuid VARCHAR(32) DEFAULT NULL,
+                    session_expiry TIMESTAMP NULL DEFAULT NULL,
+                    first_login TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    last_login TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    last_ip VARCHAR(45),
+                    tos_accepted INT DEFAULT 0
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+                """;
+
+            String createMojangCacheTable = """
+                CREATE TABLE IF NOT EXISTS mappleauth_cache (
+                    username VARCHAR(16) NOT NULL PRIMARY KEY,
+                    is_premium INT NOT NULL,
+                    mojang_uuid VARCHAR(36),
+                    cached_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+                """;
+
+            String createLinksTable = """
+                CREATE TABLE IF NOT EXISTS mappleauth_links (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    bedrock_xuid VARCHAR(32) NOT NULL UNIQUE,
+                    bedrock_name VARCHAR(64) NOT NULL,
+                    java_uuid VARCHAR(36) NOT NULL UNIQUE,
+                    java_name VARCHAR(16) NOT NULL,
+                    linked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+                """;
+
+            String createTokensTable = """
+                CREATE TABLE IF NOT EXISTS mappleauth_tokens (
+                    token VARCHAR(6) NOT NULL PRIMARY KEY,
+                    bedrock_xuid VARCHAR(32) NOT NULL,
+                    bedrock_name VARCHAR(64) NOT NULL,
+                    target_java_name VARCHAR(16) NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    expires_at TIMESTAMP NOT NULL
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+                """;
+
             stmt.execute(createAuthUsersTable);
             stmt.execute(createMojangCacheTable);
+            stmt.execute(createLinksTable);
+            stmt.execute(createTokensTable);
 
-            // Cleanup legacy SJB tables
+            // Cleanup old legacy SJB tables
             executeIgnore(stmt, "DROP TABLE IF EXISTS auth_sync_tokens;");
             executeIgnore(stmt, "DROP TABLE IF EXISTS auth_bedrock_links;");
 
             // Indexes
-            executeIgnore(stmt, "CREATE INDEX idx_auth_username ON auth_users(username);");
-            executeIgnore(stmt, "CREATE INDEX idx_auth_xuid ON auth_users(bedrock_xuid);");
+            executeIgnore(stmt, "CREATE INDEX idx_mauth_username ON mappleauth_users(username);");
+            executeIgnore(stmt, "CREATE INDEX idx_mauth_xuid ON mappleauth_users(bedrock_xuid);");
+            executeIgnore(stmt, "CREATE INDEX idx_links_xuid ON mappleauth_links(bedrock_xuid);");
+            executeIgnore(stmt, "CREATE INDEX idx_links_java_uuid ON mappleauth_links(java_uuid);");
+            executeIgnore(stmt, "CREATE INDEX idx_tokens_target ON mappleauth_tokens(target_java_name);");
 
             // Column migrations for existing tables
-            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN password_hash VARCHAR(255) DEFAULT NULL;");
-            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN is_official_locked TINYINT DEFAULT 0;");
-            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN bedrock_xuid VARCHAR(32) DEFAULT NULL;");
-            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN session_expiry TIMESTAMP NULL DEFAULT NULL;");
-            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN tos_accepted INT DEFAULT 0;");
+            executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN password_hash VARCHAR(255) DEFAULT NULL;");
+            executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN is_official_locked TINYINT DEFAULT 0;");
+            executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN bedrock_xuid VARCHAR(32) DEFAULT NULL;");
+            executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN session_expiry TIMESTAMP NULL DEFAULT NULL;");
+            executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN tos_accepted INT DEFAULT 0;");
 
             // Migration: lock all official accounts
-            executeIgnore(stmt, "UPDATE auth_users SET is_official_locked = 1 WHERE account_type = 'OFFICIAL' AND (is_official_locked IS NULL OR is_official_locked = 0);");
+            executeIgnore(stmt, "UPDATE mappleauth_users SET is_official_locked = 1 WHERE account_type = 'OFFICIAL' AND (is_official_locked IS NULL OR is_official_locked = 0);");
 
             plugin.getLogger().info("MySQL database tables & migrations initialized successfully.");
         } catch (SQLException e) {
@@ -148,64 +179,87 @@ public class DatabaseManager {
     }
 
     private void createSQLiteTables() {
-        String createAuthUsersTable = """
-            CREATE TABLE IF NOT EXISTS auth_users (
-                uuid VARCHAR(36) PRIMARY KEY,
-                username VARCHAR(16) NOT NULL,
-                account_type VARCHAR(10) NOT NULL,
-                password_hash VARCHAR(255) DEFAULT NULL,
-                is_official_locked INTEGER DEFAULT 0,
-                bedrock_xuid VARCHAR(32) DEFAULT NULL,
-                session_expiry TIMESTAMP NULL DEFAULT NULL,
-                first_login TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                last_login TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                last_ip VARCHAR(45),
-                tos_accepted INTEGER DEFAULT 0
-            );
-            """;
-
-        String createIndexUsername = """
-            CREATE INDEX IF NOT EXISTS idx_auth_username ON auth_users(username);
-            """;
-
-        String createIndexXuid = """
-            CREATE INDEX IF NOT EXISTS idx_auth_xuid ON auth_users(bedrock_xuid);
-            """;
-
-        String createMojangCacheTable = """
-            CREATE TABLE IF NOT EXISTS mojang_cache (
-                username VARCHAR(16) PRIMARY KEY,
-                is_premium INTEGER NOT NULL,
-                mojang_uuid VARCHAR(36),
-                cached_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-            """;
-
         try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
             // Enable WAL mode & normal synchronous for high-concurrency non-blocking reads/writes
             executeIgnore(stmt, "PRAGMA journal_mode = WAL;");
             executeIgnore(stmt, "PRAGMA synchronous = NORMAL;");
 
+            // Auto-migration from legacy table names if present
+            executeIgnore(stmt, "ALTER TABLE auth_users RENAME TO mappleauth_users;");
+            executeIgnore(stmt, "ALTER TABLE mojang_cache RENAME TO mappleauth_cache;");
+
+            String createAuthUsersTable = """
+                CREATE TABLE IF NOT EXISTS mappleauth_users (
+                    uuid VARCHAR(36) PRIMARY KEY,
+                    username VARCHAR(16) NOT NULL,
+                    account_type VARCHAR(10) NOT NULL,
+                    password_hash VARCHAR(255) DEFAULT NULL,
+                    is_official_locked INTEGER DEFAULT 0,
+                    bedrock_xuid VARCHAR(32) DEFAULT NULL,
+                    session_expiry TIMESTAMP NULL DEFAULT NULL,
+                    first_login TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    last_login TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    last_ip VARCHAR(45),
+                    tos_accepted INTEGER DEFAULT 0
+                );
+                """;
+
+            String createMojangCacheTable = """
+                CREATE TABLE IF NOT EXISTS mappleauth_cache (
+                    username VARCHAR(16) PRIMARY KEY,
+                    is_premium INTEGER NOT NULL,
+                    mojang_uuid VARCHAR(36),
+                    cached_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+                """;
+
+            String createLinksTable = """
+                CREATE TABLE IF NOT EXISTS mappleauth_links (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    bedrock_xuid VARCHAR(32) NOT NULL UNIQUE,
+                    bedrock_name VARCHAR(64) NOT NULL,
+                    java_uuid VARCHAR(36) NOT NULL UNIQUE,
+                    java_name VARCHAR(16) NOT NULL,
+                    linked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+                """;
+
+            String createTokensTable = """
+                CREATE TABLE IF NOT EXISTS mappleauth_tokens (
+                    token VARCHAR(6) PRIMARY KEY,
+                    bedrock_xuid VARCHAR(32) NOT NULL,
+                    bedrock_name VARCHAR(64) NOT NULL,
+                    target_java_name VARCHAR(16) NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    expires_at TIMESTAMP NOT NULL
+                );
+                """;
+
             stmt.execute(createAuthUsersTable);
             stmt.execute(createMojangCacheTable);
+            stmt.execute(createLinksTable);
+            stmt.execute(createTokensTable);
 
-            // Cleanup legacy SJB tables
+            // Cleanup old legacy SJB tables
             executeIgnore(stmt, "DROP TABLE IF EXISTS auth_sync_tokens;");
             executeIgnore(stmt, "DROP TABLE IF EXISTS auth_bedrock_links;");
 
-            // Column migrations for existing SQLite setups (must run before creating index on new columns)
-            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN password_hash VARCHAR(255) DEFAULT NULL;");
-            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN is_official_locked INTEGER DEFAULT 0;");
-            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN bedrock_xuid VARCHAR(32) DEFAULT NULL;");
-            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN session_expiry TIMESTAMP NULL DEFAULT NULL;");
-            executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN tos_accepted INTEGER DEFAULT 0;");
+            // Column migrations for existing SQLite setups
+            executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN password_hash VARCHAR(255) DEFAULT NULL;");
+            executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN is_official_locked INTEGER DEFAULT 0;");
+            executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN bedrock_xuid VARCHAR(32) DEFAULT NULL;");
+            executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN session_expiry TIMESTAMP NULL DEFAULT NULL;");
+            executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN tos_accepted INTEGER DEFAULT 0;");
 
             // Migration: lock all official accounts
-            executeIgnore(stmt, "UPDATE auth_users SET is_official_locked = 1 WHERE account_type = 'OFFICIAL' AND (is_official_locked IS NULL OR is_official_locked = 0);");
+            executeIgnore(stmt, "UPDATE mappleauth_users SET is_official_locked = 1 WHERE account_type = 'OFFICIAL' AND (is_official_locked IS NULL OR is_official_locked = 0);");
 
             // Indexes
-            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_auth_username ON auth_users(username);");
-            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_auth_xuid ON auth_users(bedrock_xuid);");
+            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_mauth_username ON mappleauth_users(username);");
+            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_mauth_xuid ON mappleauth_users(bedrock_xuid);");
+            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_links_xuid ON mappleauth_links(bedrock_xuid);");
+            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_links_java_uuid ON mappleauth_links(java_uuid);");
+            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_tokens_target ON mappleauth_tokens(target_java_name);");
 
             plugin.getLogger().info("SQLite database tables & migrations initialized successfully.");
         } catch (SQLException e) {
