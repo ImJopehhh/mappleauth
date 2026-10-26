@@ -47,4 +47,15 @@ public class BedrockSyncTest {
         assertEquals("Steve", link.javaUsername());
         assertEquals(now, link.linkedAt());
     }
+
+    @Test
+    public void testPendingSjbSessionIdentitySeparation() {
+        UUID javaUuid = UUID.randomUUID();
+        UUID bedrockUuid = UUID.randomUUID();
+        PendingSjbSession session = new PendingSjbSession(javaUuid, "2535400000000000", "Joselyz", "reknah8402", bedrockUuid, System.currentTimeMillis());
+
+        assertEquals("Joselyz", session.javaUsername());
+        assertEquals("reknah8402", session.bedrockUsername());
+        assertNotEquals(session.javaUsername(), session.bedrockUsername());
+    }
 }

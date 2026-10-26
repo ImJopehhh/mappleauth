@@ -44,6 +44,7 @@ public class ProtocolLibAuthListener extends PacketAdapter {
 
     private final MappleAuth plugin;
     private final Map<InetSocketAddress, LoginSession> sessions = new ConcurrentHashMap<>();
+    private final Map<String, Long> activeLoginLocks = new ConcurrentHashMap<>();
 
     // Cached Reflection Objects
     private static MethodAccessor INJECTOR_METHOD_ACCESSOR;
@@ -68,7 +69,17 @@ public class ProtocolLibAuthListener extends PacketAdapter {
         plugin.getServer().getScheduler().runTaskTimerAsynchronously(plugin, () -> {
             long maxAge = 5 * 60 * 1000L;
             sessions.entrySet().removeIf(entry -> entry.getValue().isExpired(maxAge));
+
+            long lockMaxAge = 15 * 1000L;
+            long now = System.currentTimeMillis();
+            activeLoginLocks.entrySet().removeIf(entry -> (now - entry.getValue()) > lockMaxAge);
         }, 1200L, 1200L);
+    }
+
+    public void releaseLoginLock(String username) {
+        if (username != null) {
+            activeLoginLocks.remove(username.toLowerCase());
+        }
     }
 
     @Override
@@ -97,14 +108,16 @@ public class ProtocolLibAuthListener extends PacketAdapter {
         InetSocketAddress address = player.getAddress();
         UUID clientUuid = packet.getUUIDs().readSafely(0);
 
+        // Bedrock detection: STRICTLY connection & Floodgate aware!
+        // MUST NEVER match pure Java usernames to prevent false-positives for incoming Java clients.
         boolean isBedrock = plugin.getFloodgateService().isBedrockUsername(username)
                 || plugin.getFloodgateService().isFloodgateId(clientUuid)
                 || isFloodgateChannel(player)
-                || (plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().isPendingJavaLogin(clientUuid, username));
+                || (plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().isPendingBedrockLogin(clientUuid, username));
 
         if (isBedrock) {
             java.util.Optional<net.mapple.auth.service.BedrockSyncService.PendingSjbSession> optPending =
-                    plugin.getBedrockSyncService() != null ? plugin.getBedrockSyncService().getPendingJavaLogin(clientUuid, username) : java.util.Optional.empty();
+                    plugin.getBedrockSyncService() != null ? plugin.getBedrockSyncService().getPendingBedrockLogin(clientUuid, username) : java.util.Optional.empty();
 
             String finalUsername;
             if (optPending.isPresent()) {
@@ -136,16 +149,35 @@ public class ProtocolLibAuthListener extends PacketAdapter {
 
         sessions.remove(address);
 
-        // Collision Protection: Prevent Java from trampling an in-transit Bedrock login
-        if (plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().hasPendingSessionByUsername(username)) {
-            plugin.getLogger().warning("[SJB Guard] Temporarily blocked incoming Java login for " + username + ": Bedrock login is currently in progress!");
-            String kickMsg = "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
-                    "<yellow>Your account is currently logging in from Bedrock Edition.</yellow><newline>" +
-                    "<gray>Please wait a few moments for the Bedrock session to finish connecting.</gray>";
-            kickPlayer(player, kickMsg);
+        // PRIORITY CHECK 1: Guard against Java collision when Bedrock is in-transit or actively online!
+        if (plugin.getBedrockSyncService() != null) {
+            boolean inProgress = plugin.getBedrockSyncService().isBedrockLoginInProgress(username);
+            boolean activeBedrock = plugin.getBedrockSyncService().isActiveLinkedBedrockByUsername(username);
+            if (inProgress || activeBedrock) {
+                plugin.getLogger().warning("[SJB Guard] Blocked incoming Java login for " + username + 
+                        ": Account is currently " + (inProgress ? "logging in from Bedrock Edition!" : "actively played on Bedrock Edition!"));
+                String kickMsg = "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                        "<yellow>Your account is currently " + (inProgress ? "logging in" : "online") + " from Bedrock Edition.</yellow><newline>" +
+                        "<gray>Please wait a few moments or disconnect from Bedrock first.</gray>";
+                releaseLoginLock(username);
+                kickPlayer(player, kickMsg);
+                packetEvent.setCancelled(true);
+                return;
+            }
+        }
+
+        // PRIORITY CHECK 2: Rapid Concurrent Login Mutex per Username
+        long now = System.currentTimeMillis();
+        Long prevLock = activeLoginLocks.putIfAbsent(username.toLowerCase(), now);
+        if (prevLock != null && (now - prevLock) < 10000L) {
+            plugin.getLogger().warning("[MappleAuth] Concurrently blocked rapid login attempt for " + username);
+            kickPlayer(player, "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                    "<yellow>A login attempt for this account is already in progress.</yellow><newline>" +
+                    "<gray>Please wait a few seconds before trying again.</gray>");
             packetEvent.setCancelled(true);
             return;
         }
+        activeLoginLocks.put(username.toLowerCase(), now);
 
         // Tahan paket di processing pipeline ProtocolLib
         packetEvent.getAsyncMarker().incrementProcessingDelay();
