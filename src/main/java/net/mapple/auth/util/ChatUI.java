@@ -35,15 +35,15 @@ public final class ChatUI {
     }
 
     public static void sendSuccess(CommandSender sender, String message) {
-        sender.sendMessage(MM.deserialize("<color:#2ed573>»</color> <color:#2ed573><b>SUKSES:</b></color> <white>" + message + "</white>"));
+        sender.sendMessage(MM.deserialize("<color:#2ed573>»</color> <color:#2ed573><b>SUCCESS:</b></color> <white>" + message + "</white>"));
     }
 
     public static void sendError(CommandSender sender, String message) {
-        sender.sendMessage(MM.deserialize("<color:#ff4757>»</color> <color:#ff4757><b>GAGAL:</b></color> <white>" + message + "</white>"));
+        sender.sendMessage(MM.deserialize("<color:#ff4757>»</color> <color:#ff4757><b>ERROR:</b></color> <white>" + message + "</white>"));
     }
 
     public static void sendWarning(CommandSender sender, String message) {
-        sender.sendMessage(MM.deserialize("<color:#ffa502>»</color> <color:#ffa502><b>PERINGATAN:</b></color> <white>" + message + "</white>"));
+        sender.sendMessage(MM.deserialize("<color:#ffa502>»</color> <color:#ffa502><b>WARNING:</b></color> <white>" + message + "</white>"));
     }
 
     public static void sendInfo(CommandSender sender, String message) {

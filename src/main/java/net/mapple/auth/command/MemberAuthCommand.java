@@ -27,7 +27,7 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (!(sender instanceof Player player)) {
-            sender.sendMessage("Perintah ini hanya dapat dijalankan oleh pemain di dalam server!");
+            sender.sendMessage("This command can only be executed by players in-game!");
             return true;
         }
 
@@ -36,11 +36,11 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
         // 1. Direct Shortcuts (/login, /l)
         if (cmdName.equals("login") || cmdName.equals("l")) {
             if (!hasPermission(player, "mappleauth.player.login")) {
-                ChatUI.sendError(player, "Anda tidak memiliki izin untuk menggunakan perintah ini!");
+                ChatUI.sendError(player, "You do not have permission to use this command!");
                 return true;
             }
             if (args.length < 1) {
-                ChatUI.sendError(player, "Penggunaan: /login <password>");
+                ChatUI.sendError(player, "Usage: /login <password>");
                 return true;
             }
             plugin.getAuthService().login(player, args[0]);
@@ -50,11 +50,11 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
         // 2. Direct Shortcuts (/register, /reg)
         if (cmdName.equals("register") || cmdName.equals("reg")) {
             if (!hasPermission(player, "mappleauth.player.register")) {
-                ChatUI.sendError(player, "Anda tidak memiliki izin untuk menggunakan perintah ini!");
+                ChatUI.sendError(player, "You do not have permission to use this command!");
                 return true;
             }
             if (args.length < 2) {
-                ChatUI.sendError(player, "Penggunaan: /register <password> <confirmPassword>");
+                ChatUI.sendError(player, "Usage: /register <password> <confirmPassword>");
                 return true;
             }
             plugin.getAuthService().register(player, args[0], args[1]);
@@ -64,7 +64,7 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
         // 3. Direct Shortcuts (/logout)
         if (cmdName.equals("logout")) {
             if (!hasPermission(player, "mappleauth.player.logout")) {
-                ChatUI.sendError(player, "Anda tidak memiliki izin untuk menggunakan perintah ini!");
+                ChatUI.sendError(player, "You do not have permission to use this command!");
                 return true;
             }
             plugin.getAuthService().logout(player);
@@ -74,7 +74,7 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
         // 4. Direct Shortcuts (/sync)
         if (cmdName.equals("sync")) {
             if (!hasPermission(player, "mappleauth.player.sync")) {
-                ChatUI.sendError(player, "Anda tidak memiliki izin untuk menggunakan perintah ini!");
+                ChatUI.sendError(player, "You do not have permission to use this command!");
                 return true;
             }
             handleSync(player, args);
@@ -84,11 +84,11 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
         // 5. Direct Shortcuts (/changepassword, /changepw)
         if (cmdName.equals("changepassword") || cmdName.equals("changepw")) {
             if (!hasPermission(player, "mappleauth.player.changepassword")) {
-                ChatUI.sendError(player, "Anda tidak memiliki izin untuk menggunakan perintah ini!");
+                ChatUI.sendError(player, "You do not have permission to use this command!");
                 return true;
             }
             if (args.length < 2) {
-                ChatUI.sendError(player, "Penggunaan: /changepassword <kataSandiLama> <kataSandiBaru>");
+                ChatUI.sendError(player, "Usage: /changepassword <oldPassword> <newPassword>");
                 return true;
             }
             plugin.getAuthService().changePassword(player, args[0], args[1]);
@@ -105,54 +105,54 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
         switch (sub) {
             case "login" -> {
                 if (!hasPermission(player, "mappleauth.player.login")) {
-                    ChatUI.sendError(player, "Anda tidak memiliki izin untuk menggunakan perintah ini!");
+                    ChatUI.sendError(player, "You do not have permission to use this command!");
                     return true;
                 }
                 if (args.length < 2) {
-                    ChatUI.sendError(player, "Penggunaan: /mauth login <password>");
+                    ChatUI.sendError(player, "Usage: /mauth login <password>");
                     return true;
                 }
                 plugin.getAuthService().login(player, args[1]);
             }
             case "register" -> {
                 if (!hasPermission(player, "mappleauth.player.register")) {
-                    ChatUI.sendError(player, "Anda tidak memiliki izin untuk menggunakan perintah ini!");
+                    ChatUI.sendError(player, "You do not have permission to use this command!");
                     return true;
                 }
                 if (args.length < 3) {
-                    ChatUI.sendError(player, "Penggunaan: /mauth register <password> <confirmPassword>");
+                    ChatUI.sendError(player, "Usage: /mauth register <password> <confirmPassword>");
                     return true;
                 }
                 plugin.getAuthService().register(player, args[1], args[2]);
             }
             case "logout" -> {
                 if (!hasPermission(player, "mappleauth.player.logout")) {
-                    ChatUI.sendError(player, "Anda tidak memiliki izin untuk menggunakan perintah ini!");
+                    ChatUI.sendError(player, "You do not have permission to use this command!");
                     return true;
                 }
                 plugin.getAuthService().logout(player);
             }
             case "changepassword", "changepw" -> {
                 if (!hasPermission(player, "mappleauth.player.changepassword")) {
-                    ChatUI.sendError(player, "Anda tidak memiliki izin untuk menggunakan perintah ini!");
+                    ChatUI.sendError(player, "You do not have permission to use this command!");
                     return true;
                 }
                 if (args.length < 3) {
-                    ChatUI.sendError(player, "Penggunaan: /mauth changepassword <kataSandiLama> <kataSandiBaru>");
+                    ChatUI.sendError(player, "Usage: /mauth changepassword <oldPassword> <newPassword>");
                     return true;
                 }
                 plugin.getAuthService().changePassword(player, args[1], args[2]);
             }
             case "profile" -> {
                 if (!hasPermission(player, "mappleauth.player.profile")) {
-                    ChatUI.sendError(player, "Anda tidak memiliki izin untuk menggunakan perintah ini!");
+                    ChatUI.sendError(player, "You do not have permission to use this command!");
                     return true;
                 }
                 handleProfile(player);
             }
             case "sync" -> {
                 if (!hasPermission(player, "mappleauth.player.sync")) {
-                    ChatUI.sendError(player, "Anda tidak memiliki izin untuk menggunakan perintah ini!");
+                    ChatUI.sendError(player, "You do not have permission to use this command!");
                     return true;
                 }
                 String[] syncArgs = new String[args.length - 1];
@@ -168,32 +168,32 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
     private void handleProfile(Player player) {
         plugin.getAuthRepository().findByUuid(player.getUniqueId()).thenAccept(optPlayer -> {
             if (optPlayer.isEmpty()) {
-                ChatUI.sendError(player, "Data profil tidak ditemukan.");
+                ChatUI.sendError(player, "Profile data not found.");
                 return;
             }
 
             AuthPlayer authPlayer = optPlayer.get();
             plugin.getBedrockSyncRepository().findLinkByJavaUuid(player.getUniqueId()).thenAccept(optLink -> {
                 plugin.getServer().getScheduler().runTask(plugin, () -> {
-                    ChatUI.sendHeader(player, "MAPPLEAUTH", "PROFIL AKUN ANDA");
-                    ChatUI.sendItem(player, "Nama Akun", "<yellow>" + authPlayer.getUsername() + "</yellow>");
+                    ChatUI.sendHeader(player, "MAPPLEAUTH", "YOUR ACCOUNT PROFILE");
+                    ChatUI.sendItem(player, "Account Name", "<yellow>" + authPlayer.getUsername() + "</yellow>");
                     ChatUI.sendItem(player, "UUID", "<gray>" + authPlayer.getUuid() + "</gray>");
-                    ChatUI.sendItem(player, "Tipe Akun", authPlayer.isOfficial() ? "<gold>OFFICIAL (Resmi)</gold>" : (authPlayer.isBedrock() ? "<green>BEDROCK</green>" : "<yellow>CRACK (Offline)</yellow>"));
-                    ChatUI.sendItem(player, "Status Registrasi", authPlayer.isRegistered() ? "<green>Terdaftar</green>" : "<red>Belum Terdaftar</red>");
+                    ChatUI.sendItem(player, "Account Type", authPlayer.isOfficial() ? "<gold>OFFICIAL (Microsoft)</gold>" : (authPlayer.isBedrock() ? "<green>BEDROCK</green>" : "<yellow>CRACK (Offline)</yellow>"));
+                    ChatUI.sendItem(player, "Registration Status", authPlayer.isRegistered() ? "<green>Registered</green>" : "<red>Not Registered</red>");
 
                     if (authPlayer.getSessionExpiry() != null && player.getAddress() != null && authPlayer.isSessionActive(player.getAddress().getAddress().getHostAddress())) {
-                        ChatUI.sendItem(player, "Sesi Auto-Login", "<green>Aktif (IP Terverifikasi)</green>");
+                        ChatUI.sendItem(player, "Auto-Login Session", "<green>Active</green>");
                     } else {
-                        ChatUI.sendItem(player, "Sesi Auto-Login", "<gray>Tidak Aktif</gray>");
+                        ChatUI.sendItem(player, "Auto-Login Session", "<gray>Inactive</gray>");
                     }
 
                     if (optLink.isPresent()) {
-                        ChatUI.sendItem(player, "Tautan Bedrock (SJB)", "<green>" + optLink.get().bedrockName() + " (" + optLink.get().bedrockXuid() + ")</green>");
+                        ChatUI.sendItem(player, "Bedrock Link (SJB)", "<green>" + optLink.get().bedrockName() + " (" + optLink.get().bedrockXuid() + ")</green>");
                     } else {
-                        ChatUI.sendItem(player, "Tautan Bedrock (SJB)", "<gray>Tidak Terhubung</gray>");
+                        ChatUI.sendItem(player, "Bedrock Link (SJB)", "<gray>Not Linked</gray>");
                     }
 
-                    ChatUI.sendItem(player, "Login Terakhir", "<white>" + (authPlayer.getLastLogin() != null ? authPlayer.getLastLogin().toString() : "-") + "</white>");
+                    ChatUI.sendItem(player, "Last Login", "<white>" + (authPlayer.getLastLogin() != null ? authPlayer.getLastLogin().toString() : "-") + "</white>");
                     ChatUI.sendFooter(player);
                 });
             });
@@ -212,24 +212,24 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
             return;
         }
 
-        // Jika argumen berupa 6 digit angka -> Konfirmasi Sync dari Java
+        // If argument is 6-digit numeric token -> Confirm Sync from Java
         if (arg.matches("^\\d{6}$")) {
             plugin.getBedrockSyncService().confirmJavaSync(player, arg);
             return;
         }
 
-        // Jika bukan angka -> Bedrock initiator meminta sync ke akun Java target
+        // Initiator Bedrock requests sync to Java player
         plugin.getBedrockSyncService().initiateBedrockSync(player, arg);
     }
 
     private void sendMemberHelp(Player player) {
-        ChatUI.sendHeader(player, "MAPPLEAUTH", "PERINTAH MEMBER");
-        ChatUI.sendItem(player, "/login <password>", "<gray>Masuk ke akun terdaftar</gray>");
-        ChatUI.sendItem(player, "/register <pw> <pw>", "<gray>Mendaftar akun baru</gray>");
-        ChatUI.sendItem(player, "/logout", "<gray>Keluar dan cabut sesi auto-login</gray>");
-        ChatUI.sendItem(player, "/changepassword <old> <new>", "<gray>Mengubah kata sandi akun</gray>");
-        ChatUI.sendItem(player, "/mauth profile", "<gray>Melihat informasi profil akun Anda</gray>");
-        ChatUI.sendItem(player, "/sync [token|targetJava]", "<gray>Sinkronisasi akun Java-Bedrock</gray>");
+        ChatUI.sendHeader(player, "MAPPLEAUTH", "PLAYER COMMANDS");
+        ChatUI.sendItem(player, "/login <password>", "<gray>Log in to your account</gray>");
+        ChatUI.sendItem(player, "/register <pw> <pw>", "<gray>Register a new account</gray>");
+        ChatUI.sendItem(player, "/logout", "<gray>Log out and end active session</gray>");
+        ChatUI.sendItem(player, "/changepassword <old> <new>", "<gray>Change your account password</gray>");
+        ChatUI.sendItem(player, "/mauth profile", "<gray>View your account profile</gray>");
+        ChatUI.sendItem(player, "/sync [token|targetJava]", "<gray>Link Java and Bedrock accounts</gray>");
         ChatUI.sendFooter(player);
     }
 

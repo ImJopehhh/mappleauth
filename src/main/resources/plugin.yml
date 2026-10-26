@@ -9,41 +9,41 @@ softdepend: [floodgate]
 
 commands:
   mappleauth:
-    description: Perintah otentikasi pemain MappleAuth
+    description: MappleAuth player authentication commands
     aliases: [mauth]
     usage: /mappleauth <login|register|logout|sync|changepassword|profile>
 
   mappleauthadmin:
-    description: Perintah administrator MappleAuth
+    description: MappleAuth administrator management commands
     aliases: [mauthadmin, authadmin]
     usage: /mappleauthadmin <info|profile|setpassword|unregister|lock|unlock|forcelink|unlink|reload>
 
   login:
-    description: Masuk ke akun MappleMC
+    description: Log in to your MappleMC account
     aliases: [l]
     usage: /login <password>
 
   register:
-    description: Mendaftar akun MappleMC
+    description: Register a new MappleMC account
     aliases: [reg]
     usage: /register <password> <confirmPassword>
 
   logout:
-    description: Keluar dan mencabut sesi auto-login
+    description: Log out and terminate active auto-login session
     usage: /logout
 
   sync:
-    description: Sinkronisasi akun Java-Bedrock Edition
+    description: Link Java Edition and Bedrock Edition accounts
     usage: /sync <token|targetJava>
 
   changepassword:
-    description: Mengubah kata sandi akun
+    description: Change account password
     aliases: [changepw]
     usage: /changepassword <oldPassword> <newPassword>
 
 permissions:
   mappleauth.player.*:
-    description: Memberikan akses ke seluruh perintah pemain MappleAuth
+    description: Grants access to all MappleAuth player commands
     default: true
     children:
       mappleauth.player.login: true
@@ -54,26 +54,26 @@ permissions:
       mappleauth.player.sync: true
 
   mappleauth.player.login:
-    description: Izin untuk melakukan login
+    description: Permission to log in
     default: true
   mappleauth.player.register:
-    description: Izin untuk mendaftar akun
+    description: Permission to register an account
     default: true
   mappleauth.player.logout:
-    description: Izin untuk logout dari server
+    description: Permission to log out from the server
     default: true
   mappleauth.player.changepassword:
-    description: Izin untuk mengubah kata sandi
+    description: Permission to change account password
     default: true
   mappleauth.player.profile:
-    description: Izin untuk melihat profil akun sendiri
+    description: Permission to view own account profile
     default: true
   mappleauth.player.sync:
-    description: Izin untuk sinkronisasi Java-Bedrock
+    description: Permission to link Java and Bedrock accounts
     default: true
 
   mappleauth.admin.*:
-    description: Memberikan akses ke perintah administrator MappleAuth (tanpa reload)
+    description: Grants access to MappleAuth administrator commands (excluding reload)
     default: op
     children:
       mappleauth.admin.info: true
@@ -87,5 +87,5 @@ permissions:
       mappleauth.admin.stats: true
 
   mappleauth.admin.reload:
-    description: Izin khusus untuk memuat ulang konfigurasi MappleAuth
+    description: Permission to reload MappleAuth configuration
     default: op

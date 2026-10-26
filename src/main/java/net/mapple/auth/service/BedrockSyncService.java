@@ -30,23 +30,23 @@ public class BedrockSyncService {
 
         boolean isBedrock = floodgateService.isBedrockPlayer(bedrockUuid) || floodgateService.isBedrockUsername(bedrockName);
         if (!isBedrock) {
-            ChatUI.sendError(bedrockPlayer, "Perintah ini hanya dapat dimulai oleh pemain Bedrock Edition!");
+            ChatUI.sendError(bedrockPlayer, "This command can only be initiated by Bedrock Edition players!");
             return CompletableFuture.completedFuture(null);
         }
 
         // Generate 6 digit numeric code
         int code = ThreadLocalRandom.current().nextInt(100000, 999999);
         String token = String.valueOf(code);
-        long expiresAt = System.currentTimeMillis() + (5 * 60 * 1000L); // 5 menit
+        long expiresAt = System.currentTimeMillis() + (5 * 60 * 1000L); // 5 minutes
 
         return syncRepository.createSyncToken(token, bedrockUuid, "BEDROCK", expiresAt).thenRun(() -> {
             plugin.getServer().getScheduler().runTask(plugin, () -> {
-                ChatUI.sendHeader(bedrockPlayer, "MAPPLEAUTH", "SINKRONISASI AKUN");
-                ChatUI.sendItem(bedrockPlayer, "Status", "<yellow>Token Dibuat</yellow>");
-                ChatUI.sendItem(bedrockPlayer, "Kode Token", "<gold><b>" + token + "</b></gold>");
-                ChatUI.sendItem(bedrockPlayer, "Berlaku", "<white>5 Menit</white>");
-                ChatUI.sendItem(bedrockPlayer, "Target Java", "<yellow>" + targetJavaUsername + "</yellow>");
-                ChatUI.sendItem(bedrockPlayer, "Instruksi", "<white>Masuk ke akun Java Anda dan ketik: <yellow><b>/sync " + token + "</b></yellow></white>");
+                ChatUI.sendHeader(bedrockPlayer, "MAPPLEAUTH", "ACCOUNT LINKING");
+                ChatUI.sendItem(bedrockPlayer, "Status", "<yellow>Token Generated</yellow>");
+                ChatUI.sendItem(bedrockPlayer, "Token Code", "<gold><b>" + token + "</b></gold>");
+                ChatUI.sendItem(bedrockPlayer, "Validity", "<white>5 Minutes</white>");
+                ChatUI.sendItem(bedrockPlayer, "Java Target", "<yellow>" + targetJavaUsername + "</yellow>");
+                ChatUI.sendItem(bedrockPlayer, "Instructions", "<white>Log in to your Java account and type: <yellow><b>/sync " + token + "</b></yellow></white>");
                 ChatUI.sendFooter(bedrockPlayer);
 
                 bedrockPlayer.playSound(bedrockPlayer.getLocation(), Sound.BLOCK_NOTE_BLOCK_BELL, 1.0f, 1.0f);
@@ -61,7 +61,7 @@ public class BedrockSyncService {
         return syncRepository.findSyncToken(token).thenCompose(optToken -> {
             if (optToken.isEmpty() || optToken.get().isExpired()) {
                 plugin.getServer().getScheduler().runTask(plugin, () -> {
-                    ChatUI.sendError(javaPlayer, "Kode token sinkronisasi tidak valid atau sudah kedaluwarsa!");
+                    ChatUI.sendError(javaPlayer, "Sync token code is invalid or has expired!");
                 });
                 return CompletableFuture.completedFuture(false);
             }
@@ -87,19 +87,19 @@ public class BedrockSyncService {
                 .thenCompose(v -> syncRepository.deleteSyncToken(token))
                 .thenApply(v -> {
                     plugin.getServer().getScheduler().runTask(plugin, () -> {
-                        ChatUI.sendHeader(javaPlayer, "MAPPLEAUTH", "SINKRONISASI BERHASIL");
-                        ChatUI.sendItem(javaPlayer, "Akun Java", "<yellow>" + javaName + "</yellow>");
-                        ChatUI.sendItem(javaPlayer, "Akun Bedrock", "<yellow>" + finalBedrockName + "</yellow>");
-                        ChatUI.sendItem(javaPlayer, "Status", "<green>Tersinkronisasi!</green>");
-                        ChatUI.sendItem(javaPlayer, "Info", "<white>Mulai sekarang Anda dapat melanjutkan progress akun Java ini dari Bedrock!</white>");
+                        ChatUI.sendHeader(javaPlayer, "MAPPLEAUTH", "LINKING SUCCESSFUL");
+                        ChatUI.sendItem(javaPlayer, "Java Account", "<yellow>" + javaName + "</yellow>");
+                        ChatUI.sendItem(javaPlayer, "Bedrock Account", "<yellow>" + finalBedrockName + "</yellow>");
+                        ChatUI.sendItem(javaPlayer, "Status", "<green>Synchronized!</green>");
+                        ChatUI.sendItem(javaPlayer, "Info", "<white>You can now continue your Java account progression from Bedrock!</white>");
                         ChatUI.sendFooter(javaPlayer);
                         javaPlayer.playSound(javaPlayer.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.2f);
 
                         if (initiatorOnline != null && initiatorOnline.isOnline()) {
-                            ChatUI.sendHeader(initiatorOnline, "MAPPLEAUTH", "SINKRONISASI BERHASIL");
-                            ChatUI.sendItem(initiatorOnline, "Akun Java", "<yellow>" + javaName + "</yellow>");
-                            ChatUI.sendItem(initiatorOnline, "Akun Bedrock", "<yellow>" + finalBedrockName + "</yellow>");
-                            ChatUI.sendItem(initiatorOnline, "Status", "<green>Tersinkronisasi!</green>");
+                            ChatUI.sendHeader(initiatorOnline, "MAPPLEAUTH", "LINKING SUCCESSFUL");
+                            ChatUI.sendItem(initiatorOnline, "Java Account", "<yellow>" + javaName + "</yellow>");
+                            ChatUI.sendItem(initiatorOnline, "Bedrock Account", "<yellow>" + finalBedrockName + "</yellow>");
+                            ChatUI.sendItem(initiatorOnline, "Status", "<green>Synchronized!</green>");
                             ChatUI.sendFooter(initiatorOnline);
                             initiatorOnline.playSound(initiatorOnline.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.2f);
                         }
@@ -113,9 +113,9 @@ public class BedrockSyncService {
         return syncRepository.unlinkAccount(player.getUniqueId()).thenApply(success -> {
             plugin.getServer().getScheduler().runTask(plugin, () -> {
                 if (success) {
-                    ChatUI.sendSuccess(player, "Tautan akun Bedrock berhasil diputuskan dari akun Java Anda.");
+                    ChatUI.sendSuccess(player, "Bedrock account link has been successfully removed from your Java account.");
                 } else {
-                    ChatUI.sendError(player, "Akun Anda tidak memiliki tautan Bedrock yang aktif.");
+                    ChatUI.sendError(player, "Your account does not have an active Bedrock link.");
                 }
             });
             return success;
@@ -125,16 +125,16 @@ public class BedrockSyncService {
     public CompletableFuture<Void> showSyncInfo(Player player) {
         return syncRepository.findLinkByJavaUuid(player.getUniqueId()).thenAccept(optLink -> {
             plugin.getServer().getScheduler().runTask(plugin, () -> {
-                ChatUI.sendHeader(player, "MAPPLEAUTH", "INFORMASI SINKRONISASI");
+                ChatUI.sendHeader(player, "MAPPLEAUTH", "ACCOUNT LINK INFO");
                 if (optLink.isPresent()) {
                     BedrockSyncRepository.BedrockLink link = optLink.get();
-                    ChatUI.sendItem(player, "Status", "<green>Tersinkronisasi</green>");
-                    ChatUI.sendItem(player, "Akun Bedrock", "<yellow>" + link.bedrockName() + "</yellow>");
-                    ChatUI.sendItem(player, "XUID Bedrock", "<gray>" + link.bedrockXuid() + "</gray>");
-                    ChatUI.sendItem(player, "Perintah", "<white>Ketik <yellow><b>/sync unlink</b></yellow> untuk memutuskan tautan.</white>");
+                    ChatUI.sendItem(player, "Status", "<green>Linked</green>");
+                    ChatUI.sendItem(player, "Bedrock Account", "<yellow>" + link.bedrockName() + "</yellow>");
+                    ChatUI.sendItem(player, "Bedrock XUID", "<gray>" + link.bedrockXuid() + "</gray>");
+                    ChatUI.sendItem(player, "Command", "<white>Type <yellow><b>/sync unlink</b></yellow> to disconnect this link.</white>");
                 } else {
-                    ChatUI.sendItem(player, "Status", "<red>Belum Tersinkronisasi</red>");
-                    ChatUI.sendItem(player, "Bantuan", "<white>Gunakan Bedrock Anda dan ketik <yellow><b>/sync " + player.getName() + "</b></yellow></white>");
+                    ChatUI.sendItem(player, "Status", "<red>Not Linked</red>");
+                    ChatUI.sendItem(player, "Help", "<white>Log in with Bedrock and type <yellow><b>/sync " + player.getName() + "</b></yellow></white>");
                 }
                 ChatUI.sendFooter(player);
             });

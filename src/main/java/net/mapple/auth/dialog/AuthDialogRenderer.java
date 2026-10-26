@@ -54,32 +54,32 @@ public class AuthDialogRenderer {
         int buttonWidth = plugin.getConfig().getInt("messages.dialog.button-width", BUTTON_WIDTH);
 
         String titleStr = plugin.getConfig().getString("messages.dialog.title",
-                "<gradient:#f5af19:#e17055><b>MAPPLEMC</b></gradient> <dark_gray>•</dark_gray> <gold><b>Peringatan Akun Resmi</b></gold>");
+                "<gradient:#f5af19:#e17055><b>MAPPLEMC</b></gradient> <dark_gray>•</dark_gray> <gold><b>Official Username Notice</b></gold>");
         Component title = MM.deserialize(titleStr);
 
         String warningText = """
-                <gradient:#f5af19:#e17055><b>» PERINGATAN PENGGUNAAN USERNAME RESMI «</b></gradient><newline><newline>
-                <gray>Sistem mendeteksi bahwa kamu bermain menggunakan <yellow><b>Launcher Offline / Crack</b></yellow>, namun menggunakan username <white><b>{username}</b></white> yang terdaftar sebagai <gold><b>Akun Resmi Mojang / Microsoft</b></gold>.</gray><newline><newline>
-                <gold><b>SYARAT & KETENTUAN (TOS) RESIKO DATA:</b></gold><newline>
-                <gray>• Akun kamu saat ini berstatus <yellow><b>CRACKED</b></yellow> di server.</gray><newline>
-                <gray>• Jika sewaktu-waktu pemilik sah dari akun resmi Mojang ini bergabung atau mengajukan klaim kepemilikan, maka <red><b>kamu berisiko kehilangan seluruh data, inventaris, dan progres akun ini</b></red>.</gray><newline>
-                <gray>• Server <gradient:#f5af19:#e17055><b>MappleMC</b></gradient> <red><b>TIDAK BERTANGGUNG JAWAB</b></red> atas kehilangan data tersebut karena peringatan ini telah diberikan sejak awal.</gray><newline><newline>
-                <dark_gray>Centang persetujuan di bawah ini untuk melanjutkan bermain, atau keluar untuk mengganti nickname di launcher.</dark_gray>
+                <gradient:#f5af19:#e17055><b>» OFFICIAL USERNAME USAGE NOTICE «</b></gradient><newline><newline>
+                <gray>The system detected that you are connecting using an <yellow><b>Offline / Cracked Launcher</b></yellow>, but using the username <white><b>{username}</b></white> which is registered as an <gold><b>Official Mojang / Microsoft Account</b></gold>.</gray><newline><newline>
+                <gold><b>TERMS OF SERVICE (TOS) & DATA RISK NOTICE:</b></gold><newline>
+                <gray>• Your account is currently recognized as <yellow><b>CRACKED</b></yellow> on the server.</gray><newline>
+                <gray>• If the legitimate owner of this Mojang account joins or claims ownership in the future, <red><b>you risk losing all player data, inventory, and progression associated with this username</b></red>.</gray><newline>
+                <gray>• The server <gradient:#f5af19:#e17055><b>MappleMC</b></gradient> <red><b>HOLDS NO RESPONSIBILITY</b></red> for any lost data as this warning was presented upon first connection.</gray><newline><newline>
+                <dark_gray>Check the agreement box below to proceed, or disconnect to change your username in your launcher.</dark_gray>
                 """.replace("{username}", player.getName());
 
         DialogBody body = DialogBody.plainMessage(MM.deserialize(warningText), dialogWidth);
 
         String checkboxStr = plugin.getConfig().getString("messages.dialog.checkbox",
-                "<gold>Saya mengerti & menerima risiko kehilangan data jika akun diklaim pemilik asli.</gold>");
+                "<gold>I understand & accept the risk of data loss if claimed by the official account owner.</gold>");
         DialogInput agreeCheckbox = DialogInput.bool(
                 "tos_agreement",
                 MM.deserialize(checkboxStr)
         ).initial(false).build();
 
         String proceedStr = plugin.getConfig().getString("messages.dialog.proceed-button",
-                "<gradient:#f5af19:#e17055><b>✔ Saya Mengerti & Lanjutkan (Proceed)</b></gradient>");
+                "<gradient:#f5af19:#e17055><b>✔ I Understand & Proceed</b></gradient>");
         ActionButton proceedBtn = ActionButton.builder(MM.deserialize(proceedStr))
-                .tooltip(MM.deserialize("<gray>Klik untuk melanjutkan masuk ke server (Wajib centang persetujuan)</gray>"))
+                .tooltip(MM.deserialize("<gray>Click to proceed into the server (Agreement checkbox required)</gray>"))
                 .width(buttonWidth)
                 .action(DialogAction.customClick((view, audience) -> {
                     Boolean agreed = view.getBoolean("tos_agreement");
@@ -88,10 +88,10 @@ public class AuthDialogRenderer {
                             pendingTosPlayers.remove(player.getUniqueId());
                             plugin.getAuthRepository().setTosAccepted(player.getUniqueId(), true);
                             player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
-                            player.sendMessage(MM.deserialize("<dark_gray>[<gradient:#f5af19:#e17055><bold>MappleAuth</bold></gradient>]</dark_gray> <gold>Persetujuan ToS diterima. Selamat bermain di server MappleMC!</gold>"));
+                            player.sendMessage(MM.deserialize("<dark_gray>[<gradient:#f5af19:#e17055><bold>MappleAuth</bold></gradient>]</dark_gray> <gold>ToS agreement accepted. Welcome to MappleMC!</gold>"));
                         } else {
                             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
-                            player.sendMessage(MM.deserialize("<dark_gray>[<gradient:#f5af19:#e17055><bold>MappleAuth</bold></gradient>]</dark_gray> <red><b>[!] PERINGATAN:</b> Kamu wajib mencentang kotak <b>'Saya mengerti & menerima risiko'</b> untuk dapat melanjutkan!</red>"));
+                            player.sendMessage(MM.deserialize("<dark_gray>[<gradient:#f5af19:#e17055><bold>MappleAuth</bold></gradient>]</dark_gray> <red><b>[!] WARNING:</b> You must check the <b>'I understand & accept the risk'</b> box to proceed!</red>"));
                             showTosWarningDialog(player);
                         }
                     });
@@ -99,16 +99,16 @@ public class AuthDialogRenderer {
                 .build();
 
         String disconnectStr = plugin.getConfig().getString("messages.dialog.disconnect-button",
-                "<red><b>✕ Keluar dari Server (Disconnect)</b></red>");
+                "<red><b>✕ Disconnect from Server</b></red>");
         ActionButton disconnectBtn = ActionButton.builder(MM.deserialize(disconnectStr))
-                .tooltip(MM.deserialize("<gray>Keluar dari server untuk mengganti username di launcher</gray>"))
+                .tooltip(MM.deserialize("<gray>Disconnect from the server to change your username in your launcher</gray>"))
                 .width(buttonWidth)
                 .action(DialogAction.customClick((view, audience) -> {
                     Bukkit.getScheduler().runTask(plugin, () -> {
                         pendingTosPlayers.remove(player.getUniqueId());
                         player.kick(MM.deserialize(
-                                "<red><b>Kamu memilih untuk keluar dari server.</b><newline><newline>" +
-                                "<yellow>Silakan ganti nickname di launcher kamu dengan nama lain yang belum terdaftar di Mojang agar data kamu aman dan permanen!</yellow></red>"
+                                "<red><b>You chose to disconnect from the server.</b><newline><newline>" +
+                                "<yellow>Please change your launcher username to an unregistered name to keep your progress safe and permanent!</yellow></red>"
                         ));
                     });
                 }, CALLBACK_OPTIONS))

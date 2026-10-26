@@ -151,10 +151,10 @@ public class PlayerJoinListener implements Listener {
         player.showTitle(Title.title(title, sub, times));
         player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.2f);
 
-        ChatUI.sendHeader(player, "MAPPLEAUTH", "AUTENTIKASI BERHASIL");
-        ChatUI.sendItem(player, "Tipe Akun", "<green><b>BEDROCK EDITION</b></green>");
-        ChatUI.sendItem(player, "Otentikasi", "<white>Xbox Live (Auto-Login)</white>");
-        ChatUI.sendItem(player, "Sinkronisasi", "<gray>Ketik <yellow><b>/sync " + player.getName().replace(".", "") + "</b></yellow> jika ingin sinkron ke Java.</gray>");
+        ChatUI.sendHeader(player, "MAPPLEAUTH", "AUTHENTICATION SUCCESSFUL");
+        ChatUI.sendItem(player, "Account Type", "<green><b>BEDROCK EDITION</b></green>");
+        ChatUI.sendItem(player, "Authentication", "<white>Xbox Live (Auto-Login)</white>");
+        ChatUI.sendItem(player, "Synchronization", "<gray>Type <yellow><b>/sync " + player.getName().replace(".", "") + "</b></yellow> to link with Java Edition.</gray>");
         ChatUI.sendFooter(player);
     }
 
@@ -165,9 +165,9 @@ public class PlayerJoinListener implements Listener {
         player.showTitle(Title.title(title, sub, times));
         player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.2f);
 
-        ChatUI.sendHeader(player, "MAPPLEAUTH", "AUTENTIKASI RESMI");
-        ChatUI.sendItem(player, "Tipe Akun", "<gold><b>OFFICIAL (Akun Resmi Microsoft)</b></gold>");
-        ChatUI.sendItem(player, "Otentikasi", "<green>Terverifikasi Mojang / Microsoft</green>");
+        ChatUI.sendHeader(player, "MAPPLEAUTH", "OFFICIAL AUTHENTICATION");
+        ChatUI.sendItem(player, "Account Type", "<gold><b>OFFICIAL (Microsoft Account)</b></gold>");
+        ChatUI.sendItem(player, "Authentication", "<green>Verified by Mojang / Microsoft</green>");
         ChatUI.sendItem(player, "UUID", "<yellow>" + player.getUniqueId() + "</yellow>");
         ChatUI.sendFooter(player);
     }
@@ -175,14 +175,14 @@ public class PlayerJoinListener implements Listener {
     private void showSessionRestoredWelcome(Player player) {
         Title.Times times = Title.Times.times(Duration.ofSeconds(1), Duration.ofSeconds(3), Duration.ofSeconds(1));
         Component title = miniMessage.deserialize("<gradient:#f5af19:#e17055><b>AUTO-LOGIN</b></gradient>");
-        Component sub = miniMessage.deserialize("<gray>Sesi Aktif: <green><b>IP Terverifikasi</b></green></gray>");
+        Component sub = miniMessage.deserialize("<gray>Status: <green><b>Session Active</b></green></gray>");
         player.showTitle(Title.title(title, sub, times));
         player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
 
-        ChatUI.sendHeader(player, "MAPPLEAUTH", "SESI AUTO-LOGIN");
-        ChatUI.sendItem(player, "Status", "<green>Login Otomatis Berhasil</green>");
-        ChatUI.sendItem(player, "Masa Sesi", "<white>Maksimal 3 Jam (IP yang sama)</white>");
-        ChatUI.sendItem(player, "Keamanan", "<gray>Ketik <yellow><b>/logout</b></yellow> untuk mencabut sesi saat selesai bermain.</gray>");
+        ChatUI.sendHeader(player, "MAPPLEAUTH", "AUTO-LOGIN SESSION");
+        ChatUI.sendItem(player, "Status", "<green>Automatic Login Successful</green>");
+        ChatUI.sendItem(player, "Session", "<green>Active</green>");
+        ChatUI.sendItem(player, "Security", "<gray>Type <yellow><b>/logout</b></yellow> to end your session when finished playing.</gray>");
         ChatUI.sendFooter(player);
     }
 
@@ -199,7 +199,7 @@ public class PlayerJoinListener implements Listener {
     public void onPlayerChat(AsyncChatEvent event) {
         if (plugin.getDialogRenderer().isPendingTos(event.getPlayer().getUniqueId())) {
             event.setCancelled(true);
-            ChatUI.sendError(event.getPlayer(), "Harap selesaikan dialog peringatan sebelum mengetik di chat!");
+            ChatUI.sendError(event.getPlayer(), "Please complete the warning dialog before typing in chat!");
         }
     }
 
@@ -207,7 +207,7 @@ public class PlayerJoinListener implements Listener {
     public void onPlayerCommand(PlayerCommandPreprocessEvent event) {
         if (plugin.getDialogRenderer().isPendingTos(event.getPlayer().getUniqueId())) {
             event.setCancelled(true);
-            ChatUI.sendError(event.getPlayer(), "Harap selesaikan dialog peringatan sebelum menggunakan perintah!");
+            ChatUI.sendError(event.getPlayer(), "Please complete the warning dialog before using commands!");
         }
     }
 
