@@ -124,7 +124,7 @@ public class MojangService {
                                 String rawId = player.get("raw_id").getAsString();
                                 UUID mojangUuid = parseUndashedUuid(rawId);
                                 cacheRepository.cacheResult(username, true, mojangUuid);
-                                plugin.getLogger().info("[MappleAuth] Fallback API confirmed " + username + " as OFFICIAL.");
+                                plugin.debug("Fallback API confirmed " + username + " as OFFICIAL.");
                                 return true;
                             }
                         } catch (Exception e) {

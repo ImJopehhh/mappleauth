@@ -17,9 +17,9 @@ public class FloodgateService {
         this.plugin = plugin;
         this.floodgateInstalled = Bukkit.getPluginManager().isPluginEnabled("floodgate");
         if (floodgateInstalled) {
-            plugin.getLogger().info("[MappleAuth] Floodgate detected! Bedrock auto-login enabled.");
+            plugin.getLogger().info("Floodgate detected! Bedrock auto-login enabled.");
         } else {
-            plugin.getLogger().info("[MappleAuth] Floodgate not found. Running in Java-only mode.");
+            plugin.getLogger().info("Floodgate not found. Running in Java-only mode.");
         }
     }
 
