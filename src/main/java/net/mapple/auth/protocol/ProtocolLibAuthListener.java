@@ -12,6 +12,9 @@ import com.comphenix.protocol.reflect.accessors.Accessors;
 import com.comphenix.protocol.reflect.accessors.FieldAccessor;
 import com.comphenix.protocol.reflect.accessors.MethodAccessor;
 import com.comphenix.protocol.wrappers.WrappedChatComponent;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import net.mapple.auth.MappleAuth;
 import net.mapple.auth.model.AccountType;
 import net.mapple.auth.model.AuthPlayer;
@@ -345,12 +348,18 @@ public class ProtocolLibAuthListener extends PacketAdapter {
 
     private void kickPlayer(Player player, String reason) {
         try {
+            Component component = MiniMessage.miniMessage().deserialize(reason);
+            String json = GsonComponentSerializer.gson().serialize(component);
             PacketContainer kickPacket = new PacketContainer(DISCONNECT);
-            kickPacket.getChatComponents().write(0, WrappedChatComponent.fromText(reason));
+            kickPacket.getChatComponents().write(0, WrappedChatComponent.fromJson(json));
             ProtocolLibrary.getProtocolManager().sendServerPacket(player, kickPacket);
         } catch (Exception ignored) {
         } finally {
-            player.kickPlayer(reason);
+            try {
+                player.kick(MiniMessage.miniMessage().deserialize(reason));
+            } catch (Throwable t) {
+                player.kickPlayer(reason);
+            }
         }
     }
 

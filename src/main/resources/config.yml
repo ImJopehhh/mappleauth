@@ -69,6 +69,7 @@ settings:
   official-spoof-kick-message: "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline><gray>Akun <b><yellow>{player}</yellow></b> telah terverifikasi sebagai <gold><b>Akun Resmi Microsoft</b></gold>.</gray><newline><white>Silakan gunakan launcher Minecraft Original resmi untuk melanjutkan.</white>"
 
 messages:
+  logout-kick: "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline><green>Anda telah berhasil logout dari server.</green><newline><gray>Sesi auto-login Anda telah dicabut.<newline><white>Silakan hubungkan kembali untuk masuk ke server.</white>"
   timeout-kick: "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline><gray>Batas waktu autentikasi habis (60 detik).</gray><newline><white>Silakan hubungkan kembali dan login tepat waktu.</white>"
 
   title:
