@@ -63,11 +63,16 @@ public class PlayerJoinListener implements Listener {
         LoginSession session = (address != null && plugin.getProtocolListener() != null)
                 ? plugin.getProtocolListener().getSession(address) : null;
 
+        // Deteksi koneksi Bedrock secara deterministik (Network Layer & Session Aware)
+        boolean isBedrockSession = (session != null && session.getAccountType() == AccountType.BEDROCK);
+        boolean isFloodgateNetty = (plugin.getProtocolListener() != null && plugin.getProtocolListener().isFloodgateChannel(player));
+        boolean isActualBedrock = isBedrockSession || isFloodgateNetty || plugin.getFloodgateService().isFloodgateId(uuid) || plugin.getFloodgateService().isBedrockUsername(username);
+
         // 0. CHECKPOINT 4: Guarded SJB Linked Bedrock Verification
         boolean hasPendingSjb = plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().hasPendingSession(uuid);
         Optional<BedrockLink> optLink = plugin.getBedrockSyncService() != null ? plugin.getBedrockSyncService().getCachedLinkByJavaUuid(uuid) : Optional.empty();
 
-        if (hasPendingSjb || (optLink.isPresent() && plugin.getFloodgateService().isBedrockPlayer(uuid))) {
+        if (isActualBedrock && (hasPendingSjb || optLink.isPresent())) {
             if (optLink.isEmpty()) {
                 if (plugin.getBedrockSyncService() != null) plugin.getBedrockSyncService().cancelPendingHandshake(uuid);
                 player.kick(miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
@@ -114,11 +119,7 @@ public class PlayerJoinListener implements Listener {
         }
 
         // 1. BEDROCK (Floodgate) Player Detection (Standard unlinked)
-        boolean isBedrock = plugin.getFloodgateService().isBedrockPlayer(uuid) ||
-                            plugin.getFloodgateService().isFloodgateId(uuid) ||
-                            plugin.getFloodgateService().isBedrockUsername(username);
-
-        if (isBedrock) {
+        if (isActualBedrock) {
             if (address != null && plugin.getProtocolListener() != null) {
                 plugin.getProtocolListener().removeSession(address);
             }
@@ -126,7 +127,12 @@ public class PlayerJoinListener implements Listener {
             return;
         }
 
-        // 2. JAVA OFFICIAL (Mojang Verified) Player Detection
+        // 2. JAVA CLIENT: Clean up active linked bedrock flag if taking over from Bedrock
+        if (plugin.getBedrockSyncService() != null) {
+            plugin.getBedrockSyncService().removeActiveLinkedBedrock(uuid);
+        }
+
+        // JAVA OFFICIAL (Mojang Verified) Player Detection
         boolean isOfficialHandshake = (session != null && session.getAccountType() == AccountType.OFFICIAL);
         boolean isV4Uuid = (uuid.version() == 4);
 
