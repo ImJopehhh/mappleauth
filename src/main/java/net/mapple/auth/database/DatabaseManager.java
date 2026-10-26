@@ -157,6 +157,9 @@ public class DatabaseManager {
             executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN session_expiry TIMESTAMP NULL DEFAULT NULL;");
             executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN tos_accepted INT DEFAULT 0;");
 
+            // Migration: lock all official accounts
+            executeIgnore(stmt, "UPDATE auth_users SET is_official_locked = 1 WHERE account_type = 'OFFICIAL' AND (is_official_locked IS NULL OR is_official_locked = 0);");
+
             plugin.getLogger().info("MySQL database tables & migrations initialized successfully.");
         } catch (SQLException e) {
             plugin.getLogger().log(Level.SEVERE, "Failed to create MySQL database tables!", e);
@@ -232,6 +235,9 @@ public class DatabaseManager {
             executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN bedrock_xuid VARCHAR(32) DEFAULT NULL;");
             executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN session_expiry TIMESTAMP NULL DEFAULT NULL;");
             executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN tos_accepted INTEGER DEFAULT 0;");
+
+            // Migration: lock all official accounts
+            executeIgnore(stmt, "UPDATE auth_users SET is_official_locked = 1 WHERE account_type = 'OFFICIAL' AND (is_official_locked IS NULL OR is_official_locked = 0);");
 
             // Indexes
             executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_auth_username ON auth_users(username);");

@@ -84,4 +84,23 @@ class AuthPlayerTest {
         crackedPlayer.setSessionExpiry(new Timestamp(System.currentTimeMillis() - 1000L));
         assertFalse(crackedPlayer.isSessionActive(testIp));
     }
+
+    @Test
+    void testOfficialAccountEnforcesLockEvenIfFalse() {
+        AuthPlayer legacyOfficialPlayer = new AuthPlayer(
+            UUID.randomUUID(),
+            "LegacyOfficialUser",
+            AccountType.OFFICIAL,
+            null,
+            false, // legacy boolean false
+            null,
+            null,
+            new Timestamp(System.currentTimeMillis()),
+            new Timestamp(System.currentTimeMillis()),
+            "127.0.0.1"
+        );
+
+        assertTrue(legacyOfficialPlayer.isOfficial());
+        assertTrue(legacyOfficialPlayer.isOfficialLocked(), "Official account must always be locked even if flag was initialized false");
+    }
 }

@@ -128,7 +128,8 @@ public class ProtocolLibAuthListener extends PacketAdapter {
         // Query non-blocking database lokal
         plugin.getAuthRepository().findByUsername(username).thenAcceptAsync(optDbPlayer -> {
             try {
-                boolean isLockedOfficial = optDbPlayer.isPresent() && optDbPlayer.get().isOfficialLocked();
+                boolean isLockedOfficial = optDbPlayer.isPresent() && 
+                        (optDbPlayer.get().isOfficialLocked() || optDbPlayer.get().getAccountType() == AccountType.OFFICIAL);
 
                 if (isLockedOfficial) {
                     boolean isClientClaimingOnline = (clientUuid != null && clientUuid.version() == 4);
@@ -136,8 +137,9 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                         plugin.getLogger().warning("[MappleAuth] Blocked cracked client trying to join locked official account: " + username);
                         String kickMsg = plugin.getConfig().getString("settings.official-spoof-kick-message",
                                 "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
-                                "<gray>Akun <b><yellow>" + username + "</yellow></b> telah terverifikasi sebagai <gold><b>Akun Resmi Microsoft</b></gold>.</gray><newline>" +
-                                "<white>Silakan gunakan launcher Minecraft Original resmi untuk melanjutkan.</white>");
+                                "<gray>Akun <b><yellow>{player}</yellow></b> telah terverifikasi sebagai <gold><b>Akun Resmi Microsoft</b></gold>.</gray><newline>" +
+                                "<white>Silakan gunakan launcher Minecraft Original resmi untuk melanjutkan.</white>")
+                                .replace("{player}", username);
                         kickPlayer(player, kickMsg);
                         synchronized (packetEvent.getAsyncMarker().getProcessingLock()) {
                             packetEvent.setCancelled(true);
@@ -209,7 +211,8 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                                 } else {
                                     plugin.getLogger().warning("[MappleAuth] " + username + " blocked: strict anti-spoofing enabled in config.yml.");
                                     String kickMsg = plugin.getConfig().getString("settings.official-spoof-kick-message",
-                                            "Akun ini terdaftar sebagai Akun Official Mojang / Microsoft.\nHarap gunakan launcher resmi atau ganti nama Anda.");
+                                            "Akun ini terdaftar sebagai Akun Official Mojang / Microsoft.\nHarap gunakan launcher resmi atau ganti nama Anda.")
+                                            .replace("{player}", username);
                                     kickPlayer(player, kickMsg);
                                     synchronized (packetEvent.getAsyncMarker().getProcessingLock()) {
                                         packetEvent.setCancelled(true);

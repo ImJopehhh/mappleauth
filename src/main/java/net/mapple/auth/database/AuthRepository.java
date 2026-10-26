@@ -42,7 +42,7 @@ public class AuthRepository {
 
     public CompletableFuture<Optional<AuthPlayer>> findByUsername(String username) {
         return CompletableFuture.supplyAsync(() -> {
-            String query = "SELECT " + SELECT_COLS + " FROM auth_users WHERE LOWER(username) = LOWER(?);";
+            String query = "SELECT " + SELECT_COLS + " FROM auth_users WHERE LOWER(username) = LOWER(?) ORDER BY is_official_locked DESC, (account_type = 'OFFICIAL') DESC LIMIT 1;";
             try (Connection conn = databaseManager.getConnection();
                  PreparedStatement stmt = conn.prepareStatement(query)) {
                 stmt.setString(1, username);
