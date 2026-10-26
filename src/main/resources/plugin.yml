@@ -3,7 +3,7 @@ version: '1.0.0-SNAPSHOT'
 main: net.mapple.auth.MappleAuth
 api-version: '1.21'
 author: MappleMC Team
-description: Hybrid Authentication Engine (Crack, Official & Bedrock SJB) for Paper 1.21.1
+description: Hybrid Authentication Engine (Crack, Official & Bedrock) for Paper 1.21.1
 depend: [ProtocolLib]
 softdepend: [floodgate]
 
@@ -11,12 +11,12 @@ commands:
   mappleauth:
     description: MappleAuth player authentication commands
     aliases: [mauth]
-    usage: /mappleauth <login|register|logout|sync|changepassword|profile>
+    usage: /mappleauth <login|register|logout|changepassword|profile>
 
   mappleauthadmin:
     description: MappleAuth administrator management commands
     aliases: [mauthadmin, authadmin]
-    usage: /mappleauthadmin <info|profile|setpassword|unregister|lock|unlock|forcelink|unlink|reload>
+    usage: /mappleauthadmin <info|profile|setpassword|unregister|lock|unlock|reload>
 
   login:
     description: Log in to your MappleMC account
@@ -31,10 +31,6 @@ commands:
   logout:
     description: Log out and terminate active auto-login session
     usage: /logout
-
-  sync:
-    description: Link Java Edition and Bedrock Edition accounts
-    usage: /sync <token|targetJava>
 
   changepassword:
     description: Change account password
@@ -51,7 +47,6 @@ permissions:
       mappleauth.player.logout: true
       mappleauth.player.changepassword: true
       mappleauth.player.profile: true
-      mappleauth.player.sync: true
 
   mappleauth.player.login:
     description: Permission to log in
@@ -68,9 +63,6 @@ permissions:
   mappleauth.player.profile:
     description: Permission to view own account profile
     default: true
-  mappleauth.player.sync:
-    description: Permission to link Java and Bedrock accounts
-    default: true
 
   mappleauth.admin.*:
     description: Grants access to MappleAuth administrator commands (excluding reload)
@@ -82,8 +74,6 @@ permissions:
       mappleauth.admin.unregister: true
       mappleauth.admin.lock: true
       mappleauth.admin.unlock: true
-      mappleauth.admin.forcelink: true
-      mappleauth.admin.unlink: true
       mappleauth.admin.stats: true
 
   mappleauth.admin.reload:

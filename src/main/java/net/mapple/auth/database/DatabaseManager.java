@@ -119,32 +119,13 @@ public class DatabaseManager {
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
             """;
 
-        String createBedrockLinksTable = """
-            CREATE TABLE IF NOT EXISTS auth_bedrock_links (
-                id INT AUTO_INCREMENT PRIMARY KEY,
-                java_uuid VARCHAR(36) NOT NULL,
-                bedrock_xuid VARCHAR(32) NOT NULL UNIQUE,
-                bedrock_name VARCHAR(32) NOT NULL,
-                linked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                INDEX idx_java_uuid (java_uuid),
-                INDEX idx_bedrock_xuid (bedrock_xuid)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-            """;
-
-        String createSyncTokensTable = """
-            CREATE TABLE IF NOT EXISTS auth_sync_tokens (
-                token VARCHAR(6) NOT NULL PRIMARY KEY,
-                initiator_uuid VARCHAR(36) NOT NULL,
-                initiator_type VARCHAR(10) NOT NULL,
-                expires_at BIGINT NOT NULL
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-            """;
-
         try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
             stmt.execute(createAuthUsersTable);
             stmt.execute(createMojangCacheTable);
-            stmt.execute(createBedrockLinksTable);
-            stmt.execute(createSyncTokensTable);
+
+            // Cleanup legacy SJB tables
+            executeIgnore(stmt, "DROP TABLE IF EXISTS auth_sync_tokens;");
+            executeIgnore(stmt, "DROP TABLE IF EXISTS auth_bedrock_links;");
 
             // Indexes
             executeIgnore(stmt, "CREATE INDEX idx_auth_username ON auth_users(username);");
@@ -200,25 +181,6 @@ public class DatabaseManager {
             );
             """;
 
-        String createBedrockLinksTable = """
-            CREATE TABLE IF NOT EXISTS auth_bedrock_links (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                java_uuid VARCHAR(36) NOT NULL,
-                bedrock_xuid VARCHAR(32) NOT NULL UNIQUE,
-                bedrock_name VARCHAR(32) NOT NULL,
-                linked_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-            );
-            """;
-
-        String createSyncTokensTable = """
-            CREATE TABLE IF NOT EXISTS auth_sync_tokens (
-                token VARCHAR(6) PRIMARY KEY,
-                initiator_uuid VARCHAR(36) NOT NULL,
-                initiator_type VARCHAR(10) NOT NULL,
-                expires_at BIGINT NOT NULL
-            );
-            """;
-
         try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
             // Enable WAL mode & normal synchronous for high-concurrency non-blocking reads/writes
             executeIgnore(stmt, "PRAGMA journal_mode = WAL;");
@@ -226,8 +188,10 @@ public class DatabaseManager {
 
             stmt.execute(createAuthUsersTable);
             stmt.execute(createMojangCacheTable);
-            stmt.execute(createBedrockLinksTable);
-            stmt.execute(createSyncTokensTable);
+
+            // Cleanup legacy SJB tables
+            executeIgnore(stmt, "DROP TABLE IF EXISTS auth_sync_tokens;");
+            executeIgnore(stmt, "DROP TABLE IF EXISTS auth_bedrock_links;");
 
             // Column migrations for existing SQLite setups (must run before creating index on new columns)
             executeIgnore(stmt, "ALTER TABLE auth_users ADD COLUMN password_hash VARCHAR(255) DEFAULT NULL;");

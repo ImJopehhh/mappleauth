@@ -178,7 +178,7 @@ public class AuthService {
 
             AuthPlayer authPlayer = optPlayer.get();
             if (authPlayer.isOfficial()) {
-                ChatUI.sendError(player, "Official accounts do not use a server local password.");
+                ChatUI.sendError(player, "Official accounts do not have a password!");
                 return CompletableFuture.completedFuture(false);
             }
 
