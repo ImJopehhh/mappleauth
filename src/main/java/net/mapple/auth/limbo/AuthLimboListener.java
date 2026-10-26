@@ -118,7 +118,7 @@ public class AuthLimboListener implements Listener {
     public void onChat(AsyncChatEvent event) {
         if (limboManager.isUnauthenticated(event.getPlayer().getUniqueId())) {
             event.setCancelled(true);
-            ChatUI.sendError(event.getPlayer(), "Kamu harus login terlebih dahulu sebelum dapat mengetik di chat!");
+            ChatUI.sendError(event.getPlayer(), "You must log in before you can chat!");
         }
     }
 
@@ -130,7 +130,7 @@ public class AuthLimboListener implements Listener {
             String commandName = message.split(" ")[0];
             if (!ALLOWED_COMMANDS.contains(commandName)) {
                 event.setCancelled(true);
-                ChatUI.sendError(player, "Kamu harus login terlebih dahulu sebelum dapat menggunakan perintah ini!");
+                ChatUI.sendError(player, "You must log in before using this command!");
             }
         }
     }

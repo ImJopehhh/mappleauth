@@ -62,15 +62,15 @@ settings:
   #   - false : Pemain crack yang memakai nama official akan langsung ditolak/ditendang (Strict Mode).
   allow-cracked-on-official-name: true
 
-  # Tampilkan popup Paper Dialog API persetujuan ToS Resiko Data untuk pemain crack ber-username official
+  # Show Paper Dialog API ToS agreement popup for cracked players using an official username
   enable-tos-dialog: true
 
-  # Pesan kick jika launcher crack mencoba masuk dengan akun yang sudah di-lock sebagai Official
-  official-spoof-kick-message: "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline><gray>Akun <b><yellow>{player}</yellow></b> telah terverifikasi sebagai <gold><b>Akun Resmi Microsoft</b></gold>.</gray><newline><white>Silakan gunakan launcher Minecraft Original resmi untuk melanjutkan.</white>"
+  # Kick message if a cracked launcher attempts to join an account that is locked as Official
+  official-spoof-kick-message: "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline><gray>The account <b><yellow>{player}</yellow></b> is verified as an <gold><b>Official Microsoft Account</b></gold>.</gray><newline><white>Please use the official Minecraft launcher to log in.</white>"
 
 messages:
-  logout-kick: "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline><green>Anda telah berhasil logout dari server.</green><newline><gray>Sesi auto-login Anda telah dicabut.<newline><white>Silakan hubungkan kembali untuk masuk ke server.</white>"
-  timeout-kick: "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline><gray>Batas waktu autentikasi habis (60 detik).</gray><newline><white>Silakan hubungkan kembali dan login tepat waktu.</white>"
+  logout-kick: "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline><green>You have successfully logged out from the server.</green><newline><gray>Your auto-login session has been terminated.<newline><white>Please reconnect to log in again.</white>"
+  timeout-kick: "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline><gray>Authentication timed out (60 seconds).</gray><newline><white>Please reconnect and log in promptly.</white>"
 
   title:
     official:
@@ -86,7 +86,7 @@ messages:
   dialog:
     width: 340
     button-width: 290
-    title: "<gradient:#f5af19:#e17055><b>MAPPLEMC</b></gradient> <dark_gray>•</dark_gray> <gold><b>Peringatan Akun Resmi</b></gold>"
-    checkbox: "<gold>Saya mengerti & menerima risiko kehilangan data jika akun diklaim pemilik asli.</gold>"
-    proceed-button: "<gradient:#f5af19:#e17055><b>✔ Saya Mengerti & Lanjutkan (Proceed)</b></gradient>"
-    disconnect-button: "<red><b>✕ Keluar dari Server (Disconnect)</b></red>"
+    title: "<gradient:#f5af19:#e17055><b>MAPPLEMC</b></gradient> <dark_gray>•</dark_gray> <gold><b>Official Username Notice</b></gold>"
+    checkbox: "<gold>I understand & accept the risk of data loss if claimed by the official account owner.</gold>"
+    proceed-button: "<gradient:#f5af19:#e17055><b>✔ I Understand & Proceed</b></gradient>"
+    disconnect-button: "<red><b>✕ Disconnect from Server</b></red>"

@@ -59,39 +59,39 @@ public class AuthLimboManager {
         player.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, PotionEffect.INFINITE_DURATION, 0, false, false));
         player.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, PotionEffect.INFINITE_DURATION, 5, false, false));
 
-        // Tampilkan pesan awal
+        // Initial limbo message
         if (isRegistered) {
-            ChatUI.sendHeader(player, "MAPPLEAUTH", "AUTENTIKASI AKUN");
-            ChatUI.sendItem(player, "Status", "<yellow>CRACK (Terdaftar)</yellow>");
-            ChatUI.sendItem(player, "Instruksi", "<white>Ketik <yellow><b>/login <password></b></yellow> untuk bermain.</white>");
+            ChatUI.sendHeader(player, "MAPPLEAUTH", "ACCOUNT AUTHENTICATION");
+            ChatUI.sendItem(player, "Status", "<yellow>CRACK (Registered)</yellow>");
+            ChatUI.sendItem(player, "Instructions", "<white>Type <yellow><b>/login <password></b></yellow> to play.</white>");
             ChatUI.sendFooter(player);
         } else {
-            ChatUI.sendHeader(player, "MAPPLEAUTH", "REGISTRASI BARU");
-            ChatUI.sendItem(player, "Status", "<yellow>CRACK (Pemain Baru)</yellow>");
-            ChatUI.sendItem(player, "Instruksi", "<white>Ketik <yellow><b>/register <password> <confirmPassword></b></yellow> untuk mendaftar.</white>");
+            ChatUI.sendHeader(player, "MAPPLEAUTH", "NEW REGISTRATION");
+            ChatUI.sendItem(player, "Status", "<yellow>CRACK (New Player)</yellow>");
+            ChatUI.sendItem(player, "Instructions", "<white>Type <yellow><b>/register <password> <confirmPassword></b></yellow> to register.</white>");
             ChatUI.sendFooter(player);
         }
 
-        // Timer timeout 60 detik (auto-kick)
+        // Timeout 60s timer (auto-kick)
         int timeoutSec = plugin.getConfig().getInt("settings.cracked.timeout-seconds", 60);
         BukkitTask timeoutTask = plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
             if (isUnauthenticated(uuid) && player.isOnline()) {
                 String kickMsg = plugin.getConfig().getString("messages.timeout-kick",
                     "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
-                    "<gray>Batas waktu autentikasi habis (" + timeoutSec + " detik).</gray><newline>" +
-                    "<white>Silakan hubungkan kembali dan login tepat waktu.</white>");
+                    "<gray>Authentication timed out (" + timeoutSec + " seconds).</gray><newline>" +
+                    "<white>Please reconnect and log in promptly.</white>");
                 player.kick(MM.deserialize(kickMsg));
             }
         }, timeoutSec * 20L);
         timeoutTasks.put(uuid, timeoutTask);
 
-        // Timer reminder berulang tiap 10 detik
+        // Reminder timer repeating every 10s
         BukkitTask reminderTask = plugin.getServer().getScheduler().runTaskTimer(plugin, () -> {
             if (isUnauthenticated(uuid) && player.isOnline()) {
                 if (isRegistered) {
-                    ChatUI.sendWarning(player, "Silakan login menggunakan: <yellow><b>/login <password></b></yellow>");
+                    ChatUI.sendWarning(player, "Please log in using: <yellow><b>/login <password></b></yellow>");
                 } else {
-                    ChatUI.sendWarning(player, "Silakan mendaftar menggunakan: <yellow><b>/register <password> <confirmPassword></b></yellow>");
+                    ChatUI.sendWarning(player, "Please register using: <yellow><b>/register <password> <confirmPassword></b></yellow>");
                 }
                 player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 1.0f);
             }
@@ -121,14 +121,14 @@ public class AuthLimboManager {
 
         int maxAttempts = plugin.getConfig().getInt("settings.cracked.max-failed-attempts", 5);
         if (attempts >= maxAttempts) {
-            // Kunci IP selama 5 menit
+            // Lock IP for 5 minutes
             if (ip != null) {
                 ipLockouts.put(ip, System.currentTimeMillis() + (5 * 60 * 1000L));
             }
             player.kick(MM.deserialize(
                 "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
-                "<red>Terlalu banyak percobaan kata sandi yang salah (" + attempts + "/" + maxAttempts + ").</red><newline>" +
-                "<gray>Akses IP Anda ditangguhkan selama 5 menit.</gray>"
+                "<red>Too many incorrect password attempts (" + attempts + "/" + maxAttempts + ").</red><newline>" +
+                "<gray>Your IP address is suspended for 5 minutes.</gray>"
             ));
         }
         return attempts;

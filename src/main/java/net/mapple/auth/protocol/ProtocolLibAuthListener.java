@@ -140,8 +140,8 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                         plugin.getLogger().warning("[MappleAuth] Blocked cracked client trying to join locked official account: " + username);
                         String kickMsg = plugin.getConfig().getString("settings.official-spoof-kick-message",
                                 "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
-                                "<gray>Akun <b><yellow>{player}</yellow></b> telah terverifikasi sebagai <gold><b>Akun Resmi Microsoft</b></gold>.</gray><newline>" +
-                                "<white>Silakan gunakan launcher Minecraft Original resmi untuk melanjutkan.</white>")
+                                "<gray>The account <b><yellow>{player}</yellow></b> is verified as an <gold><b>Official Microsoft Account</b></gold>.</gray><newline>" +
+                                "<white>Please use the official Minecraft launcher to log in.</white>")
                                 .replace("{player}", username);
                         kickPlayer(player, kickMsg);
                         synchronized (packetEvent.getAsyncMarker().getProcessingLock()) {
@@ -214,7 +214,9 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                                 } else {
                                     plugin.getLogger().warning("[MappleAuth] " + username + " blocked: strict anti-spoofing enabled in config.yml.");
                                     String kickMsg = plugin.getConfig().getString("settings.official-spoof-kick-message",
-                                            "Akun ini terdaftar sebagai Akun Official Mojang / Microsoft.\nHarap gunakan launcher resmi atau ganti nama Anda.")
+                                            "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                                            "<gray>This account is registered as an <gold><b>Official Mojang / Microsoft Account</b></gold>.</gray><newline>" +
+                                            "<white>Please use the official launcher or choose another username.</white>")
                                             .replace("{player}", username);
                                     kickPlayer(player, kickMsg);
                                     synchronized (packetEvent.getAsyncMarker().getProcessingLock()) {
@@ -254,7 +256,7 @@ public class ProtocolLibAuthListener extends PacketAdapter {
         }
 
         if (session == null || !session.isOfficialCandidate()) {
-            kickPlayer(player, "Sesi otentikasi tidak valid.");
+            kickPlayer(player, "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline><red>Invalid authentication session.</red>");
             ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
             return;
         }
@@ -271,7 +273,7 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                 byte[] decryptedToken = EncryptionUtil.decryptRsa(encryptedToken);
                 if (!Arrays.equals(session.getVerifyToken(), decryptedToken)) {
                     plugin.getLogger().warning("[MappleAuth] Token mismatch for " + session.getUsername());
-                    kickPlayer(player, "Verifikasi token handshake gagal (Token Mismatch).");
+                    kickPlayer(player, "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline><red>Handshake verification failed (Token Mismatch).</red>");
                     ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
                     return;
                 }
@@ -285,7 +287,7 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                 if (networkManager != null) {
                     boolean encOk = enableEncryption(networkManager, loginKey);
                     if (!encOk) {
-                        kickPlayer(player, "Gagal mengaktifkan enkripsi jaringan Minecraft.");
+                        kickPlayer(player, "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline><red>Failed to enable Minecraft network encryption.</red>");
                         ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
                         return;
                     }
@@ -329,18 +331,22 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                             ProtocolLibrary.getProtocolManager().receiveClientPacket(player, fakeStart, false);
                         } else {
                             plugin.getLogger().warning("[MappleAuth] SPOOFING DETECTED! " + session.getUsername() + " failed Mojang session verification.");
-                            kickPlayer(player, "Akun ini terdaftar sebagai Akun Official Mojang / Microsoft.\nHarap login menggunakan Minecraft Original resmi!");
+                            kickPlayer(player, "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                                    "<gray>This account is registered as an <gold><b>Official Mojang / Microsoft Account</b></gold>.</gray><newline>" +
+                                    "<white>Please log in using an official Minecraft launcher!</white>");
                         }
                     } catch (Exception e) {
                         plugin.getLogger().log(Level.SEVERE, "Error finalizing Mojang verification for " + session.getUsername(), e);
-                        kickPlayer(player, "Terjadi kesalahan saat memproses sesi Mojang.");
+                        kickPlayer(player, "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                                "<red>An error occurred while processing the Mojang session.</red>");
                     } finally {
                         ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
                     }
                 });
             } catch (Exception e) {
                 plugin.getLogger().log(Level.SEVERE, "Error verifying encryption response for " + session.getUsername(), e);
-                kickPlayer(player, "Terjadi kesalahan saat memverifikasi sesi Mojang.");
+                kickPlayer(player, "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                        "<red>An error occurred while verifying the Mojang session.</red>");
                 ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
             }
         });
