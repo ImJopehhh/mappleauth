@@ -149,21 +149,16 @@ public class ProtocolLibAuthListener extends PacketAdapter {
 
         sessions.remove(address);
 
-        // PRIORITY CHECK 1: Guard against Java collision when Bedrock is in-transit or actively online!
-        if (plugin.getBedrockSyncService() != null) {
-            boolean inProgress = plugin.getBedrockSyncService().isBedrockLoginInProgress(username);
-            boolean activeBedrock = plugin.getBedrockSyncService().isActiveLinkedBedrockByUsername(username);
-            if (inProgress || activeBedrock) {
-                plugin.getLogger().warning("[SJB Guard] Blocked incoming Java login for " + username + 
-                        ": Account is currently " + (inProgress ? "logging in from Bedrock Edition!" : "actively played on Bedrock Edition!"));
-                String kickMsg = "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
-                        "<yellow>Your account is currently " + (inProgress ? "logging in" : "online") + " from Bedrock Edition.</yellow><newline>" +
-                        "<gray>Please wait a few moments or disconnect from Bedrock first.</gray>";
-                releaseLoginLock(username);
-                kickPlayer(player, kickMsg);
-                packetEvent.setCancelled(true);
-                return;
-            }
+        // PRIORITY CHECK 1: Guard against Java collision when Bedrock is in-transit (passing checkpoints)!
+        if (plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().isBedrockLoginInProgress(username)) {
+            plugin.getLogger().warning("[SJB Guard] Temporarily blocked incoming Java login for " + username + ": Bedrock login is currently in progress!");
+            String kickMsg = "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                    "<yellow>Your account is currently logging in from Bedrock Edition.</yellow><newline>" +
+                    "<gray>Please wait a few moments for the Bedrock session to finish connecting.</gray>";
+            releaseLoginLock(username);
+            kickPlayer(player, kickMsg);
+            packetEvent.setCancelled(true);
+            return;
         }
 
         // PRIORITY CHECK 2: Rapid Concurrent Login Mutex per Username
@@ -424,24 +419,45 @@ public class ProtocolLibAuthListener extends PacketAdapter {
     }
 
     private Object getNetworkManager(Player player) {
+        if (player == null) return null;
         try {
-            if (INJECTOR_METHOD_ACCESSOR == null) {
-                INJECTOR_METHOD_ACCESSOR = Accessors.getMethodAccessorOrNull(
-                        TemporaryPlayerFactory.class, "getInjectorFromPlayer", Player.class
-                );
+            if (player.getClass().getName().contains("TemporaryPlayer")) {
+                if (INJECTOR_METHOD_ACCESSOR == null) {
+                    INJECTOR_METHOD_ACCESSOR = Accessors.getMethodAccessorOrNull(
+                            TemporaryPlayerFactory.class, "getInjectorFromPlayer", Player.class
+                    );
+                }
+                if (NETWORK_MANAGER_FIELD_ACCESSOR == null) {
+                    NETWORK_MANAGER_FIELD_ACCESSOR = Accessors.getFieldAccessorOrNull(
+                            NettyChannelInjector.class, "networkManager", Object.class
+                    );
+                }
+                if (INJECTOR_METHOD_ACCESSOR != null && NETWORK_MANAGER_FIELD_ACCESSOR != null) {
+                    Object injector = INJECTOR_METHOD_ACCESSOR.invoke(null, player);
+                    if (injector != null) {
+                        return NETWORK_MANAGER_FIELD_ACCESSOR.get(injector);
+                    }
+                }
+            } else {
+                // Bukkit CraftPlayer (in-game)
+                Method getHandleMethod = player.getClass().getMethod("getHandle");
+                Object serverPlayer = getHandleMethod.invoke(player);
+                Field connectionField = serverPlayer.getClass().getField("connection");
+                Object playerConnection = connectionField.get(serverPlayer);
+                if (playerConnection != null) {
+                    for (Field f : playerConnection.getClass().getDeclaredFields()) {
+                        String typeName = f.getType().getSimpleName();
+                        if (typeName.equals("Connection") || typeName.equals("NetworkManager")) {
+                            f.setAccessible(true);
+                            return f.get(playerConnection);
+                        }
+                    }
+                }
             }
-            if (NETWORK_MANAGER_FIELD_ACCESSOR == null) {
-                NETWORK_MANAGER_FIELD_ACCESSOR = Accessors.getFieldAccessorOrNull(
-                        NettyChannelInjector.class, "networkManager", Object.class
-                );
-            }
-            if (INJECTOR_METHOD_ACCESSOR == null || NETWORK_MANAGER_FIELD_ACCESSOR == null) return null;
-            Object injector = INJECTOR_METHOD_ACCESSOR.invoke(null, player);
-            return NETWORK_MANAGER_FIELD_ACCESSOR.get(injector);
-        } catch (Exception e) {
-            plugin.getLogger().log(Level.WARNING, "Failed to get networkManager from player " + player, e);
-            return null;
+        } catch (Throwable ignored) {
+            // Silently handle if not obtainable
         }
+        return null;
     }
 
     private boolean enableEncryption(Object networkManager, SecretKey loginKey) {

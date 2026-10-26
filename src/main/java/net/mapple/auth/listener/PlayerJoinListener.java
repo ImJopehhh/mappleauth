@@ -42,8 +42,21 @@ public class PlayerJoinListener implements Listener {
         // 1. Guard against duplicate online connections under the same username
         Player existing = plugin.getServer().getPlayerExact(name);
         if (existing != null && existing.isOnline()) {
-            boolean isBedrockTakeover = plugin.getBedrockSyncService().hasPendingSession(uuid);
-            if (!isBedrockTakeover) {
+            boolean isExistingBedrock = plugin.getBedrockSyncService() != null && 
+                    (plugin.getBedrockSyncService().isActiveLinkedBedrock(existing.getUniqueId()) || plugin.getFloodgateService().isBedrockPlayer(existing.getUniqueId()));
+            boolean isIncomingBedrock = plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().hasPendingSession(uuid);
+
+            if (isExistingBedrock && !isIncomingBedrock) {
+                // Java client is taking over from an online Bedrock player!
+                plugin.getServer().getScheduler().runTask(plugin, () -> {
+                    existing.kick(miniMessage.deserialize(
+                            "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                            "<gray>You were disconnected because your account logged in from another location (Java Edition).</gray>"
+                    ));
+                });
+                plugin.getBedrockSyncService().removeActiveLinkedBedrock(existing.getUniqueId(), name);
+                plugin.getLogger().info("[SJB Guard] Java player " + name + " initiated session takeover. Disconnecting in-game Bedrock player.");
+            } else if (!isIncomingBedrock) {
                 event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
                         miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
                                 "<red>An account with this username is already connected to the server.</red>"));
@@ -92,13 +105,15 @@ public class PlayerJoinListener implements Listener {
         LoginSession session = (address != null && plugin.getProtocolListener() != null)
                 ? plugin.getProtocolListener().getSession(address) : null;
 
-        // Deteksi koneksi Bedrock secara deterministik (Network Layer & Session Aware)
+        // Deteksi koneksi Bedrock secara deterministik (Network Layer, Floodgate API & Session Aware)
         boolean isBedrockSession = (session != null && session.getAccountType() == AccountType.BEDROCK);
         boolean isFloodgateNetty = (plugin.getProtocolListener() != null && plugin.getProtocolListener().isFloodgateChannel(player));
-        boolean isActualBedrock = isBedrockSession || isFloodgateNetty || plugin.getFloodgateService().isFloodgateId(uuid) || plugin.getFloodgateService().isBedrockUsername(username);
+        boolean isFloodgatePlayer = plugin.getFloodgateService().isBedrockPlayer(uuid);
+        boolean hasPendingSjb = plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().hasPendingSession(uuid);
+        boolean isActualBedrock = isBedrockSession || isFloodgatePlayer || hasPendingSjb || isFloodgateNetty 
+                || plugin.getFloodgateService().isFloodgateId(uuid) || plugin.getFloodgateService().isBedrockUsername(username);
 
         // 0. CHECKPOINT 4: Guarded SJB Linked Bedrock Verification
-        boolean hasPendingSjb = plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().hasPendingSession(uuid);
         Optional<BedrockLink> optLink = plugin.getBedrockSyncService() != null ? plugin.getBedrockSyncService().getCachedLinkByJavaUuid(uuid) : Optional.empty();
 
         if (isActualBedrock && (hasPendingSjb || optLink.isPresent())) {
