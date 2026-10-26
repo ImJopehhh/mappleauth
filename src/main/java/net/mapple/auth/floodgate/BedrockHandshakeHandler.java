@@ -48,12 +48,16 @@ public class BedrockHandshakeHandler implements HandshakeHandler {
         UUID javaUuid = link.javaUuid();
         String javaUsername = link.javaUsername();
 
-        // 2. Pemeriksaan Anti-Duplikasi: Apakah akun Java sudah online di server?
+        // 2. Pemeriksaan Duplikasi / Session Takeover: Jika akun Java sedang online, kick sesi lama
         Player onlineJava = plugin.getServer().getPlayer(javaUuid);
         if (onlineJava != null && onlineJava.isOnline()) {
-            plugin.getLogger().warning("[SJB Guard] Blocked Bedrock login for XUID " + xuid + " (" + javaUsername + "): Java account is already connected!");
-            data.setDisconnectReason(serializeReason("<red>Your linked Java account (<yellow>" + javaUsername + "</yellow>) is already connected to the server!</red>"));
-            return;
+            plugin.getLogger().info("[SJB Guard] Java account " + javaUsername + " is already online. Disconnecting existing Java session for Bedrock login.");
+            plugin.getServer().getScheduler().runTask(plugin, () -> {
+                onlineJava.kick(MiniMessage.miniMessage().deserialize(
+                        "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                        "<gray>You were disconnected because your account logged in from Bedrock Edition.</gray>"
+                ));
+            });
         }
 
         // 3. Verifikasi Akun Java di Database MappleAuth
@@ -61,6 +65,9 @@ public class BedrockHandshakeHandler implements HandshakeHandler {
         if (optAuthPlayer.isEmpty()) {
             plugin.getLogger().severe("[SJB Guard] Fatal: Linked Java account UUID " + javaUuid + " (" + javaUsername + ") not found in mappleauth_users!");
             data.setDisconnectReason(serializeReason("<red>Security Violation: Linked Java account was not found in the database!</red>"));
+            if (data.getChannel() != null) {
+                data.getChannel().close();
+            }
             return;
         }
 
@@ -70,16 +77,21 @@ public class BedrockHandshakeHandler implements HandshakeHandler {
             // a. Menghilangkan prefix titik (.) dari username
             // b. Mengganti UUID Bedrock menjadi Java UUID
             // c. Menginjeksi GameProfile(javaUuid, javaUsername) ke Paper LoginListener
-            LinkedPlayer linkedPlayer = LinkedPlayer.of(javaUsername, javaUuid, data.getJavaUniqueId());
+            UUID bedrockUuid = data.getJavaUniqueId();
+            String bedrockName = bedrockData.getUsername();
+            LinkedPlayer linkedPlayer = LinkedPlayer.of(javaUsername, javaUuid, bedrockUuid);
             data.setLinkedPlayer(linkedPlayer);
 
             // 5. Daftarkan sesi pengawalan ketat (Checkpoint 1 -> Checkpoint 2 -> Checkpoint 4)
-            plugin.getBedrockSyncService().registerPendingHandshake(javaUuid, xuid, javaUsername);
+            plugin.getBedrockSyncService().registerPendingHandshake(javaUuid, xuid, javaUsername, bedrockName, bedrockUuid);
 
-            plugin.getLogger().info("[SJB Guard] Bedrock player " + bedrockData.getUsername() + " (XUID: " + xuid + ") successfully transformed to Java identity: " + javaUsername + " (" + javaUuid + ")");
+            plugin.getLogger().info("[SJB Guard] Bedrock player " + bedrockName + " (XUID: " + xuid + ") successfully transformed to Java identity: " + javaUsername + " (" + javaUuid + ")");
         } catch (Throwable t) {
             plugin.getLogger().log(java.util.logging.Level.SEVERE, "[SJB Guard] Error transforming Bedrock player to Java identity!", t);
             data.setDisconnectReason(serializeReason("<red>Fatal Error during Bedrock to Java identity transformation. Please contact admin!</red>"));
+            if (data.getChannel() != null) {
+                data.getChannel().close();
+            }
         }
     }
 

@@ -26,11 +26,12 @@ public class BedrockSyncTest {
 
     @Test
     public void testPendingSjbSessionExpiration() {
-        UUID uuid = UUID.randomUUID();
-        PendingSjbSession freshSession = new PendingSjbSession(uuid, "2535400000000000", "JavaUser", System.currentTimeMillis());
+        UUID javaUuid = UUID.randomUUID();
+        UUID bedrockUuid = UUID.randomUUID();
+        PendingSjbSession freshSession = new PendingSjbSession(javaUuid, "2535400000000000", "JavaUser", "BedrockUser", bedrockUuid, System.currentTimeMillis());
         assertFalse(freshSession.isExpired(), "Fresh session must not be expired");
 
-        PendingSjbSession oldSession = new PendingSjbSession(uuid, "2535400000000000", "JavaUser", System.currentTimeMillis() - 40_000L);
+        PendingSjbSession oldSession = new PendingSjbSession(javaUuid, "2535400000000000", "JavaUser", "BedrockUser", bedrockUuid, System.currentTimeMillis() - 40_000L);
         assertTrue(oldSession.isExpired(), "Session older than 30s must be expired");
     }
 

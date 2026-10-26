@@ -102,11 +102,15 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                 || isFloodgateChannel(player);
 
         if (isBedrock) {
-            boolean isLinkedBedrock = plugin.getBedrockSyncService() != null &&
-                    plugin.getBedrockSyncService().isPendingJavaLogin(clientUuid, username);
+            java.util.Optional<net.mapple.auth.service.BedrockSyncService.PendingSjbSession> optPending =
+                    plugin.getBedrockSyncService() != null ? plugin.getBedrockSyncService().getPendingJavaLogin(clientUuid, username) : java.util.Optional.empty();
 
-            String finalUsername = username;
-            if (!isLinkedBedrock) {
+            String finalUsername;
+            if (optPending.isPresent()) {
+                finalUsername = optPending.get().javaUsername();
+                packet.getStrings().write(0, finalUsername);
+                plugin.getLogger().info("[MappleAuth] " + username + " is LINKED Bedrock player. Injected Java username into START packet: " + finalUsername);
+            } else {
                 String prefix = plugin.getFloodgateService().getPlayerPrefix();
                 if (prefix == null || prefix.isEmpty()) {
                     prefix = ".";
@@ -114,8 +118,6 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                 finalUsername = username.startsWith(prefix) ? username : (prefix + username);
                 packet.getStrings().write(0, finalUsername);
                 plugin.getLogger().info("[MappleAuth] " + finalUsername + " is Bedrock player. Injected prefix into START packet.");
-            } else {
-                plugin.getLogger().info("[MappleAuth] " + finalUsername + " is LINKED Bedrock player. Preserving Java username without prefix.");
             }
 
             LoginSession session = new LoginSession(finalUsername);
