@@ -108,29 +108,6 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
                 }
                 handleLock(sender, args[1], false);
             }
-            case "forcelink" -> {
-                if (!hasPermission(sender, "mappleauth.admin.forcelink")) {
-                    ChatUI.sendError(sender, "You do not have permission to link accounts!");
-                    return true;
-                }
-                if (args.length < 3) {
-                    ChatUI.sendError(sender, "Usage: /mauthadmin forcelink <javaPlayer> <bedrockXuid> [bedrockName]");
-                    return true;
-                }
-                String bedrockName = (args.length >= 4) ? args[3] : "Bedrock_" + args[2];
-                handleForceLink(sender, args[1], args[2], bedrockName);
-            }
-            case "unlink" -> {
-                if (!hasPermission(sender, "mappleauth.admin.unlink")) {
-                    ChatUI.sendError(sender, "You do not have permission to unlink accounts!");
-                    return true;
-                }
-                if (args.length < 2) {
-                    ChatUI.sendError(sender, "Usage: /mauthadmin unlink <javaPlayer>");
-                    return true;
-                }
-                handleUnlink(sender, args[1]);
-            }
             default -> sendAdminHelp(sender);
         }
 
@@ -156,24 +133,15 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
             }
 
             AuthPlayer player = optPlayer.get();
-            plugin.getBedrockSyncRepository().findLinkByJavaUuid(player.getUuid()).thenAccept(optLink -> {
-                ChatUI.sendHeader(sender, "MAPPLEAUTH ADMIN", "PROFILE: " + player.getUsername());
-                ChatUI.sendItem(sender, "UUID", "<yellow>" + player.getUuid() + "</yellow>");
-                ChatUI.sendItem(sender, "Account Type", formatAccountType(player.getAccountType()));
-                ChatUI.sendItem(sender, "Registration Status", player.isRegistered() ? "<green>Registered</green>" : "<red>Not Registered</red>");
-                ChatUI.sendItem(sender, "Bedrock XUID", player.getBedrockXuid() != null ? "<white>" + player.getBedrockXuid() + "</white>" : "<gray>None</gray>");
-
-                if (optLink.isPresent()) {
-                    ChatUI.sendItem(sender, "SJB Link", "<green>" + optLink.get().bedrockName() + " (" + optLink.get().bedrockXuid() + ")</green>");
-                } else {
-                    ChatUI.sendItem(sender, "SJB Link", "<gray>Not Linked</gray>");
-                }
-
-                ChatUI.sendItem(sender, "Last IP", "<white>" + (player.getLastIp() != null ? player.getLastIp() : "-") + "</white>");
-                ChatUI.sendItem(sender, "Last Login", "<white>" + (player.getLastLogin() != null ? player.getLastLogin() : "-") + "</white>");
-                ChatUI.sendItem(sender, "Session Expiry", player.getSessionExpiry() != null ? "<white>" + player.getSessionExpiry() + "</white>" : "<gray>Expired / None</gray>");
-                ChatUI.sendFooter(sender);
-            });
+            ChatUI.sendHeader(sender, "MAPPLEAUTH ADMIN", "PROFILE: " + player.getUsername());
+            ChatUI.sendItem(sender, "UUID", "<yellow>" + player.getUuid() + "</yellow>");
+            ChatUI.sendItem(sender, "Account Type", formatAccountType(player.getAccountType()));
+            ChatUI.sendItem(sender, "Registration Status", player.isRegistered() ? "<green>Registered</green>" : "<red>Not Registered</red>");
+            ChatUI.sendItem(sender, "Bedrock XUID", player.getBedrockXuid() != null ? "<white>" + player.getBedrockXuid() + "</white>" : "<gray>None</gray>");
+            ChatUI.sendItem(sender, "Last IP", "<white>" + (player.getLastIp() != null ? player.getLastIp() : "-") + "</white>");
+            ChatUI.sendItem(sender, "Last Login", "<white>" + (player.getLastLogin() != null ? player.getLastLogin() : "-") + "</white>");
+            ChatUI.sendItem(sender, "Session Expiry", player.getSessionExpiry() != null ? "<white>" + player.getSessionExpiry() + "</white>" : "<gray>Expired / None</gray>");
+            ChatUI.sendFooter(sender);
         });
     }
 
@@ -228,37 +196,6 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
         });
     }
 
-    private void handleForceLink(CommandSender sender, String javaTarget, String bedrockXuid, String bedrockName) {
-        plugin.getAuthRepository().findByUsername(javaTarget).thenAccept(optPlayer -> {
-            if (optPlayer.isEmpty()) {
-                ChatUI.sendError(sender, "Java player <yellow>" + javaTarget + "</yellow> is not registered in the database!");
-                return;
-            }
-
-            UUID javaUuid = optPlayer.get().getUuid();
-            plugin.getBedrockSyncRepository().linkAccounts(javaUuid, bedrockXuid, bedrockName).thenRun(() -> {
-                ChatUI.sendSuccess(sender, "Successfully linked Java account <yellow>" + javaTarget + "</yellow> to Bedrock <yellow>" + bedrockName + "</yellow> (" + bedrockXuid + ")!");
-            });
-        });
-    }
-
-    private void handleUnlink(CommandSender sender, String javaTarget) {
-        plugin.getAuthRepository().findByUsername(javaTarget).thenAccept(optPlayer -> {
-            if (optPlayer.isEmpty()) {
-                ChatUI.sendError(sender, "Java player <yellow>" + javaTarget + "</yellow> was not found!");
-                return;
-            }
-
-            plugin.getBedrockSyncRepository().unlinkAccount(optPlayer.get().getUuid()).thenAccept(success -> {
-                if (success) {
-                    ChatUI.sendSuccess(sender, "Bedrock link for Java account <yellow>" + javaTarget + "</yellow> was successfully removed.");
-                } else {
-                    ChatUI.sendError(sender, "Java account <yellow>" + javaTarget + "</yellow> does not have an active Bedrock link.");
-                }
-            });
-        });
-    }
-
     private String formatAccountType(AccountType type) {
         return switch (type) {
             case OFFICIAL -> "<gold><b>OFFICIAL (Microsoft)</b></gold>";
@@ -274,8 +211,6 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
         ChatUI.sendItem(sender, "/mauthadmin unregister <player>", "<gray>Delete player account from database</gray>");
         ChatUI.sendItem(sender, "/mauthadmin lock <player>", "<gray>Designate account as Official Account</gray>");
         ChatUI.sendItem(sender, "/mauthadmin unlock <player>", "<gray>Unlock official account designation</gray>");
-        ChatUI.sendItem(sender, "/mauthadmin forcelink <java> <xuid> [name]", "<gray>Force link Bedrock account</gray>");
-        ChatUI.sendItem(sender, "/mauthadmin unlink <java>", "<gray>Disconnect Bedrock link</gray>");
         ChatUI.sendItem(sender, "/mauthadmin reload", "<gray>Reload plugin configuration</gray>");
         ChatUI.sendFooter(sender);
     }
@@ -292,8 +227,6 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
             completions.add("unregister");
             completions.add("lock");
             completions.add("unlock");
-            completions.add("forcelink");
-            completions.add("unlink");
             if (sender.hasPermission("mappleauth.admin.reload") || sender.isOp()) {
                 completions.add("reload");
             }

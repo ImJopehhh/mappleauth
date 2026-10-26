@@ -4,7 +4,6 @@ import com.comphenix.protocol.ProtocolLibrary;
 import net.mapple.auth.command.AdminAuthCommand;
 import net.mapple.auth.command.MemberAuthCommand;
 import net.mapple.auth.database.AuthRepository;
-import net.mapple.auth.database.BedrockSyncRepository;
 import net.mapple.auth.database.DatabaseManager;
 import net.mapple.auth.database.MojangCacheRepository;
 import net.mapple.auth.dialog.AuthDialogRenderer;
@@ -15,7 +14,6 @@ import net.mapple.auth.listener.PlayerJoinListener;
 import net.mapple.auth.mojang.MojangService;
 import net.mapple.auth.protocol.ProtocolLibAuthListener;
 import net.mapple.auth.service.AuthService;
-import net.mapple.auth.service.BedrockSyncService;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -34,12 +32,10 @@ public final class MappleAuth extends JavaPlugin {
     private DatabaseManager databaseManager;
     private AuthRepository authRepository;
     private MojangCacheRepository mojangCacheRepository;
-    private BedrockSyncRepository bedrockSyncRepository;
     private MojangService mojangService;
     private FloodgateService floodgateService;
     private AuthLimboManager limboManager;
     private AuthService authService;
-    private BedrockSyncService bedrockSyncService;
     private AuthDialogRenderer dialogRenderer;
     private ProtocolLibAuthListener protocolListener;
 
@@ -56,7 +52,7 @@ public final class MappleAuth extends JavaPlugin {
     public void onEnable() {
         saveDefaultConfig();
 
-        getLogger().info("Initializing MappleAuth (Hybrid Authentication & Floodgate SJB) for Paper 1.21.11...");
+        getLogger().info("Initializing MappleAuth (Hybrid Authentication & Floodgate) for Paper 1.21.11...");
 
         // 1. Inisialisasi Database Manager (MySQL / SQLite)
         try {
@@ -71,7 +67,6 @@ public final class MappleAuth extends JavaPlugin {
         // 2. Inisialisasi Repositories
         this.authRepository = new AuthRepository(this, databaseManager);
         this.mojangCacheRepository = new MojangCacheRepository(this, databaseManager);
-        this.bedrockSyncRepository = new BedrockSyncRepository(this, databaseManager);
 
         // 3. Inisialisasi Services & Managers
         this.mojangService = new MojangService(this, mojangCacheRepository);
@@ -79,7 +74,6 @@ public final class MappleAuth extends JavaPlugin {
         this.dialogRenderer = new AuthDialogRenderer(this);
         this.limboManager = new AuthLimboManager(this);
         this.authService = new AuthService(this, limboManager);
-        this.bedrockSyncService = new BedrockSyncService(this, bedrockSyncRepository, floodgateService);
 
         // 4. Registrasi ProtocolLib Hybrid Handshake Engine
         this.protocolListener = new ProtocolLibAuthListener(this);
@@ -92,20 +86,19 @@ public final class MappleAuth extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new PlayerJoinListener(this), this);
         getServer().getPluginManager().registerEvents(new AuthLimboListener(this, limboManager), this);
 
-        // 6. Registrasi Perintah Member (/mappleauth, /login, /register, /logout, /sync, /changepw)
+        // 6. Registrasi Perintah Member (/mappleauth, /login, /register, /logout, /changepw)
         MemberAuthCommand memberHandler = new MemberAuthCommand(this);
         registerCommand("mappleauth", memberHandler);
         registerCommand("login", memberHandler);
         registerCommand("register", memberHandler);
         registerCommand("logout", memberHandler);
-        registerCommand("sync", memberHandler);
         registerCommand("changepassword", memberHandler);
 
         // 7. Registrasi Perintah Admin (/mappleauthadmin)
         AdminAuthCommand adminHandler = new AdminAuthCommand(this);
         registerCommand("mappleauthadmin", adminHandler);
 
-        getLogger().info("MappleAuth successfully enabled! Ready for Cracked, Official, and Bedrock SJB players.");
+        getLogger().info("MappleAuth successfully enabled! Ready for Cracked, Official, and Bedrock players.");
     }
 
     private void registerCommand(String name, org.bukkit.command.CommandExecutor executor) {
@@ -142,10 +135,6 @@ public final class MappleAuth extends JavaPlugin {
         return mojangCacheRepository;
     }
 
-    public BedrockSyncRepository getBedrockSyncRepository() {
-        return bedrockSyncRepository;
-    }
-
     public MojangService getMojangService() {
         return mojangService;
     }
@@ -160,10 +149,6 @@ public final class MappleAuth extends JavaPlugin {
 
     public AuthService getAuthService() {
         return authService;
-    }
-
-    public BedrockSyncService getBedrockSyncService() {
-        return bedrockSyncService;
     }
 
     public AuthDialogRenderer getDialogRenderer() {

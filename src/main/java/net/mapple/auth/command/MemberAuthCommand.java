@@ -71,17 +71,7 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        // 4. Direct Shortcuts (/sync)
-        if (cmdName.equals("sync")) {
-            if (!hasPermission(player, "mappleauth.player.sync")) {
-                ChatUI.sendError(player, "You do not have permission to use this command!");
-                return true;
-            }
-            handleSync(player, args);
-            return true;
-        }
-
-        // 5. Direct Shortcuts (/changepassword, /changepw)
+        // 4. Direct Shortcuts (/changepassword, /changepw)
         if (cmdName.equals("changepassword") || cmdName.equals("changepw")) {
             if (!hasPermission(player, "mappleauth.player.changepassword")) {
                 ChatUI.sendError(player, "You do not have permission to use this command!");
@@ -95,7 +85,7 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
-        // 6. Main Member Command: /mappleauth, /mauth
+        // 5. Main Member Command: /mappleauth, /mauth
         if (args.length == 0) {
             sendMemberHelp(player);
             return true;
@@ -150,15 +140,6 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
                 }
                 handleProfile(player);
             }
-            case "sync" -> {
-                if (!hasPermission(player, "mappleauth.player.sync")) {
-                    ChatUI.sendError(player, "You do not have permission to use this command!");
-                    return true;
-                }
-                String[] syncArgs = new String[args.length - 1];
-                System.arraycopy(args, 1, syncArgs, 0, args.length - 1);
-                handleSync(player, syncArgs);
-            }
             default -> sendMemberHelp(player);
         }
 
@@ -173,53 +154,23 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
             }
 
             AuthPlayer authPlayer = optPlayer.get();
-            plugin.getBedrockSyncRepository().findLinkByJavaUuid(player.getUniqueId()).thenAccept(optLink -> {
-                plugin.getServer().getScheduler().runTask(plugin, () -> {
-                    ChatUI.sendHeader(player, "MAPPLEAUTH", "YOUR ACCOUNT PROFILE");
-                    ChatUI.sendItem(player, "Account Name", "<yellow>" + authPlayer.getUsername() + "</yellow>");
-                    ChatUI.sendItem(player, "UUID", "<gray>" + authPlayer.getUuid() + "</gray>");
-                    ChatUI.sendItem(player, "Account Type", authPlayer.isOfficial() ? "<gold>OFFICIAL (Microsoft)</gold>" : (authPlayer.isBedrock() ? "<green>BEDROCK</green>" : "<yellow>CRACK (Offline)</yellow>"));
-                    ChatUI.sendItem(player, "Registration Status", authPlayer.isRegistered() ? "<green>Registered</green>" : "<red>Not Registered</red>");
+            plugin.getServer().getScheduler().runTask(plugin, () -> {
+                ChatUI.sendHeader(player, "MAPPLEAUTH", "YOUR ACCOUNT PROFILE");
+                ChatUI.sendItem(player, "Account Name", "<yellow>" + authPlayer.getUsername() + "</yellow>");
+                ChatUI.sendItem(player, "UUID", "<gray>" + authPlayer.getUuid() + "</gray>");
+                ChatUI.sendItem(player, "Account Type", authPlayer.isOfficial() ? "<gold>OFFICIAL (Microsoft)</gold>" : (authPlayer.isBedrock() ? "<green>BEDROCK</green>" : "<yellow>CRACK (Offline)</yellow>"));
+                ChatUI.sendItem(player, "Registration Status", authPlayer.isRegistered() ? "<green>Registered</green>" : "<red>Not Registered</red>");
 
-                    if (authPlayer.getSessionExpiry() != null && player.getAddress() != null && authPlayer.isSessionActive(player.getAddress().getAddress().getHostAddress())) {
-                        ChatUI.sendItem(player, "Auto-Login Session", "<green>Active</green>");
-                    } else {
-                        ChatUI.sendItem(player, "Auto-Login Session", "<gray>Inactive</gray>");
-                    }
+                if (authPlayer.getSessionExpiry() != null && player.getAddress() != null && authPlayer.isSessionActive(player.getAddress().getAddress().getHostAddress())) {
+                    ChatUI.sendItem(player, "Auto-Login Session", "<green>Active</green>");
+                } else {
+                    ChatUI.sendItem(player, "Auto-Login Session", "<gray>Inactive</gray>");
+                }
 
-                    if (optLink.isPresent()) {
-                        ChatUI.sendItem(player, "Bedrock Link (SJB)", "<green>" + optLink.get().bedrockName() + " (" + optLink.get().bedrockXuid() + ")</green>");
-                    } else {
-                        ChatUI.sendItem(player, "Bedrock Link (SJB)", "<gray>Not Linked</gray>");
-                    }
-
-                    ChatUI.sendItem(player, "Last Login", "<white>" + (authPlayer.getLastLogin() != null ? authPlayer.getLastLogin().toString() : "-") + "</white>");
-                    ChatUI.sendFooter(player);
-                });
+                ChatUI.sendItem(player, "Last Login", "<white>" + (authPlayer.getLastLogin() != null ? authPlayer.getLastLogin().toString() : "-") + "</white>");
+                ChatUI.sendFooter(player);
             });
         });
-    }
-
-    private void handleSync(Player player, String[] args) {
-        if (args.length == 0) {
-            plugin.getBedrockSyncService().showSyncInfo(player);
-            return;
-        }
-
-        String arg = args[0];
-        if (arg.equalsIgnoreCase("unlink")) {
-            plugin.getBedrockSyncService().unlinkJavaAccount(player);
-            return;
-        }
-
-        // If argument is 6-digit numeric token -> Confirm Sync from Java
-        if (arg.matches("^\\d{6}$")) {
-            plugin.getBedrockSyncService().confirmJavaSync(player, arg);
-            return;
-        }
-
-        // Initiator Bedrock requests sync to Java player
-        plugin.getBedrockSyncService().initiateBedrockSync(player, arg);
     }
 
     private void sendMemberHelp(Player player) {
@@ -229,7 +180,6 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
         ChatUI.sendItem(player, "/logout", "<gray>Log out and end active session</gray>");
         ChatUI.sendItem(player, "/changepassword <old> <new>", "<gray>Change your account password</gray>");
         ChatUI.sendItem(player, "/mauth profile", "<gray>View your account profile</gray>");
-        ChatUI.sendItem(player, "/sync [token|targetJava]", "<gray>Link Java and Bedrock accounts</gray>");
         ChatUI.sendFooter(player);
     }
 
@@ -245,14 +195,6 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
                 completions.add("logout");
                 completions.add("changepassword");
                 completions.add("profile");
-                completions.add("sync");
-            }
-        } else if (cmdName.equals("sync")) {
-            if (args.length == 1) {
-                completions.add("unlink");
-                for (Player p : plugin.getServer().getOnlinePlayers()) {
-                    completions.add(p.getName());
-                }
             }
         }
 

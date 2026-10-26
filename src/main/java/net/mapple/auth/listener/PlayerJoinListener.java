@@ -154,7 +154,6 @@ public class PlayerJoinListener implements Listener {
         ChatUI.sendHeader(player, "MAPPLEAUTH", "AUTHENTICATION SUCCESSFUL");
         ChatUI.sendItem(player, "Account Type", "<green><b>BEDROCK EDITION</b></green>");
         ChatUI.sendItem(player, "Authentication", "<white>Xbox Live (Auto-Login)</white>");
-        ChatUI.sendItem(player, "Synchronization", "<gray>Type <yellow><b>/sync " + player.getName().replace(".", "") + "</b></yellow> to link with Java Edition.</gray>");
         ChatUI.sendFooter(player);
     }
 
