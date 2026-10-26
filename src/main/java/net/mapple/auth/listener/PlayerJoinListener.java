@@ -118,21 +118,19 @@ public class PlayerJoinListener implements Listener {
     }
 
     private void handleCrackedJoin(Player player, String ip, LoginSession session) {
-        boolean isFlagged = session != null && session.isFlaggedCrackedUsingOfficial();
-
-        if (isFlagged && plugin.getConfig().getBoolean("settings.enable-tos-dialog", true)) {
-            plugin.getAuthRepository().isTosAccepted(player.getUniqueId()).thenAccept(isAccepted -> {
-                if (!isAccepted) {
-                    plugin.getServer().getScheduler().runTask(plugin, () -> {
-                        plugin.getDialogRenderer().showTosWarningDialog(player);
-                    });
-                }
-            });
-        }
+        boolean isFlaggedCrackedUsingOfficial = session != null && session.isFlaggedCrackedUsingOfficial();
 
         // Cek status registrasi dan sesi auto-login (3 jam pada IP yang sama)
         plugin.getAuthRepository().findByUuid(player.getUniqueId()).thenAccept(optPlayer -> {
+            boolean isRegistered = optPlayer.isPresent() && optPlayer.get().isRegistered();
             boolean hasActiveSession = optPlayer.isPresent() && optPlayer.get().isSessionActive(ip);
+
+            // Tampilkan Dialog ToS HANYA jika akun belum pernah terdaftar di database DAN username terbukti official
+            if (!isRegistered && isFlaggedCrackedUsingOfficial && plugin.getConfig().getBoolean("settings.enable-tos-dialog", true)) {
+                plugin.getServer().getScheduler().runTask(plugin, () -> {
+                    plugin.getDialogRenderer().showTosWarningDialog(player);
+                });
+            }
 
             plugin.getServer().getScheduler().runTask(plugin, () -> {
                 if (hasActiveSession) {
@@ -140,7 +138,6 @@ public class PlayerJoinListener implements Listener {
                     showSessionRestoredWelcome(player);
                 } else {
                     // Masukkan ke limbo (freeze + godmode + blind)
-                    boolean isRegistered = optPlayer.isPresent() && optPlayer.get().isRegistered();
                     plugin.getLimboManager().putInLimbo(player, isRegistered);
                 }
             });
@@ -169,8 +166,8 @@ public class PlayerJoinListener implements Listener {
         player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.2f);
 
         ChatUI.sendHeader(player, "MAPPLEAUTH", "AUTENTIKASI RESMI");
-        ChatUI.sendItem(player, "Tipe Akun", "<gold><b>OFFICIAL (Microsoft)</b></gold>");
-        ChatUI.sendItem(player, "Status Kunci", "<green>Terkunci & Aman dari Crack</green>");
+        ChatUI.sendItem(player, "Tipe Akun", "<gold><b>OFFICIAL (Akun Resmi Microsoft)</b></gold>");
+        ChatUI.sendItem(player, "Otentikasi", "<green>Terverifikasi Mojang / Microsoft</green>");
         ChatUI.sendItem(player, "UUID", "<yellow>" + player.getUniqueId() + "</yellow>");
         ChatUI.sendFooter(player);
     }

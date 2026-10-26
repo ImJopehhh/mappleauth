@@ -1,5 +1,6 @@
 package net.mapple.auth.service;
 
+import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.mapple.auth.MappleAuth;
 import net.mapple.auth.limbo.AuthLimboManager;
 import net.mapple.auth.model.AccountType;
@@ -145,10 +146,17 @@ public class AuthService {
         UUID uuid = player.getUniqueId();
         return plugin.getAuthRepository().clearSession(uuid).thenApply(v -> {
             plugin.getServer().getScheduler().runTask(plugin, () -> {
-                limboManager.putInLimbo(player, true);
-                ChatUI.sendSuccess(player, "Anda telah berhasil logout. Sesi auto-login telah dicabut.");
-                ChatUI.sendWarning(player, "Silakan login kembali dengan: /login <password>");
-                player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1.0f, 1.0f);
+                limboManager.cleanup(uuid);
+                String kickMsg = plugin.getConfig().getString("messages.logout-kick",
+                        "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline>" +
+                        "<green>Anda telah berhasil logout dari server.</green><newline>" +
+                        "<gray>Sesi auto-login Anda telah dicabut.<newline>" +
+                        "<white>Silakan hubungkan kembali untuk masuk ke server.</white>");
+                try {
+                    player.kick(MiniMessage.miniMessage().deserialize(kickMsg));
+                } catch (Throwable t) {
+                    player.kickPlayer("Anda telah berhasil logout dari server.");
+                }
             });
             return true;
         });

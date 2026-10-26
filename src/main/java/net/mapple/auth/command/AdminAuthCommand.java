@@ -13,7 +13,9 @@ import org.mindrot.jbcrypt.BCrypt;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 public class AdminAuthCommand implements CommandExecutor, TabCompleter {
 
@@ -23,14 +25,20 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
         this.plugin = plugin;
     }
 
+    private boolean hasPermission(CommandSender sender, String subPerm) {
+        if (subPerm.equals("mappleauth.admin.reload")) {
+            return sender.hasPermission("mappleauth.admin.reload") || sender.isOp();
+        }
+        return sender.hasPermission("mappleauth.admin.*") || sender.hasPermission(subPerm) || sender.isOp();
+    }
+
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!sender.hasPermission("mappleauth.admin")) {
-            ChatUI.sendError(sender, "Anda tidak memiliki izin untuk menggunakan perintah administrator ini!");
-            return true;
-        }
-
         if (args.length == 0) {
+            if (!sender.hasPermission("mappleauth.admin.*") && !sender.isOp()) {
+                ChatUI.sendError(sender, "Anda tidak memiliki izin untuk menggunakan perintah administrator ini!");
+                return true;
+            }
             sendAdminHelp(sender);
             return true;
         }
@@ -38,17 +46,29 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
         String sub = args[0].toLowerCase();
         switch (sub) {
             case "reload" -> {
+                if (!hasPermission(sender, "mappleauth.admin.reload")) {
+                    ChatUI.sendError(sender, "Anda tidak memiliki izin untuk memuat ulang konfigurasi!");
+                    return true;
+                }
                 plugin.reloadConfig();
                 ChatUI.sendSuccess(sender, "Konfigurasi MappleAuth berhasil dimuat ulang!");
             }
-            case "info" -> {
+            case "info", "profile" -> {
+                if (!hasPermission(sender, "mappleauth.admin.info") && !hasPermission(sender, "mappleauth.admin.profile")) {
+                    ChatUI.sendError(sender, "Anda tidak memiliki izin untuk melihat informasi profil akun!");
+                    return true;
+                }
                 if (args.length < 2) {
-                    ChatUI.sendError(sender, "Penggunaan: /mauthadmin info <player>");
+                    ChatUI.sendError(sender, "Penggunaan: /mauthadmin " + sub + " <username|UUID>");
                     return true;
                 }
                 handleInfo(sender, args[1]);
             }
             case "setpassword" -> {
+                if (!hasPermission(sender, "mappleauth.admin.setpassword")) {
+                    ChatUI.sendError(sender, "Anda tidak memiliki izin untuk mengubah kata sandi akun!");
+                    return true;
+                }
                 if (args.length < 3) {
                     ChatUI.sendError(sender, "Penggunaan: /mauthadmin setpassword <player> <newPassword>");
                     return true;
@@ -56,6 +76,10 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
                 handleSetPassword(sender, args[1], args[2]);
             }
             case "unregister" -> {
+                if (!hasPermission(sender, "mappleauth.admin.unregister")) {
+                    ChatUI.sendError(sender, "Anda tidak memiliki izin untuk menghapus akun!");
+                    return true;
+                }
                 if (args.length < 2) {
                     ChatUI.sendError(sender, "Penggunaan: /mauthadmin unregister <player>");
                     return true;
@@ -63,6 +87,10 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
                 handleUnregister(sender, args[1]);
             }
             case "lock" -> {
+                if (!hasPermission(sender, "mappleauth.admin.lock")) {
+                    ChatUI.sendError(sender, "Anda tidak memiliki izin untuk mengatur status akun resmi!");
+                    return true;
+                }
                 if (args.length < 2) {
                     ChatUI.sendError(sender, "Penggunaan: /mauthadmin lock <player>");
                     return true;
@@ -70,6 +98,10 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
                 handleLock(sender, args[1], true);
             }
             case "unlock" -> {
+                if (!hasPermission(sender, "mappleauth.admin.unlock")) {
+                    ChatUI.sendError(sender, "Anda tidak memiliki izin untuk mengatur status akun resmi!");
+                    return true;
+                }
                 if (args.length < 2) {
                     ChatUI.sendError(sender, "Penggunaan: /mauthadmin unlock <player>");
                     return true;
@@ -77,6 +109,10 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
                 handleLock(sender, args[1], false);
             }
             case "forcelink" -> {
+                if (!hasPermission(sender, "mappleauth.admin.forcelink")) {
+                    ChatUI.sendError(sender, "Anda tidak memiliki izin untuk menautkan akun!");
+                    return true;
+                }
                 if (args.length < 3) {
                     ChatUI.sendError(sender, "Penggunaan: /mauthadmin forcelink <javaPlayer> <bedrockXuid> [bedrockName]");
                     return true;
@@ -85,6 +121,10 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
                 handleForceLink(sender, args[1], args[2], bedrockName);
             }
             case "unlink" -> {
+                if (!hasPermission(sender, "mappleauth.admin.unlink")) {
+                    ChatUI.sendError(sender, "Anda tidak memiliki izin untuk memutuskan tautan akun!");
+                    return true;
+                }
                 if (args.length < 2) {
                     ChatUI.sendError(sender, "Penggunaan: /mauthadmin unlink <javaPlayer>");
                     return true;
@@ -98,18 +138,29 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
     }
 
     private void handleInfo(CommandSender sender, String target) {
-        plugin.getAuthRepository().findByUsername(target).thenAccept(optPlayer -> {
+        CompletableFuture<Optional<AuthPlayer>> future;
+        if (target.matches("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) {
+            try {
+                future = plugin.getAuthRepository().findByUuid(UUID.fromString(target));
+            } catch (Exception e) {
+                future = plugin.getAuthRepository().findByUsername(target);
+            }
+        } else {
+            future = plugin.getAuthRepository().findByUsername(target);
+        }
+
+        future.thenAccept(optPlayer -> {
             if (optPlayer.isEmpty()) {
-                ChatUI.sendError(sender, "Pemain <yellow>" + target + "</yellow> belum pernah terdaftar di database.");
+                ChatUI.sendError(sender, "Pemain / UUID <yellow>" + target + "</yellow> belum pernah terdaftar di database.");
                 return;
             }
 
             AuthPlayer player = optPlayer.get();
             plugin.getBedrockSyncRepository().findLinkByJavaUuid(player.getUuid()).thenAccept(optLink -> {
-                ChatUI.sendHeader(sender, "MAPPLEAUTH ADMIN", "INFORMASI: " + player.getUsername());
+                ChatUI.sendHeader(sender, "MAPPLEAUTH ADMIN", "PROFIL: " + player.getUsername());
                 ChatUI.sendItem(sender, "UUID", "<yellow>" + player.getUuid() + "</yellow>");
                 ChatUI.sendItem(sender, "Tipe Akun", formatAccountType(player.getAccountType()));
-                ChatUI.sendItem(sender, "Kunci Resmi", player.isOfficialLocked() ? "<green>Terkunci (Official Locked)</green>" : "<gray>Tidak Terkunci</gray>");
+                ChatUI.sendItem(sender, "Status Registrasi", player.isRegistered() ? "<green>Terdaftar</green>" : "<red>Belum Terdaftar</red>");
                 ChatUI.sendItem(sender, "XUID Bedrock", player.getBedrockXuid() != null ? "<white>" + player.getBedrockXuid() + "</white>" : "<gray>None</gray>");
 
                 if (optLink.isPresent()) {
@@ -118,8 +169,8 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
                     ChatUI.sendItem(sender, "Tautan SJB", "<gray>Tidak Terhubung</gray>");
                 }
 
-                ChatUI.sendItem(sender, "IP Terakhir", "<white>" + player.getLastIp() + "</white>");
-                ChatUI.sendItem(sender, "Login Terakhir", "<white>" + player.getLastLogin() + "</white>");
+                ChatUI.sendItem(sender, "IP Terakhir", "<white>" + (player.getLastIp() != null ? player.getLastIp() : "-") + "</white>");
+                ChatUI.sendItem(sender, "Login Terakhir", "<white>" + (player.getLastLogin() != null ? player.getLastLogin() : "-") + "</white>");
                 ChatUI.sendItem(sender, "Sesi Expiry", player.getSessionExpiry() != null ? "<white>" + player.getSessionExpiry() + "</white>" : "<gray>Expired / None</gray>");
                 ChatUI.sendFooter(sender);
             });
@@ -167,9 +218,9 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
         plugin.getAuthRepository().setOfficialLockedByUsername(target, lock).thenAccept(success -> {
             if (success) {
                 if (lock) {
-                    ChatUI.sendSuccess(sender, "Akun <yellow>" + target + "</yellow> berhasil dikunci sebagai Akun Resmi (Official Lock)! Client crack tidak akan bisa masuk.");
+                    ChatUI.sendSuccess(sender, "Akun <yellow>" + target + "</yellow> berhasil dialihkan ke mode Akun Resmi (Official).");
                 } else {
-                    ChatUI.sendSuccess(sender, "Kunci official untuk akun <yellow>" + target + "</yellow> berhasil dibuka.");
+                    ChatUI.sendSuccess(sender, "Mode akun resmi untuk <yellow>" + target + "</yellow> berhasil dibuka.");
                 }
             } else {
                 ChatUI.sendError(sender, "Pemain <yellow>" + target + "</yellow> tidak ditemukan di database.");
@@ -218,11 +269,11 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
 
     private void sendAdminHelp(CommandSender sender) {
         ChatUI.sendHeader(sender, "MAPPLEAUTH ADMIN", "PERINTAH ADMINISTRATOR");
-        ChatUI.sendItem(sender, "/mauthadmin info <player>", "<gray>Lihat detail otentikasi akun</gray>");
+        ChatUI.sendItem(sender, "/mauthadmin profile <user|uuid>", "<gray>Lihat detail profil pemain</gray>");
         ChatUI.sendItem(sender, "/mauthadmin setpassword <player> <pw>", "<gray>Setel ulang kata sandi pemain</gray>");
         ChatUI.sendItem(sender, "/mauthadmin unregister <player>", "<gray>Hapus akun pemain dari database</gray>");
-        ChatUI.sendItem(sender, "/mauthadmin lock <player>", "<gray>Kunci akun sebagai Akun Resmi</gray>");
-        ChatUI.sendItem(sender, "/mauthadmin unlock <player>", "<gray>Buka kunci akun resmi</gray>");
+        ChatUI.sendItem(sender, "/mauthadmin lock <player>", "<gray>Tetapkan akun sebagai Akun Resmi</gray>");
+        ChatUI.sendItem(sender, "/mauthadmin unlock <player>", "<gray>Buka status akun resmi</gray>");
         ChatUI.sendItem(sender, "/mauthadmin forcelink <java> <xuid> [name]", "<gray>Paksa tautkan akun Bedrock</gray>");
         ChatUI.sendItem(sender, "/mauthadmin unlink <java>", "<gray>Putuskan tautan Bedrock</gray>");
         ChatUI.sendItem(sender, "/mauthadmin reload", "<gray>Muat ulang file konfigurasi</gray>");
@@ -232,17 +283,20 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String label, String[] args) {
         List<String> completions = new ArrayList<>();
-        if (!sender.hasPermission("mappleauth.admin")) return completions;
+        if (!sender.hasPermission("mappleauth.admin.*") && !sender.isOp()) return completions;
 
         if (args.length == 1) {
             completions.add("info");
+            completions.add("profile");
             completions.add("setpassword");
             completions.add("unregister");
             completions.add("lock");
             completions.add("unlock");
             completions.add("forcelink");
             completions.add("unlink");
-            completions.add("reload");
+            if (sender.hasPermission("mappleauth.admin.reload") || sender.isOp()) {
+                completions.add("reload");
+            }
         } else if (args.length == 2) {
             for (Player p : plugin.getServer().getOnlinePlayers()) {
                 completions.add(p.getName());

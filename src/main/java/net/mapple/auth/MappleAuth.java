@@ -99,7 +99,7 @@ public final class MappleAuth extends JavaPlugin {
         registerCommand("register", memberHandler);
         registerCommand("logout", memberHandler);
         registerCommand("sync", memberHandler);
-        registerCommand("changepw", memberHandler);
+        registerCommand("changepassword", memberHandler);
 
         // 7. Registrasi Perintah Admin (/mappleauthadmin)
         AdminAuthCommand adminHandler = new AdminAuthCommand(this);
