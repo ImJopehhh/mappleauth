@@ -177,4 +177,20 @@ public final class MappleAuth extends JavaPlugin {
     public ProtocolLibAuthListener getProtocolListener() {
         return protocolListener;
     }
+
+    public boolean isDebug() {
+        return getConfig().getBoolean("settings.debug", getConfig().getBoolean("debug", false));
+    }
+
+    public void debug(String message) {
+        if (isDebug()) {
+            getLogger().info("[Debug] " + message);
+        }
+    }
+
+    public void debug(String subPrefix, String message) {
+        if (isDebug()) {
+            getLogger().info("[Debug] [" + subPrefix + "] " + message);
+        }
+    }
 }

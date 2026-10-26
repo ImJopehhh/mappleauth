@@ -27,6 +27,10 @@ database:
     file: database.db
 
 settings:
+  # Mode Debug: Jika true, log detail internal proses (seperti inject START packet, negosiasi enkripsi, dll) akan ditampilkan.
+  # Jika false, hanya pemberitahuan penting, bridge status, dan peringatan keamanan yang muncul.
+  debug: false
+
   # Berapa jam hasil pengecekan Mojang API disimpan di database lokal (L2 Cache)
   mojang-cache-hours: 24
 
