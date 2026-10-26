@@ -99,7 +99,8 @@ public class ProtocolLibAuthListener extends PacketAdapter {
 
         boolean isBedrock = plugin.getFloodgateService().isBedrockUsername(username)
                 || plugin.getFloodgateService().isFloodgateId(clientUuid)
-                || isFloodgateChannel(player);
+                || isFloodgateChannel(player)
+                || (plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().isPendingJavaLogin(clientUuid, username));
 
         if (isBedrock) {
             java.util.Optional<net.mapple.auth.service.BedrockSyncService.PendingSjbSession> optPending =
