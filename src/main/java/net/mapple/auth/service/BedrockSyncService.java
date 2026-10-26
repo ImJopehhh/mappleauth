@@ -24,7 +24,7 @@ import java.util.logging.Level;
 
 public class BedrockSyncService {
 
-    public record PendingSjbSession(UUID javaUuid, String xuid, String javaUsername, long createdAt) {
+    public record PendingSjbSession(UUID javaUuid, String xuid, String javaUsername, String bedrockUsername, UUID bedrockUuid, long createdAt) {
         public boolean isExpired() {
             return System.currentTimeMillis() - createdAt > 30_000L; // 30 detik masa pengawalan
         }
@@ -38,6 +38,7 @@ public class BedrockSyncService {
     private final Map<String, BedrockLink> linksByXuid = new ConcurrentHashMap<>();
     private final Map<UUID, BedrockLink> linksByJavaUuid = new ConcurrentHashMap<>();
     private final Map<UUID, PendingSjbSession> pendingSessions = new ConcurrentHashMap<>();
+    private final Map<UUID, PendingSjbSession> pendingByBedrockUuid = new ConcurrentHashMap<>();
     private final Map<String, PendingSjbSession> pendingSessionsByUsername = new ConcurrentHashMap<>();
     private final Set<UUID> activeLinkedBedrockPlayers = ConcurrentHashMap.newKeySet();
 
@@ -60,7 +61,10 @@ public class BedrockSyncService {
             pendingSessions.entrySet().removeIf(entry -> {
                 boolean expired = entry.getValue().isExpired();
                 if (expired) {
-                    pendingSessionsByUsername.remove(entry.getValue().javaUsername().toLowerCase());
+                    PendingSjbSession s = entry.getValue();
+                    pendingSessionsByUsername.remove(s.javaUsername().toLowerCase());
+                    pendingSessionsByUsername.remove(s.bedrockUsername().toLowerCase());
+                    if (s.bedrockUuid() != null) pendingByBedrockUuid.remove(s.bedrockUuid());
                 }
                 return expired;
             });
@@ -119,10 +123,16 @@ public class BedrockSyncService {
         return Optional.ofNullable(linksByJavaUuid.get(javaUuid));
     }
 
-    public void registerPendingHandshake(UUID javaUuid, String xuid, String javaUsername) {
-        PendingSjbSession session = new PendingSjbSession(javaUuid, xuid, javaUsername, System.currentTimeMillis());
+    public void registerPendingHandshake(UUID javaUuid, String xuid, String javaUsername, String bedrockUsername, UUID bedrockUuid) {
+        PendingSjbSession session = new PendingSjbSession(javaUuid, xuid, javaUsername, bedrockUsername, bedrockUuid, System.currentTimeMillis());
         pendingSessions.put(javaUuid, session);
+        if (bedrockUuid != null) {
+            pendingByBedrockUuid.put(bedrockUuid, session);
+        }
         pendingSessionsByUsername.put(javaUsername.toLowerCase(), session);
+        if (bedrockUsername != null) {
+            pendingSessionsByUsername.put(bedrockUsername.toLowerCase(), session);
+        }
     }
 
     public boolean hasPendingSession(UUID javaUuid) {
@@ -131,16 +141,23 @@ public class BedrockSyncService {
         return session != null && !session.isExpired();
     }
 
-    public boolean isPendingJavaLogin(UUID clientUuid, String username) {
-        if (clientUuid != null && hasPendingSession(clientUuid)) {
-            return true;
+    public Optional<PendingSjbSession> getPendingJavaLogin(UUID clientUuid, String username) {
+        if (clientUuid != null) {
+            PendingSjbSession session = pendingSessions.get(clientUuid);
+            if (session != null && !session.isExpired()) return Optional.of(session);
+            session = pendingByBedrockUuid.get(clientUuid);
+            if (session != null && !session.isExpired()) return Optional.of(session);
         }
         if (username != null) {
             String clean = username.startsWith(".") ? username.substring(1) : username;
             PendingSjbSession session = pendingSessionsByUsername.get(clean.toLowerCase());
-            return session != null && !session.isExpired();
+            if (session != null && !session.isExpired()) return Optional.of(session);
         }
-        return false;
+        return Optional.empty();
+    }
+
+    public boolean isPendingJavaLogin(UUID clientUuid, String username) {
+        return getPendingJavaLogin(clientUuid, username).isPresent();
     }
 
     public boolean validatePendingHandshake(UUID javaUuid, String javaUsername) {
@@ -156,6 +173,8 @@ public class BedrockSyncService {
         PendingSjbSession session = pendingSessions.remove(javaUuid);
         if (session != null) {
             pendingSessionsByUsername.remove(session.javaUsername().toLowerCase());
+            pendingSessionsByUsername.remove(session.bedrockUsername().toLowerCase());
+            if (session.bedrockUuid() != null) pendingByBedrockUuid.remove(session.bedrockUuid());
         }
     }
 
@@ -168,6 +187,8 @@ public class BedrockSyncService {
         PendingSjbSession session = pendingSessions.remove(javaUuid);
         if (session != null) {
             pendingSessionsByUsername.remove(session.javaUsername().toLowerCase());
+            pendingSessionsByUsername.remove(session.bedrockUsername().toLowerCase());
+            if (session.bedrockUuid() != null) pendingByBedrockUuid.remove(session.bedrockUuid());
         }
     }
 
