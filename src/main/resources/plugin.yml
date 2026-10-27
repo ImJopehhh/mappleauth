@@ -1,8 +1,8 @@
 name: MappleAuth
 version: '1.0.0-SNAPSHOT'
-main: net.mapple.auth.MappleAuth
+main: net.mappleproject.mappleauth.MappleAuth
 api-version: '1.21'
-author: MappleMC Team
+author: MappleAuth Team
 description: Hybrid Authentication Engine (Crack, Official & Bedrock) for Paper 1.21.1
 depend: [ProtocolLib]
 softdepend: [floodgate]
@@ -19,12 +19,12 @@ commands:
     usage: /mappleauthadmin <info|profile|setpassword|unregister|lock|unlock|forcelink|unlink|reload>
 
   login:
-    description: Log in to your MappleMC account
+    description: Log in to your MappleAuth account
     aliases: [l]
     usage: /login <password>
 
   register:
-    description: Register a new MappleMC account
+    description: Register a new MappleAuth account
     aliases: [reg]
     usage: /register <password> <confirmPassword>
 
