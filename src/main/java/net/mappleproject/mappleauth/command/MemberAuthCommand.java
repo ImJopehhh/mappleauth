@@ -183,11 +183,17 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
 
         boolean isBedrock = plugin.getFloodgateService().isBedrockPlayer(player.getUniqueId());
         if (isBedrock) {
-            // Bedrock edition: target Java username
-            plugin.getBedrockSyncService().initiateBedrockSync(player, firstArg);
+            if (firstArg.length() == 6 && firstArg.matches("\\d{6}")) {
+                plugin.getBedrockSyncService().confirmBedrockSync(player, firstArg);
+            } else {
+                plugin.getBedrockSyncService().initiateBedrockSync(player, firstArg);
+            }
         } else {
-            // Java edition: 6-digit confirmation token
-            plugin.getBedrockSyncService().confirmJavaSync(player, firstArg);
+            if (firstArg.length() == 6 && firstArg.matches("\\d{6}")) {
+                plugin.getBedrockSyncService().confirmJavaSync(player, firstArg);
+            } else {
+                plugin.getBedrockSyncService().initiateJavaSync(player, firstArg);
+            }
         }
     }
 

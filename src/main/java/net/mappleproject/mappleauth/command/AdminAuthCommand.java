@@ -131,6 +131,39 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
                 }
                 handleAdminUnlink(sender, args[1]);
             }
+            case "alts" -> {
+                if (!hasPermission(sender, "mappleauth.admin.alts")) {
+                    ChatUI.sendError(sender, "You do not have permission to inspect alt accounts!");
+                    return true;
+                }
+                if (args.length < 2) {
+                    ChatUI.sendError(sender, "Usage: /mauthadmin alts <player|uuid>");
+                    return true;
+                }
+                handleAlts(sender, args[1]);
+            }
+            case "checkip" -> {
+                if (!hasPermission(sender, "mappleauth.admin.checkip")) {
+                    ChatUI.sendError(sender, "You do not have permission to check IP addresses!");
+                    return true;
+                }
+                if (args.length < 2) {
+                    ChatUI.sendError(sender, "Usage: /mauthadmin checkip <ipAddress>");
+                    return true;
+                }
+                handleCheckIp(sender, args[1]);
+            }
+            case "exemptalt" -> {
+                if (!hasPermission(sender, "mappleauth.admin.exemptalt")) {
+                    ChatUI.sendError(sender, "You do not have permission to manage alt exemptions!");
+                    return true;
+                }
+                if (args.length < 2) {
+                    ChatUI.sendError(sender, "Usage: /mauthadmin exemptalt <add|remove|list> [target] [reason]");
+                    return true;
+                }
+                handleExemptAlt(sender, args);
+            }
             default -> sendAdminHelp(sender);
         }
 
@@ -283,9 +316,132 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
         };
     }
 
+    private void handleAlts(CommandSender sender, String target) {
+        CompletableFuture<Optional<AuthPlayer>> future;
+        if (target.matches("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")) {
+            future = plugin.getAuthRepository().findByUuid(UUID.fromString(target));
+        } else {
+            future = plugin.getAuthRepository().findByUsername(target);
+        }
+
+        future.thenAccept(optPlayer -> {
+            if (optPlayer.isEmpty()) {
+                ChatUI.sendError(sender, "Player <yellow>" + target + "</yellow> was not found in the database.");
+                return;
+            }
+
+            AuthPlayer player = optPlayer.get();
+            plugin.getAltDetectionService().scanAlts(player.getUuid(), player.getUsername(), player.getLastIp()).thenAccept(report -> {
+                plugin.getServer().getScheduler().runTask(plugin, () -> {
+                    ChatUI.sendHeader(sender, "MAPPLEAUTH", "ALT ACCOUNTS: " + player.getUsername());
+                    ChatUI.sendItem(sender, "Target Player", "<yellow>" + player.getUsername() + "</yellow> (" + formatAccountType(player.getAccountType()) + ")");
+                    ChatUI.sendItem(sender, "Last Recorded IP", "<white>" + (player.getLastIp() != null ? player.getLastIp() : "Unknown") + "</white>");
+                    ChatUI.sendItem(sender, "Total Associated Alts", "<gold><b>" + report.alts().size() + "</b></gold>");
+
+                    if (report.alts().isEmpty()) {
+                        ChatUI.sendInfo(sender, "No associated alt accounts found for this player.");
+                    } else {
+                        int index = 1;
+                        for (var alt : report.alts()) {
+                            String onlineStatus = alt.isOnline() ? "<green>[ONLINE]</green>" : "<dark_gray>[OFFLINE]</dark_gray>";
+                            String pairTag = alt.isSjbPair() ? " <aqua>[SJB LINKED]</aqua>" : "";
+                            String typeStr = formatAccountType(alt.accountType());
+                            ChatUI.sendRawLine(sender, "  <color:#ffa502>»</color> <gold>[" + index + "]</gold> <yellow>" + alt.username() + "</yellow> " + onlineStatus + pairTag);
+                            ChatUI.sendRawLine(sender, "     <dark_gray>•</dark_gray> <gray>Type:</gray> " + typeStr + " <dark_gray>•</dark_gray> <gray>Matched IP:</gray> <white>" + alt.matchedIp() + "</white>");
+                            ChatUI.sendRawLine(sender, "     <dark_gray>•</dark_gray> <gray>Last Seen:</gray> <dark_gray>" + alt.lastSeen() + "</dark_gray>");
+                            index++;
+                        }
+                    }
+                    ChatUI.sendFooter(sender);
+                });
+            });
+        });
+    }
+
+    private void handleCheckIp(CommandSender sender, String ip) {
+        String cleanIp = ip.trim();
+        plugin.getAltDetectionService().scanAltsByIp(cleanIp).thenAccept(entries -> {
+            int onlineCount = plugin.getAltDetectionService().getOnlineCountOnIp(cleanIp);
+            plugin.getServer().getScheduler().runTask(plugin, () -> {
+                ChatUI.sendHeader(sender, "MAPPLEAUTH", "IP AUDIT: " + cleanIp);
+                ChatUI.sendItem(sender, "IP Address", "<white>" + cleanIp + "</white>");
+                ChatUI.sendItem(sender, "Currently Online", "<green><b>" + onlineCount + "</b> player(s)</green>");
+                ChatUI.sendItem(sender, "Total Accounts Seen", "<gold><b>" + entries.size() + "</b> account(s)</gold>");
+
+                if (entries.isEmpty()) {
+                    ChatUI.sendInfo(sender, "No accounts recorded on this IP address.");
+                } else {
+                    int index = 1;
+                    for (var entry : entries) {
+                        String onlineStatus = entry.isOnline() ? "<green>[ONLINE]</green>" : "<dark_gray>[OFFLINE]</dark_gray>";
+                        ChatUI.sendRawLine(sender, "  <color:#ffa502>»</color> <gold>[" + index + "]</gold> <yellow>" + entry.username() + "</yellow> " + onlineStatus + " <dark_gray>•</dark_gray> " + formatAccountType(entry.accountType()));
+                        ChatUI.sendRawLine(sender, "     <dark_gray>•</dark_gray> <gray>Last Seen:</gray> <dark_gray>" + entry.lastSeen() + "</dark_gray>");
+                        index++;
+                    }
+                }
+                ChatUI.sendFooter(sender);
+            });
+        });
+    }
+
+    private void handleExemptAlt(CommandSender sender, String[] args) {
+        String action = args[1].toLowerCase();
+        switch (action) {
+            case "add" -> {
+                if (args.length < 3) {
+                    ChatUI.sendError(sender, "Usage: /mauthadmin exemptalt add <player|ip> [reason]");
+                    return;
+                }
+                String target = args[2].trim();
+                String reason = args.length >= 4 ? String.join(" ", java.util.Arrays.copyOfRange(args, 3, args.length)) : "Whitelisted by admin";
+                String type = target.contains(".") ? "IP" : "PLAYER";
+                plugin.getAltRepository().addExemption(type, target, reason, sender.getName()).thenAccept(success -> {
+                    if (success) {
+                        ChatUI.sendSuccess(sender, "Added alt exemption for <yellow>" + target + "</yellow> (" + type + "): " + reason);
+                    } else {
+                        ChatUI.sendError(sender, "Failed to add alt exemption for <yellow>" + target + "</yellow>.");
+                    }
+                });
+            }
+            case "remove", "del" -> {
+                if (args.length < 3) {
+                    ChatUI.sendError(sender, "Usage: /mauthadmin exemptalt remove <player|ip>");
+                    return;
+                }
+                String target = args[2].trim();
+                plugin.getAltRepository().removeExemption(target).thenAccept(success -> {
+                    if (success) {
+                        ChatUI.sendSuccess(sender, "Removed alt exemption for <yellow>" + target + "</yellow>.");
+                    } else {
+                        ChatUI.sendError(sender, "No exemption found for <yellow>" + target + "</yellow>.");
+                    }
+                });
+            }
+            case "list" -> {
+                plugin.getAltRepository().getExemptions().thenAccept(list -> {
+                    plugin.getServer().getScheduler().runTask(plugin, () -> {
+                        ChatUI.sendHeader(sender, "MAPPLEAUTH", "ALT EXEMPTIONS LIST");
+                        if (list.isEmpty()) {
+                            ChatUI.sendInfo(sender, "No active alt exemptions found.");
+                        } else {
+                            for (var ex : list) {
+                                ChatUI.sendRawLine(sender, "  <color:#ffa502>»</color> <yellow>" + ex.targetValue() + "</yellow> <dark_gray>(" + ex.targetType() + ")</dark_gray> <gray>- " + ex.reason() + " (by " + ex.exemptedBy() + ")</gray>");
+                            }
+                        }
+                        ChatUI.sendFooter(sender);
+                    });
+                });
+            }
+            default -> ChatUI.sendError(sender, "Usage: /mauthadmin exemptalt <add|remove|list> [target] [reason]");
+        }
+    }
+
     private void sendAdminHelp(CommandSender sender) {
         ChatUI.sendHeader(sender, "MAPPLEAUTH ADMIN", "ADMINISTRATOR COMMANDS");
         ChatUI.sendItem(sender, "/mauthadmin profile <user|uuid>", "<gray>View player profile details</gray>");
+        ChatUI.sendItem(sender, "/mauthadmin alts <player>", "<gray>Scan all associated alt accounts</gray>");
+        ChatUI.sendItem(sender, "/mauthadmin checkip <ip>", "<gray>Audit accounts seen on an IP address</gray>");
+        ChatUI.sendItem(sender, "/mauthadmin exemptalt <add|rem|list>", "<gray>Manage alt account exemptions</gray>");
         ChatUI.sendItem(sender, "/mauthadmin setpassword <player> <pw>", "<gray>Reset player account password</gray>");
         ChatUI.sendItem(sender, "/mauthadmin unregister <player>", "<gray>Delete player account from database</gray>");
         ChatUI.sendItem(sender, "/mauthadmin lock <player>", "<gray>Designate account as Official Account</gray>");
@@ -304,6 +460,9 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
         if (args.length == 1) {
             completions.add("info");
             completions.add("profile");
+            completions.add("alts");
+            completions.add("checkip");
+            completions.add("exemptalt");
             completions.add("setpassword");
             completions.add("unregister");
             completions.add("lock");
@@ -314,8 +473,14 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
                 completions.add("reload");
             }
         } else if (args.length == 2) {
-            for (Player p : plugin.getServer().getOnlinePlayers()) {
-                completions.add(p.getName());
+            if (args[0].equalsIgnoreCase("exemptalt")) {
+                completions.add("add");
+                completions.add("remove");
+                completions.add("list");
+            } else {
+                for (Player p : plugin.getServer().getOnlinePlayers()) {
+                    completions.add(p.getName());
+                }
             }
         }
 

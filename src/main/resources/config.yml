@@ -44,6 +44,45 @@ settings:
     # Prefix default username Bedrock dari Floodgate (contoh: .Budi)
     prefix: "."
 
+    # Mode penautan akun SJB (Seamless Java-Bedrock Bridge):
+    # - OFFICIAL : Hanya akun Java Official (Microsoft) yang diizinkan untuk di-link ke Bedrock.
+    #              (Aman & terverifikasi kepemilikan akun resminya).
+    # - BOTH     : Semua akun Java (Official maupun Cracked) diizinkan untuk di-link.
+    #              (Jika bernilai BOTH, sistem melewati pengecekan database demi efisiensi I/O).
+    sjb-mode: OFFICIAL
+
+  # ========================================================
+  # Pengaturan Pendeteksian Akun Ganda (Alt Detection)
+  # ========================================================
+  alts:
+    # Aktifkan pelacakan dan deteksi akun ganda
+    enabled: true
+
+    # Mode Ketat: Jika true, pendaftaran baru atau login yang melebihi batas akan ditolak.
+    # Jika false (Audit Mode), sistem hanya mencatat dan memberi peringatan kepada admin.
+    strict-mode: false
+
+    # Batas maksimal akun yang boleh terdaftar pada 1 alamat IP yang sama (0 = tidak terbatas)
+    max-accounts-per-ip: 3
+
+    # Batas maksimal akun yang boleh online bersamaan pada 1 alamat IP yang sama (0 = tidak terbatas)
+    max-concurrent-per-ip: 2
+
+    # Beri tahu admin/staff saat ada pemain yang masuk membawa alt accounts
+    alert-staff-on-join: true
+
+    # Minimal jumlah akun alt pada IP yang sama untuk memicu alert ke staff
+    alert-threshold: 2
+
+    # Kecualikan akun resmi (Official Microsoft) dari batasan registrasi per-IP
+    exempt-official-accounts: true
+
+    # Pesan kick saat batas akun bersamaan terlampaui (hanya jika strict-mode: true)
+    concurrent-kick-message: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><red>Maximum simultaneous accounts limit reached from your network ({limit} max).</red>"
+
+    # Pesan kick saat batas maksimal akun per-IP terlampaui (hanya jika strict-mode: true)
+    limit-kick-message: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><red>Maximum registered accounts limit reached from your IP ({limit} max).</red>"
+
   # ========================================================
   # Pengaturan Autentikasi Cracked (Offline)
   # ========================================================

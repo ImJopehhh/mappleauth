@@ -97,6 +97,10 @@ public class PlayerJoinListener implements Listener {
         String username = player.getName();
         String ip = getPlayerIp(player);
 
+        if (plugin.getAltDetectionService() != null) {
+            plugin.getAltDetectionService().trackJoin(player, ip);
+        }
+
         if (plugin.getProtocolListener() != null) {
             plugin.getProtocolListener().releaseLoginLock(username);
         }
@@ -382,6 +386,9 @@ public class PlayerJoinListener implements Listener {
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
+        if (plugin.getAltDetectionService() != null) {
+            plugin.getAltDetectionService().trackQuit(player);
+        }
         plugin.getDialogRenderer().removePending(player.getUniqueId());
         plugin.getLimboManager().cleanup(player.getUniqueId());
         if (plugin.getBedrockSyncService() != null) {
