@@ -3,7 +3,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>net.mapple</groupId>
+    <groupId>net.mappleproject</groupId>
     <artifactId>mappleauth</artifactId>
     <version>1.0.0-SNAPSHOT</version>
     <packaging>jar</packaging>
@@ -168,11 +168,11 @@
                             <relocations>
                                 <relocation>
                                     <pattern>com.zaxxer.hikari</pattern>
-                                    <shadedPattern>net.mapple.auth.libs.hikari</shadedPattern>
+                                    <shadedPattern>net.mappleproject.mappleauth.libs.hikari</shadedPattern>
                                 </relocation>
                                 <relocation>
                                     <pattern>org.mindrot.jbcrypt</pattern>
-                                    <shadedPattern>net.mapple.auth.libs.jbcrypt</shadedPattern>
+                                    <shadedPattern>net.mappleproject.mappleauth.libs.jbcrypt</shadedPattern>
                                 </relocation>
                             </relocations>
                             <transformers>

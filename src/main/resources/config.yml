@@ -70,11 +70,11 @@ settings:
   enable-tos-dialog: true
 
   # Kick message if a cracked launcher attempts to join an account that is locked as Official
-  official-spoof-kick-message: "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline><gray>The account <b><yellow>{player}</yellow></b> is verified as an <gold><b>Official Microsoft Account</b></gold>.</gray><newline><white>Please use the official Minecraft launcher to log in.</white>"
+  official-spoof-kick-message: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><gray>The account <b><yellow>{player}</yellow></b> is verified as an <gold><b>Official Microsoft Account</b></gold>.</gray><newline><white>Please use the official Minecraft launcher to log in.</white>"
 
 messages:
-  logout-kick: "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline><green>You have successfully logged out from the server.</green><newline><gray>Your auto-login session has been terminated.<newline><white>Please reconnect to log in again.</white>"
-  timeout-kick: "<gradient:#f5af19:#e17055><b>MappleMC Security</b></gradient><newline><newline><gray>Authentication timed out (60 seconds).</gray><newline><white>Please reconnect and log in promptly.</white>"
+  logout-kick: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><green>You have successfully logged out from the server.</green><newline><gray>Your auto-login session has been terminated.<newline><white>Please reconnect to log in again.</white>"
+  timeout-kick: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><gray>Authentication timed out (60 seconds).</gray><newline><white>Please reconnect and log in promptly.</white>"
 
   title:
     official:
@@ -90,7 +90,7 @@ messages:
   dialog:
     width: 340
     button-width: 290
-    title: "<gradient:#f5af19:#e17055><b>MAPPLEMC</b></gradient> <dark_gray>•</dark_gray> <gold><b>Official Username Notice</b></gold>"
+    title: "<gradient:#f5af19:#e17055><b>MAPPLEAUTH</b></gradient> <dark_gray>•</dark_gray> <gold><b>Official Username Notice</b></gold>"
     checkbox: "<gold>I understand & accept the risk of data loss if claimed by the official account owner.</gold>"
     proceed-button: "<gradient:#f5af19:#e17055><b>✔ I Understand & Proceed</b></gradient>"
     disconnect-button: "<red><b>✕ Disconnect from Server</b></red>"
