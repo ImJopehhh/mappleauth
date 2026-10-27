@@ -3,6 +3,7 @@ package net.mappleproject.mappleauth;
 import com.comphenix.protocol.ProtocolLibrary;
 import net.mappleproject.mappleauth.command.AdminAuthCommand;
 import net.mappleproject.mappleauth.command.MemberAuthCommand;
+import net.mappleproject.mappleauth.database.AltRepository;
 import net.mappleproject.mappleauth.database.AuthRepository;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository;
 import net.mappleproject.mappleauth.database.DatabaseManager;
@@ -14,6 +15,7 @@ import net.mappleproject.mappleauth.limbo.AuthLimboManager;
 import net.mappleproject.mappleauth.listener.PlayerJoinListener;
 import net.mappleproject.mappleauth.mojang.MojangService;
 import net.mappleproject.mappleauth.protocol.ProtocolLibAuthListener;
+import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
 import org.bukkit.command.PluginCommand;
@@ -35,9 +37,11 @@ public final class MappleAuth extends JavaPlugin {
     private AuthRepository authRepository;
     private MojangCacheRepository mojangCacheRepository;
     private BedrockSyncRepository bedrockSyncRepository;
+    private AltRepository altRepository;
     private MojangService mojangService;
     private FloodgateService floodgateService;
     private BedrockSyncService bedrockSyncService;
+    private AltDetectionService altDetectionService;
     private AuthLimboManager limboManager;
     private AuthService authService;
     private AuthDialogRenderer dialogRenderer;
@@ -72,11 +76,13 @@ public final class MappleAuth extends JavaPlugin {
         this.authRepository = new AuthRepository(this, databaseManager);
         this.mojangCacheRepository = new MojangCacheRepository(this, databaseManager);
         this.bedrockSyncRepository = new BedrockSyncRepository(this, databaseManager);
+        this.altRepository = new AltRepository(this, databaseManager);
 
         // 3. Inisialisasi Services & Managers
         this.mojangService = new MojangService(this, mojangCacheRepository);
         this.floodgateService = new FloodgateService(this);
         this.bedrockSyncService = new BedrockSyncService(this, bedrockSyncRepository, floodgateService);
+        this.altDetectionService = new AltDetectionService(this, altRepository);
         this.dialogRenderer = new AuthDialogRenderer(this);
         this.limboManager = new AuthLimboManager(this);
         this.authService = new AuthService(this, limboManager);
@@ -150,6 +156,10 @@ public final class MappleAuth extends JavaPlugin {
         return bedrockSyncRepository;
     }
 
+    public AltRepository getAltRepository() {
+        return altRepository;
+    }
+
     public MojangService getMojangService() {
         return mojangService;
     }
@@ -160,6 +170,10 @@ public final class MappleAuth extends JavaPlugin {
 
     public BedrockSyncService getBedrockSyncService() {
         return bedrockSyncService;
+    }
+
+    public AltDetectionService getAltDetectionService() {
+        return altDetectionService;
     }
 
     public AuthLimboManager getLimboManager() {

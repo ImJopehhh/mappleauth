@@ -146,10 +146,33 @@ public class DatabaseManager {
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
                 """;
 
+            String createIpHistoryTable = """
+                CREATE TABLE IF NOT EXISTS mappleauth_ip_history (
+                    uuid VARCHAR(36) NOT NULL,
+                    ip VARCHAR(45) NOT NULL,
+                    first_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                    PRIMARY KEY (uuid, ip)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+                """;
+
+            String createAltExemptionsTable = """
+                CREATE TABLE IF NOT EXISTS mappleauth_alt_exemptions (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    target_type VARCHAR(10) NOT NULL,
+                    target_value VARCHAR(64) NOT NULL UNIQUE,
+                    reason VARCHAR(255) DEFAULT 'Whitelisted by admin',
+                    exempted_by VARCHAR(36) DEFAULT 'CONSOLE',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+                """;
+
             stmt.execute(createAuthUsersTable);
             stmt.execute(createMojangCacheTable);
             stmt.execute(createLinksTable);
             stmt.execute(createTokensTable);
+            stmt.execute(createIpHistoryTable);
+            stmt.execute(createAltExemptionsTable);
 
             // Cleanup old legacy SJB tables
             executeIgnore(stmt, "DROP TABLE IF EXISTS auth_sync_tokens;");
@@ -161,6 +184,9 @@ public class DatabaseManager {
             executeIgnore(stmt, "CREATE INDEX idx_links_xuid ON mappleauth_links(bedrock_xuid);");
             executeIgnore(stmt, "CREATE INDEX idx_links_java_uuid ON mappleauth_links(java_uuid);");
             executeIgnore(stmt, "CREATE INDEX idx_tokens_target ON mappleauth_tokens(target_java_name);");
+            executeIgnore(stmt, "CREATE INDEX idx_ip_hist_ip ON mappleauth_ip_history(ip, last_seen);");
+            executeIgnore(stmt, "CREATE INDEX idx_ip_hist_uuid ON mappleauth_ip_history(uuid);");
+            executeIgnore(stmt, "CREATE INDEX idx_alt_exempt_val ON mappleauth_alt_exemptions(target_value);");
 
             // Column migrations for existing tables
             executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN password_hash VARCHAR(255) DEFAULT NULL;");
@@ -235,10 +261,33 @@ public class DatabaseManager {
                 );
                 """;
 
+            String createIpHistoryTable = """
+                CREATE TABLE IF NOT EXISTS mappleauth_ip_history (
+                    uuid VARCHAR(36) NOT NULL,
+                    ip VARCHAR(45) NOT NULL,
+                    first_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    last_seen TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (uuid, ip)
+                );
+                """;
+
+            String createAltExemptionsTable = """
+                CREATE TABLE IF NOT EXISTS mappleauth_alt_exemptions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    target_type VARCHAR(10) NOT NULL,
+                    target_value VARCHAR(64) NOT NULL UNIQUE,
+                    reason VARCHAR(255) DEFAULT 'Whitelisted by admin',
+                    exempted_by VARCHAR(36) DEFAULT 'CONSOLE',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
+                """;
+
             stmt.execute(createAuthUsersTable);
             stmt.execute(createMojangCacheTable);
             stmt.execute(createLinksTable);
             stmt.execute(createTokensTable);
+            stmt.execute(createIpHistoryTable);
+            stmt.execute(createAltExemptionsTable);
 
             // Cleanup old legacy SJB tables
             executeIgnore(stmt, "DROP TABLE IF EXISTS auth_sync_tokens;");
@@ -260,6 +309,9 @@ public class DatabaseManager {
             executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_links_xuid ON mappleauth_links(bedrock_xuid);");
             executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_links_java_uuid ON mappleauth_links(java_uuid);");
             executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_tokens_target ON mappleauth_tokens(target_java_name);");
+            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_ip_hist_ip ON mappleauth_ip_history(ip, last_seen);");
+            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_ip_hist_uuid ON mappleauth_ip_history(uuid);");
+            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_alt_exempt_val ON mappleauth_alt_exemptions(target_value);");
 
             plugin.getLogger().info("SQLite database tables & migrations initialized successfully.");
         } catch (SQLException e) {

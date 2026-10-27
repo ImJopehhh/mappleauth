@@ -252,6 +252,11 @@ public class BedrockSyncService {
     // ACCOUNT LINKING WORKFLOW (MEMBER & ADMIN)
     // ==========================================
 
+    public boolean isOfficialOnly() {
+        String mode = plugin.getConfig().getString("settings.bedrock.sjb-mode", "OFFICIAL");
+        return "OFFICIAL".equalsIgnoreCase(mode);
+    }
+
     public void initiateBedrockSync(Player bedrockPlayer, String targetJavaUsername) {
         if (!floodgateService.isBedrockPlayer(bedrockPlayer.getUniqueId())) {
             ChatUI.sendError(bedrockPlayer, "This command can only be initiated from Bedrock Edition!");
@@ -276,7 +281,13 @@ public class BedrockSyncService {
                 return;
             }
 
-            UUID targetUuid = optTarget.get().getUuid();
+            net.mappleproject.mappleauth.model.AuthPlayer target = optTarget.get();
+            if (isOfficialOnly() && !target.isOfficial() && !target.isOfficialLocked()) {
+                ChatUI.sendError(bedrockPlayer, "Java account <yellow>" + targetJavaUsername + "</yellow> is not a verified Official Microsoft account! SJB linking is configured for Official accounts only.");
+                return;
+            }
+
+            UUID targetUuid = target.getUuid();
             if (linksByJavaUuid.containsKey(targetUuid)) {
                 ChatUI.sendError(bedrockPlayer, "Java account <yellow>" + targetJavaUsername + "</yellow> is already linked to another Bedrock account!");
                 return;
@@ -287,13 +298,13 @@ public class BedrockSyncService {
             Timestamp expiresAt = new Timestamp(System.currentTimeMillis() + (10 * 60 * 1000L)); // 10 menit
             String cleanBedrockName = bedrockPlayer.getName().replace(".", "");
 
-            repository.saveToken(token, xuid, cleanBedrockName, optTarget.get().getUsername(), expiresAt).thenRun(() -> {
+            repository.saveToken(token, xuid, cleanBedrockName, target.getUsername(), expiresAt).thenRun(() -> {
                 plugin.getServer().getScheduler().runTask(plugin, () -> {
                     ChatUI.sendHeader(bedrockPlayer, "MAPPLEAUTH", "LINKING INITIATED");
-                    ChatUI.sendItem(bedrockPlayer, "Target Java", "<yellow>" + optTarget.get().getUsername() + "</yellow>");
+                    ChatUI.sendItem(bedrockPlayer, "Target Java", "<yellow>" + target.getUsername() + "</yellow>");
                     ChatUI.sendItem(bedrockPlayer, "Link Code", "<gold><b>" + token + "</b></gold>");
                     ChatUI.sendItem(bedrockPlayer, "Expires In", "<white>10 minutes</white>");
-                    ChatUI.sendItem(bedrockPlayer, "Instruction", "<gray>Login to Java Edition as <yellow>" + optTarget.get().getUsername() + "</yellow> and type: <gold>/sync " + token + "</gold></gray>");
+                    ChatUI.sendItem(bedrockPlayer, "Instruction", "<gray>Login to Java Edition as <yellow>" + target.getUsername() + "</yellow> and type: <gold>/sync " + token + "</gold></gray>");
                     ChatUI.sendFooter(bedrockPlayer);
                 });
             });
@@ -301,6 +312,22 @@ public class BedrockSyncService {
     }
 
     public void confirmJavaSync(Player javaPlayer, String token) {
+        if (isOfficialOnly()) {
+            plugin.getAuthRepository().findByUuid(javaPlayer.getUniqueId()).thenAccept(optPlayer -> {
+                boolean isOfficial = optPlayer.isPresent() && (optPlayer.get().isOfficial() || optPlayer.get().isOfficialLocked());
+                if (!isOfficial) {
+                    ChatUI.sendError(javaPlayer, "Only Official Microsoft Java accounts can be linked to Bedrock! SJB linking is configured for Official accounts only.");
+                    return;
+                }
+                processConfirmJavaSync(javaPlayer, token);
+            });
+        } else {
+            // Mode BOTH: hemat I/O read database, langsung proses!
+            processConfirmJavaSync(javaPlayer, token);
+        }
+    }
+
+    private void processConfirmJavaSync(Player javaPlayer, String token) {
         repository.findToken(token).thenAccept(optToken -> {
             if (optToken.isEmpty()) {
                 ChatUI.sendError(javaPlayer, "Invalid or expired link code: <yellow>" + token + "</yellow>");
@@ -325,7 +352,6 @@ public class BedrockSyncService {
             String bedrockName = syncToken.bedrockName();
 
             repository.linkAccounts(javaUuid, javaName, bedrockXuid, bedrockName).thenRun(() -> {
-                // Update in-memory caches
                 BedrockLink newLink = new BedrockLink(bedrockXuid, bedrockName, javaUuid, javaName, new Timestamp(System.currentTimeMillis()));
                 linksByXuid.put(bedrockXuid, newLink);
                 linksByJavaUuid.put(javaUuid, newLink);
@@ -338,7 +364,6 @@ public class BedrockSyncService {
                     ChatUI.sendItem(javaPlayer, "Linked Java Profile", "<yellow>" + javaName + "</yellow>");
                     ChatUI.sendFooter(javaPlayer);
 
-                    // Kick Bedrock player if online so they reconnect with their linked Java identity
                     for (Player online : plugin.getServer().getOnlinePlayers()) {
                         if (online.getName().equalsIgnoreCase(bedrockName) || online.getName().equalsIgnoreCase("." + bedrockName)) {
                             online.kick(MiniMessage.miniMessage().deserialize(
@@ -349,6 +374,122 @@ public class BedrockSyncService {
                             break;
                         }
                     }
+                });
+            });
+        });
+    }
+
+    public void initiateJavaSync(Player javaPlayer, String targetBedrockGamertag) {
+        if (linksByJavaUuid.containsKey(javaPlayer.getUniqueId())) {
+            BedrockLink link = linksByJavaUuid.get(javaPlayer.getUniqueId());
+            ChatUI.sendError(javaPlayer, "Your Java account is already linked to Bedrock account <yellow>" + link.bedrockName() + "</yellow>! Use <white>/sync unlink</white> first.");
+            return;
+        }
+
+        if (isOfficialOnly()) {
+            plugin.getAuthRepository().findByUuid(javaPlayer.getUniqueId()).thenAccept(optPlayer -> {
+                boolean isOfficial = optPlayer.isPresent() && (optPlayer.get().isOfficial() || optPlayer.get().isOfficialLocked());
+                if (!isOfficial) {
+                    ChatUI.sendError(javaPlayer, "Only Official Microsoft Java accounts can be linked to Bedrock! SJB linking is configured for Official accounts only.");
+                    return;
+                }
+                processInitiateJavaSync(javaPlayer, targetBedrockGamertag);
+            });
+        } else {
+            // Mode BOTH: hemat I/O read database!
+            processInitiateJavaSync(javaPlayer, targetBedrockGamertag);
+        }
+    }
+
+    private void processInitiateJavaSync(Player javaPlayer, String targetBedrockGamertag) {
+        String token = String.format("%06d", random.nextInt(1_000_000));
+        Timestamp expiresAt = new Timestamp(System.currentTimeMillis() + (10 * 60 * 1000L));
+        String cleanTarget = targetBedrockGamertag != null ? targetBedrockGamertag.replace(".", "").trim() : "";
+
+        repository.saveToken(token, "PENDING", cleanTarget, javaPlayer.getName(), expiresAt).thenRun(() -> {
+            plugin.getServer().getScheduler().runTask(plugin, () -> {
+                ChatUI.sendHeader(javaPlayer, "MAPPLEAUTH", "LINKING INITIATED");
+                ChatUI.sendItem(javaPlayer, "Java Profile", "<yellow>" + javaPlayer.getName() + "</yellow>");
+                ChatUI.sendItem(javaPlayer, "Link Code", "<gold><b>" + token + "</b></gold>");
+                ChatUI.sendItem(javaPlayer, "Expires In", "<white>10 minutes</white>");
+                ChatUI.sendItem(javaPlayer, "Instruction", "<gray>Login to Bedrock Edition and type: <gold>/sync " + token + "</gold></gray>");
+                ChatUI.sendFooter(javaPlayer);
+            });
+        });
+    }
+
+    public void confirmBedrockSync(Player bedrockPlayer, String token) {
+        if (!floodgateService.isBedrockPlayer(bedrockPlayer.getUniqueId())) {
+            ChatUI.sendError(bedrockPlayer, "This command can only be executed from Bedrock Edition!");
+            return;
+        }
+
+        String xuid = floodgateService.getBedrockXuid(bedrockPlayer.getUniqueId());
+        if (xuid == null || xuid.isEmpty()) {
+            ChatUI.sendError(bedrockPlayer, "Failed to read your Xbox Live XUID from Floodgate!");
+            return;
+        }
+
+        if (linksByXuid.containsKey(xuid)) {
+            BedrockLink link = linksByXuid.get(xuid);
+            ChatUI.sendError(bedrockPlayer, "Your Bedrock account is already linked to Java account <yellow>" + link.javaUsername() + "</yellow>! Use <white>/sync unlink</white> first.");
+            return;
+        }
+
+        repository.findToken(token).thenAccept(optToken -> {
+            if (optToken.isEmpty()) {
+                ChatUI.sendError(bedrockPlayer, "Invalid or expired link code: <yellow>" + token + "</yellow>");
+                return;
+            }
+
+            SyncToken syncToken = optToken.get();
+            if (syncToken.isExpired()) {
+                repository.deleteToken(token);
+                ChatUI.sendError(bedrockPlayer, "Link code <yellow>" + token + "</yellow> has expired!");
+                return;
+            }
+
+            String cleanBedrockName = bedrockPlayer.getName().replace(".", "");
+            if (syncToken.bedrockName() != null && !syncToken.bedrockName().isEmpty() && !syncToken.bedrockName().equalsIgnoreCase("PENDING")) {
+                if (!syncToken.bedrockName().equalsIgnoreCase(cleanBedrockName)) {
+                    ChatUI.sendError(bedrockPlayer, "This link code was generated for Bedrock player <yellow>" + syncToken.bedrockName() + "</yellow>, not you!");
+                    return;
+                }
+            }
+
+            String targetJavaName = syncToken.targetJavaName();
+            plugin.getAuthRepository().findByUsername(targetJavaName).thenAccept(optTarget -> {
+                if (optTarget.isEmpty()) {
+                    ChatUI.sendError(bedrockPlayer, "Target Java account <yellow>" + targetJavaName + "</yellow> was not found!");
+                    return;
+                }
+
+                net.mappleproject.mappleauth.model.AuthPlayer target = optTarget.get();
+                if (isOfficialOnly() && !target.isOfficial() && !target.isOfficialLocked()) {
+                    ChatUI.sendError(bedrockPlayer, "Target Java account <yellow>" + targetJavaName + "</yellow> is not an Official Microsoft account! SJB linking is restricted to Official accounts only.");
+                    return;
+                }
+
+                UUID javaUuid = target.getUuid();
+                repository.linkAccounts(javaUuid, target.getUsername(), xuid, cleanBedrockName).thenRun(() -> {
+                    BedrockLink newLink = new BedrockLink(xuid, cleanBedrockName, javaUuid, target.getUsername(), new Timestamp(System.currentTimeMillis()));
+                    linksByXuid.put(xuid, newLink);
+                    linksByJavaUuid.put(javaUuid, newLink);
+                    repository.deleteToken(token);
+
+                    plugin.getServer().getScheduler().runTask(plugin, () -> {
+                        ChatUI.sendHeader(bedrockPlayer, "MAPPLEAUTH", "ACCOUNT LINKED SUCCESSFULLY");
+                        ChatUI.sendItem(bedrockPlayer, "Bedrock Gamertag", "<green><b>" + cleanBedrockName + "</b></green>");
+                        ChatUI.sendItem(bedrockPlayer, "Xbox Live XUID", "<gray>" + xuid + "</gray>");
+                        ChatUI.sendItem(bedrockPlayer, "Linked Java Profile", "<yellow>" + target.getUsername() + "</yellow>");
+                        ChatUI.sendFooter(bedrockPlayer);
+
+                        bedrockPlayer.kick(MiniMessage.miniMessage().deserialize(
+                                "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                                "<green>Your Bedrock account has been linked to Java account <b>" + target.getUsername() + "</b>!</green><newline>" +
+                                "<gray>Please reconnect from Bedrock Edition to join with your Java profile.</gray>"
+                        ));
+                    });
                 });
             });
         });
