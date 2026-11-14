@@ -18,3 +18,10 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Internal documentation specs & local scripts
+AUTH_SYSTEM_DESIGN.md
+UI_AND_SYSTEM_FLOW.md
+CHAT_OUTPUT_AND_DIALOG_STANDARDS.md
+deploy.ps1
+
