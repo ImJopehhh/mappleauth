@@ -509,8 +509,8 @@ public class ProtocolLibAuthListener extends PacketAdapter {
         }
     }
 
-    private void setSpoofedData(Object networkManager, UUID premiumUUID, String textureValue, String textureSignature) {
-        if (networkManager == null || premiumUUID == null) return;
+    private void setSpoofedData(Object networkManager, UUID officialUuid, String textureValue, String textureSignature) {
+        if (networkManager == null || officialUuid == null) return;
         try {
             Field uuidField = CACHED_SPOOFED_UUID_FIELD;
             if (uuidField == null) {
@@ -526,8 +526,8 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                 }
             }
             if (uuidField != null) {
-                uuidField.set(networkManager, premiumUUID);
-                plugin.debug("Successfully set spoofedUUID: " + premiumUUID);
+                uuidField.set(networkManager, officialUuid);
+                plugin.debug("Successfully set spoofedUUID: " + officialUuid);
             }
         } catch (Exception e) {
             plugin.getLogger().log(Level.WARNING, "Failed to set spoofedUUID on networkManager", e);
@@ -561,7 +561,7 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                     Object array = java.lang.reflect.Array.newInstance(CACHED_PROPERTY_CLASS, 1);
                     java.lang.reflect.Array.set(array, 0, prop);
                     profileField.set(networkManager, array);
-                    plugin.debug("Successfully set spoofedProfile skin textures for " + premiumUUID);
+                    plugin.debug("Successfully set spoofedProfile skin textures for " + officialUuid);
                 }
             } catch (Exception e) {
                 plugin.getLogger().log(Level.WARNING, "Failed to set spoofedProfile on networkManager", e);

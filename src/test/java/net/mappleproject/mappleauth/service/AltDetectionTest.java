@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -97,5 +98,26 @@ public class AltDetectionTest {
 
         long suspiciousCount = report.alts().stream().filter(a -> !a.isSjbPair()).count();
         assertEquals(2, suspiciousCount);
+    }
+
+    @Test
+    public void testExemptionCacheMatching() {
+        UUID whitelistedUuid = UUID.randomUUID();
+        UUID otherUuid = UUID.randomUUID();
+        Set<String> exemptSet = Set.of(
+                whitelistedUuid.toString().toLowerCase(),
+                "trustedplayer",
+                "192.168.10.5",
+                "2001:db8::1"
+        );
+
+        assertTrue(AltDetectionService.matchesExemption(exemptSet, whitelistedUuid, "Random", "1.1.1.1"));
+        assertTrue(AltDetectionService.matchesExemption(exemptSet, otherUuid, "TrustedPlayer", "1.1.1.1"));
+        assertTrue(AltDetectionService.matchesExemption(exemptSet, otherUuid, "Random", " 192.168.10.5 "));
+        assertTrue(AltDetectionService.matchesExemption(exemptSet, otherUuid, "Random", "2001:DB8::1"));
+
+        assertFalse(AltDetectionService.matchesExemption(exemptSet, otherUuid, "Stranger", "8.8.8.8"));
+        assertFalse(AltDetectionService.matchesExemption(Set.of(), whitelistedUuid, "TrustedPlayer", "192.168.10.5"));
+        assertFalse(AltDetectionService.matchesExemption(null, whitelistedUuid, "TrustedPlayer", "192.168.10.5"));
     }
 }
