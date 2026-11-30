@@ -16,7 +16,7 @@ commands:
   mappleauthadmin:
     description: MappleAuth administrator management commands
     aliases: [mauthadmin, authadmin]
-    usage: /mappleauthadmin <info|profile|setpassword|unregister|lock|unlock|forcelink|unlink|reload>
+    usage: /mappleauthadmin <info|profile|alts|checkip|exemptalt|setpassword|unregister|lock|unlock|forcelink|unlink|reload>
 
   login:
     description: Log in to your MappleAuth account
@@ -78,6 +78,10 @@ permissions:
     children:
       mappleauth.admin.info: true
       mappleauth.admin.profile: true
+      mappleauth.admin.alts: true
+      mappleauth.admin.checkip: true
+      mappleauth.admin.exemptalt: true
+      mappleauth.admin.notify: true
       mappleauth.admin.setpassword: true
       mappleauth.admin.unregister: true
       mappleauth.admin.lock: true
@@ -85,6 +89,19 @@ permissions:
       mappleauth.admin.forcelink: true
       mappleauth.admin.unlink: true
       mappleauth.admin.stats: true
+
+  mappleauth.admin.alts:
+    description: Permission to scan alt accounts of a player
+    default: op
+  mappleauth.admin.checkip:
+    description: Permission to audit accounts registered on an IP address
+    default: op
+  mappleauth.admin.exemptalt:
+    description: Permission to manage alt account exemptions
+    default: op
+  mappleauth.admin.notify:
+    description: Permission to receive alt detection alerts when players join
+    default: op
 
   mappleauth.admin.forcelink:
     description: Permission to force link accounts

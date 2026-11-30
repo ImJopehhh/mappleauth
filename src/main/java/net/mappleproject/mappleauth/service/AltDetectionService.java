@@ -49,14 +49,65 @@ public class AltDetectionService {
     private final ConcurrentHashMap<String, Set<UUID>> onlineIpMap = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<UUID, CachedReport> reportCache = new ConcurrentHashMap<>();
     private final Set<UUID> alertedPlayers = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private final Set<String> exemptCache = ConcurrentHashMap.newKeySet();
+    private volatile boolean exemptionsLoaded = false;
 
     public AltDetectionService(MappleAuth plugin, AltRepository altRepository) {
         this.plugin = plugin;
         this.altRepository = altRepository;
+        loadExemptions();
     }
 
     public boolean isEnabled() {
         return plugin.getConfig().getBoolean("settings.alts.enabled", true);
+    }
+
+    public void loadExemptions() {
+        altRepository.getExemptions().thenAccept(list -> {
+            Set<String> loaded = new HashSet<>();
+            for (AltRepository.AltExemption ex : list) {
+                loaded.add(ex.targetValue().toLowerCase().trim());
+            }
+            exemptCache.retainAll(loaded);
+            exemptCache.addAll(loaded);
+            exemptionsLoaded = true;
+            plugin.debug("[AltDetection] Loaded " + exemptCache.size() + " alt exemption(s) into memory cache.");
+        });
+    }
+
+    public static boolean matchesExemption(Set<String> exemptSet, UUID uuid, String username, String ip) {
+        if (exemptSet == null || exemptSet.isEmpty()) return false;
+        if (uuid != null && exemptSet.contains(uuid.toString().toLowerCase())) return true;
+        if (username != null && exemptSet.contains(username.toLowerCase())) return true;
+        if (ip != null && exemptSet.contains(ip.trim().toLowerCase())) return true;
+        return false;
+    }
+
+    public boolean isExemptCached(UUID uuid, String username, String ip) {
+        return matchesExemption(exemptCache, uuid, username, ip);
+    }
+
+    public CompletableFuture<Boolean> addExemption(String targetType, String targetValue, String reason, String exemptedBy) {
+        return altRepository.addExemption(targetType, targetValue, reason, exemptedBy).thenApply(success -> {
+            if (success) {
+                exemptCache.add(targetValue.toLowerCase().trim());
+            }
+            return success;
+        });
+    }
+
+    public CompletableFuture<Boolean> removeExemption(String targetValue) {
+        return altRepository.removeExemption(targetValue).thenApply(success -> {
+            if (success) {
+                exemptCache.remove(targetValue.toLowerCase().trim());
+            }
+            return success;
+        });
+    }
+
+    public void reload() {
+        reportCache.clear();
+        loadExemptions();
     }
 
     public void trackJoin(Player player, String ip) {
@@ -70,58 +121,66 @@ public class AltDetectionService {
         // 2. Async record IP history to database
         altRepository.recordLogin(uuid, cleanIp);
 
-        // 3. Concurrent & Registered limits check
+        // 3. Concurrent & Registered limits check (with in-memory exemption cache & startup fallback)
+        if (exemptionsLoaded) {
+            if (isExemptCached(uuid, player.getName(), cleanIp)) return;
+            processAltChecks(player, uuid, cleanIp);
+        } else {
+            altRepository.isExempt(uuid, player.getName(), cleanIp).thenAccept(isExempt -> {
+                if (isExempt) return;
+                processAltChecks(player, uuid, cleanIp);
+            });
+        }
+    }
+
+    private void processAltChecks(Player player, UUID uuid, String cleanIp) {
         boolean strictMode = plugin.getConfig().getBoolean("settings.alts.strict-mode", false);
         int maxConcurrent = plugin.getConfig().getInt("settings.alts.max-concurrent-per-ip", 2);
 
-        altRepository.isExempt(uuid, player.getName(), cleanIp).thenAccept(isExempt -> {
-            if (isExempt) return;
+        // Check concurrent limit if strict
+        if (strictMode && maxConcurrent > 0) {
+            Set<UUID> currentOnline = onlineIpMap.get(cleanIp);
+            if (currentOnline != null && currentOnline.size() > maxConcurrent) {
+                plugin.getServer().getScheduler().runTask(plugin, () -> {
+                    String msg = plugin.getConfig().getString("settings.alts.concurrent-kick-message",
+                                    "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><red>Maximum simultaneous accounts limit reached from your network ({limit} max).</red>")
+                            .replace("{limit}", String.valueOf(maxConcurrent));
+                    player.kick(MiniMessage.miniMessage().deserialize(msg));
+                });
+                return;
+            }
+        }
 
-            // Check concurrent limit if strict
-            if (strictMode && maxConcurrent > 0) {
-                Set<UUID> currentOnline = onlineIpMap.get(cleanIp);
-                if (currentOnline != null && currentOnline.size() > maxConcurrent) {
+        // Check max registered limit if strict
+        int maxAccounts = plugin.getConfig().getInt("settings.alts.max-accounts-per-ip", 3);
+        if (strictMode && maxAccounts > 0) {
+            altRepository.countAccountsByIp(cleanIp).thenAccept(count -> {
+                if (count > maxAccounts) {
+                    boolean exemptOfficial = plugin.getConfig().getBoolean("settings.alts.exempt-official-accounts", true);
+                    boolean isOfficial = (uuid.version() == 4);
+                    if (exemptOfficial && isOfficial) return;
+
                     plugin.getServer().getScheduler().runTask(plugin, () -> {
-                        String msg = plugin.getConfig().getString("settings.alts.concurrent-kick-message",
-                                        "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><red>Maximum simultaneous accounts limit reached from your network ({limit} max).</red>")
-                                .replace("{limit}", String.valueOf(maxConcurrent));
+                        String msg = plugin.getConfig().getString("settings.alts.limit-kick-message",
+                                        "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><red>Maximum registered accounts limit reached from your IP ({limit} max).</red>")
+                                .replace("{limit}", String.valueOf(maxAccounts));
                         player.kick(MiniMessage.miniMessage().deserialize(msg));
                     });
-                    return;
                 }
-            }
+            });
+        }
 
-            // Check max registered limit if strict
-            int maxAccounts = plugin.getConfig().getInt("settings.alts.max-accounts-per-ip", 3);
-            if (strictMode && maxAccounts > 0) {
-                altRepository.countAccountsByIp(cleanIp).thenAccept(count -> {
-                    if (count > maxAccounts) {
-                        boolean exemptOfficial = plugin.getConfig().getBoolean("settings.alts.exempt-official-accounts", true);
-                        boolean isOfficial = (uuid.version() == 4);
-                        if (exemptOfficial && isOfficial) return;
-
-                        plugin.getServer().getScheduler().runTask(plugin, () -> {
-                            String msg = plugin.getConfig().getString("settings.alts.limit-kick-message",
-                                            "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><red>Maximum registered accounts limit reached from your IP ({limit} max).</red>")
-                                    .replace("{limit}", String.valueOf(maxAccounts));
-                            player.kick(MiniMessage.miniMessage().deserialize(msg));
-                        });
-                    }
-                });
-            }
-
-            // 4. Staff alert on join
-            boolean alertStaff = plugin.getConfig().getBoolean("settings.alts.alert-staff-on-join", true);
-            int threshold = plugin.getConfig().getInt("settings.alts.alert-threshold", 2);
-            if (alertStaff && alertedPlayers.add(uuid)) {
-                scanAlts(uuid, player.getName(), cleanIp).thenAccept(report -> {
-                    long nonSjbAlts = report.alts().stream().filter(a -> !a.isSjbPair()).count();
-                    if (nonSjbAlts >= threshold) {
-                        broadcastStaffAlert(player, report);
-                    }
-                });
-            }
-        });
+        // 4. Staff alert on join
+        boolean alertStaff = plugin.getConfig().getBoolean("settings.alts.alert-staff-on-join", true);
+        int threshold = plugin.getConfig().getInt("settings.alts.alert-threshold", 2);
+        if (alertStaff && alertedPlayers.add(uuid)) {
+            scanAlts(uuid, player.getName(), cleanIp).thenAccept(report -> {
+                long nonSjbAlts = report.alts().stream().filter(a -> !a.isSjbPair()).count();
+                if (nonSjbAlts >= threshold) {
+                    broadcastStaffAlert(player, report);
+                }
+            });
+        }
     }
 
     public void trackQuit(Player player) {

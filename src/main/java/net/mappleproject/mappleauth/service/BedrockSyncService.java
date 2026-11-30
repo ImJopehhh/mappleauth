@@ -14,6 +14,7 @@ import org.geysermc.floodgate.api.handshake.HandshakeHandlers;
 
 import java.security.SecureRandom;
 import java.sql.Timestamp;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -78,12 +79,16 @@ public class BedrockSyncService {
 
     public void loadCache() {
         repository.getAllLinks().thenAccept(links -> {
-            linksByXuid.clear();
-            linksByJavaUuid.clear();
+            Map<String, BedrockLink> newByXuid = new HashMap<>();
+            Map<UUID, BedrockLink> newByJavaUuid = new HashMap<>();
             for (BedrockLink link : links) {
-                linksByXuid.put(link.bedrockXuid(), link);
-                linksByJavaUuid.put(link.javaUuid(), link);
+                newByXuid.put(link.bedrockXuid(), link);
+                newByJavaUuid.put(link.javaUuid(), link);
             }
+            linksByXuid.keySet().retainAll(newByXuid.keySet());
+            linksByXuid.putAll(newByXuid);
+            linksByJavaUuid.keySet().retainAll(newByJavaUuid.keySet());
+            linksByJavaUuid.putAll(newByJavaUuid);
             plugin.getLogger().info("[SJB] Loaded " + links.size() + " Bedrock-Java links into in-memory cache.");
         });
     }

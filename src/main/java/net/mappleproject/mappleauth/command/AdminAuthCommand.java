@@ -51,7 +51,13 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
                     return true;
                 }
                 plugin.reloadConfig();
-                ChatUI.sendSuccess(sender, "MappleAuth configuration successfully reloaded!");
+                if (plugin.getAltDetectionService() != null) {
+                    plugin.getAltDetectionService().reload();
+                }
+                if (plugin.getBedrockSyncService() != null) {
+                    plugin.getBedrockSyncService().loadCache();
+                }
+                ChatUI.sendSuccess(sender, "MappleAuth configuration & caches successfully reloaded!");
             }
             case "info", "profile" -> {
                 if (!hasPermission(sender, "mappleauth.admin.info") && !hasPermission(sender, "mappleauth.admin.profile")) {
@@ -394,8 +400,8 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
                 }
                 String target = args[2].trim();
                 String reason = args.length >= 4 ? String.join(" ", java.util.Arrays.copyOfRange(args, 3, args.length)) : "Whitelisted by admin";
-                String type = target.contains(".") ? "IP" : "PLAYER";
-                plugin.getAltRepository().addExemption(type, target, reason, sender.getName()).thenAccept(success -> {
+                String type = (target.contains(".") || target.contains(":")) ? "IP" : "PLAYER";
+                plugin.getAltDetectionService().addExemption(type, target, reason, sender.getName()).thenAccept(success -> {
                     if (success) {
                         ChatUI.sendSuccess(sender, "Added alt exemption for <yellow>" + target + "</yellow> (" + type + "): " + reason);
                     } else {
@@ -409,7 +415,7 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
                     return;
                 }
                 String target = args[2].trim();
-                plugin.getAltRepository().removeExemption(target).thenAccept(success -> {
+                plugin.getAltDetectionService().removeExemption(target).thenAccept(success -> {
                     if (success) {
                         ChatUI.sendSuccess(sender, "Removed alt exemption for <yellow>" + target + "</yellow>.");
                     } else {
