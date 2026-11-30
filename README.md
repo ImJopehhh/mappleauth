@@ -57,7 +57,7 @@
 
 ### Pre-built Installation
 1. Download and place **ProtocolLib** (plus **Geyser** & **Floodgate** if supporting Bedrock) inside your server's `plugins/` directory.
-2. Place `MappleAuth-1.0.0-SNAPSHOT.jar` into `plugins/`.
+2. Place `MappleAuth-1.0.0.jar` into `plugins/`.
 3. Start the server once to generate `plugins/MappleAuth/config.yml` and initialize database schemas.
 
 ### Building from Source
@@ -74,7 +74,7 @@ mvn clean package
 The compiled shaded JAR will be located at:
 
 ```text
-target/MappleAuth-1.0.0-SNAPSHOT.jar
+target/MappleAuth-1.0.0.jar
 ```
 
 > [!TIP]
