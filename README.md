@@ -2,10 +2,10 @@
 
 # MappleAuth
 
-**Modern Hybrid Authentication, Synchronization Java-Bedrock (SJB) & Lightweight Alt Detection Engine for Paper 1.21+**
+**Modern Hybrid Authentication, Synchronization Java-Bedrock (SJB) & Lightweight Alt Detection Engine for Paper 1.21.6+**
 
 [![Java](https://img.shields.io/badge/Java-21-orange?style=for-the-badge&logo=openjdk&logoColor=white)](https://adoptium.net/)
-[![PaperMC](https://img.shields.io/badge/Paper-1.21.1%2B-blue?style=for-the-badge&logo=minecraft&logoColor=white)](https://papermc.io/)
+[![PaperMC](https://img.shields.io/badge/Paper-1.21.6--1.21.11-blue?style=for-the-badge&logo=minecraft&logoColor=white)](https://papermc.io/)
 [![ProtocolLib](https://img.shields.io/badge/Requires-ProtocolLib%205.4%2B-brightgreen?style=for-the-badge)](https://www.spigotmc.org/resources/protocollib.1997/)
 [![Floodgate](https://img.shields.io/badge/Supports-Floodgate%202.2%2B-blueviolet?style=for-the-badge)](https://geysermc.org/)
 [![License: GPL v2](https://img.shields.io/badge/License-GPLv2-red?style=for-the-badge)](./LICENSE)
@@ -18,7 +18,7 @@
 
 ## 📖 Documentation
 
-**MappleAuth** is a high-performance hybrid authentication plugin engineered for modern PaperMC servers (`1.21.1+`). It unifies **Official** (Microsoft/Mojang verified), **Crack** (Offline Mode), and **Bedrock** (Xbox Live via Geyser/Floodgate) players on a single server without requiring an external proxy.
+**MappleAuth** is a high-performance hybrid authentication plugin engineered for modern PaperMC servers (`1.21.6 - 1.21.11`). It unifies **Official** (Microsoft/Mojang verified), **Crack** (Offline Mode), and **Bedrock** (Xbox Live via Geyser/Floodgate) players on a single server without requiring an external proxy.
 
 > [!IMPORTANT]
 > MappleAuth strictly uses the **Official** and **Crack** classification—there is no "Premium" terminology. Official and Bedrock accounts enjoy frictionless auto-login, while Crack accounts are secured in a protected Virtual Limbo.
@@ -50,14 +50,14 @@
 | Dependency | Version | Required? | Purpose |
 | :--- | :--- | :---: | :--- |
 | **Java** | `21+` | ✅ Required | Runtime & compilation target |
-| **PaperMC** | `1.21.1+` | ✅ Required | Server software & Paper Dialog API |
+| **PaperMC** | `1.21.6 - 1.21.11` | ✅ Required | Server software & Paper Dialog API |
 | **ProtocolLib** | `5.4.0+` | ✅ Required | Login packet & encryption handshake interception |
 | **Floodgate** | `2.2.5+` | ⚪ Optional | Bedrock Edition detection & SJB Handshake API |
 | **MySQL / SQLite** | `8.x` / Built-in | ✅ Required | Persistent storage via HikariCP |
 
 ### Pre-built Installation
 1. Download and place **ProtocolLib** (plus **Geyser** & **Floodgate** if supporting Bedrock) inside your server's `plugins/` directory.
-2. Place `MappleAuth-1.0.0-SNAPSHOT.jar` into `plugins/`.
+2. Place `MappleAuth-1.0.0.jar` into `plugins/`.
 3. Start the server once to generate `plugins/MappleAuth/config.yml` and initialize database schemas.
 
 ### Building from Source
@@ -74,7 +74,7 @@ mvn clean package
 The compiled shaded JAR will be located at:
 
 ```text
-target/MappleAuth-1.0.0-SNAPSHOT.jar
+target/MappleAuth-1.0.0.jar
 ```
 
 > [!TIP]

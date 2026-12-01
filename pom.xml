@@ -5,11 +5,11 @@
 
     <groupId>net.mappleproject</groupId>
     <artifactId>mappleauth</artifactId>
-    <version>1.0.0-SNAPSHOT</version>
+    <version>1.0.0</version>
     <packaging>jar</packaging>
 
     <name>MappleAuth</name>
-    <description>Hybrid Authentication (Crack and Premium) for Paper 1.21.1</description>
+    <description>Hybrid Authentication (Crack, Official &amp; Bedrock) for Paper 1.21.6+</description>
 
     <properties>
         <java.version>21</java.version>

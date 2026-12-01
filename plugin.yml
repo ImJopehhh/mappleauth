@@ -1,9 +1,9 @@
 name: MappleAuth
-version: '1.0.0-SNAPSHOT'
+version: '1.0.0'
 main: net.mappleproject.mappleauth.MappleAuth
-api-version: '1.21'
+api-version: '1.21.6'
 author: MappleAuth Team
-description: Hybrid Authentication Engine (Crack & Premium) for Paper 1.21.1
+description: Hybrid Authentication Engine (Crack, Official & Bedrock) for Paper 1.21.6+
 
 commands:
   mappleauth:
