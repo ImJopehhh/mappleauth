@@ -3,6 +3,7 @@ package net.mappleproject.mappleauth;
 import com.comphenix.protocol.ProtocolLibrary;
 import net.mappleproject.mappleauth.command.AdminAuthCommand;
 import net.mappleproject.mappleauth.command.MemberAuthCommand;
+import net.mappleproject.mappleauth.compat.ServerCompatibilityChecker;
 import net.mappleproject.mappleauth.database.AltRepository;
 import net.mappleproject.mappleauth.database.AuthRepository;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository;
@@ -58,9 +59,22 @@ public final class MappleAuth extends JavaPlugin {
 
     @Override
     public void onEnable() {
+        if (!ServerCompatibilityChecker.isJavaSupported()) {
+            getLogger().severe("MappleAuth requires Java 21 or newer! Detected Java " + Runtime.version().feature() + ". Disabling...");
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
+        if (!ServerCompatibilityChecker.isServerCompatible()) {
+            getLogger().severe("Unsupported server software/version detected (" + getServer().getName() + " " + getServer().getVersion() + ").");
+            getLogger().severe("MappleAuth requires Paper, Purpur, or Folia 1.21.6+ (Paper Dialog & Region Scheduler APIs). Disabling...");
+            getServer().getPluginManager().disablePlugin(this);
+            return;
+        }
+
         saveDefaultConfig();
 
-        getLogger().info("Initializing MappleAuth (Hybrid Authentication & Floodgate) for Paper 1.21.11...");
+        String platform = ServerCompatibilityChecker.detectPlatform();
+        getLogger().info("Initializing MappleAuth on " + platform + " (" + getServer().getMinecraftVersion() + ")...");
 
         // 1. Inisialisasi Database Manager (MySQL / SQLite)
         this.databaseManager = new DatabaseManager(this);
