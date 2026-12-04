@@ -1,0 +1,103 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in MappleAuth
+title: "[Bug]: "
+labels: ["bug"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Thanks for reporting a bug.** Fill in as much detail as possible so we can fix it fast.
+
+  - type: input
+    id: version
+    attributes:
+      label: MappleAuth Version
+      description: Which version of MappleAuth are you using?
+      placeholder: "e.g. 1.0.0"
+    validations:
+      required: true
+
+  - type: input
+    id: server-version
+    attributes:
+      label: Server Software & Version
+      description: Specify your server engine and Minecraft version (PaperMC 1.21.6 - 1.21.11).
+      placeholder: "e.g. Paper 1.21.8 (Java 21)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database Type
+      description: Which database engine are you using?
+      options:
+        - SQLite
+        - MySQL 8.x
+    validations:
+      required: true
+
+  - type: dropdown
+    id: account-type
+    attributes:
+      label: Affected Account Type
+      description: Which account category is experiencing this issue?
+      options:
+        - Official (Microsoft Verified)
+        - Crack (Offline Mode)
+        - Bedrock (Floodgate)
+        - SJB Linked (Java + Bedrock)
+        - All / General
+    validations:
+      required: true
+
+  - type: dropdown
+    id: sjb-mode
+    attributes:
+      label: SJB Mode
+      description: Current value of settings.bedrock.sjb-mode in config.yml
+      options:
+        - OFFICIAL
+        - BOTH
+        - Not Using SJB / Floodgate
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Bug Description
+      description: Explain clearly what happened and what you expected to happen.
+      placeholder: "Describe the issue here..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to Reproduce
+      description: How can we reproduce this bug?
+      placeholder: |
+        1. Join as ...
+        2. Run command ...
+        3. See error
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Server Logs / Stack Trace
+      description: Paste the full error log or a link to mclo.gs / Pastebin.
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context
+      description: ProtocolLib/Floodgate versions, screenshots, or any other relevant details.
+    validations:
+      required: false
