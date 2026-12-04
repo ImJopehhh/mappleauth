@@ -6,6 +6,7 @@ import net.mappleproject.mappleauth.limbo.AuthLimboManager;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.PluginExecutors;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
@@ -48,35 +49,36 @@ public class AuthService {
                 return CompletableFuture.completedFuture(false);
             }
 
-            // Hash password with BCrypt (work factor 10)
-            String salt = BCrypt.gensalt(10);
-            String hash = BCrypt.hashpw(password, salt);
+            return CompletableFuture.supplyAsync(
+                    () -> BCrypt.hashpw(password, BCrypt.gensalt(10)),
+                    PluginExecutors.safeBcryptExecutor(plugin)
+            ).thenCompose(hash -> {
+                int sessionHours = plugin.getConfig().getInt("settings.cracked.session-duration-hours", 3);
+                Timestamp sessionExpiry = new Timestamp(System.currentTimeMillis() + (sessionHours * 3600 * 1000L));
+                Timestamp now = new Timestamp(System.currentTimeMillis());
 
-            int sessionHours = plugin.getConfig().getInt("settings.cracked.session-duration-hours", 3);
-            Timestamp sessionExpiry = new Timestamp(System.currentTimeMillis() + (sessionHours * 3600 * 1000L));
-            Timestamp now = new Timestamp(System.currentTimeMillis());
+                AuthPlayer newPlayer = new AuthPlayer(
+                    uuid,
+                    username,
+                    AccountType.CRACK,
+                    hash,
+                    false,
+                    null,
+                    sessionExpiry,
+                    now,
+                    now,
+                    ip
+                );
 
-            AuthPlayer newPlayer = new AuthPlayer(
-                uuid,
-                username,
-                AccountType.CRACK,
-                hash,
-                false,
-                null,
-                sessionExpiry,
-                now,
-                now,
-                ip
-            );
-
-            return plugin.getAuthRepository().saveOrUpdate(newPlayer).thenApply(v -> {
-                SchedulerUtil.runEntity(plugin, player, () -> {
-                    limboManager.releaseFromLimbo(player);
-                    ChatUI.sendSuccess(player, "Registration successful! Welcome to MappleAuth.");
-                    ChatUI.sendInfo(player, "Auto-login session is now active.");
-                    player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
+                return plugin.getAuthRepository().saveOrUpdate(newPlayer).thenApply(v -> {
+                    SchedulerUtil.runEntity(plugin, player, () -> {
+                        limboManager.releaseFromLimbo(player);
+                        ChatUI.sendSuccess(player, "Registration successful! Welcome to MappleAuth.");
+                        ChatUI.sendInfo(player, "Auto-login session is now active.");
+                        player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
+                    });
+                    return true;
                 });
-                return true;
             });
         });
     }
@@ -110,37 +112,38 @@ public class AuthService {
                 return CompletableFuture.completedFuture(false);
             }
 
-            boolean passwordMatches;
-            try {
-                passwordMatches = BCrypt.checkpw(password, storedHash);
-            } catch (Exception e) {
-                passwordMatches = false;
-            }
-
-            if (!passwordMatches) {
-                int attempts = limboManager.recordFailedAttempt(player, ip);
-                int maxAttempts = plugin.getConfig().getInt("settings.cracked.max-failed-attempts", 5);
-                if (attempts < maxAttempts) {
-                    SchedulerUtil.runEntity(plugin, player, () -> {
-                        ChatUI.sendError(player, "Incorrect password! Attempts: " + attempts + "/" + maxAttempts + ".");
-                        player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1.0f, 0.8f);
-                    });
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    return BCrypt.checkpw(password, storedHash);
+                } catch (Exception e) {
+                    return false;
                 }
-                return CompletableFuture.completedFuture(false);
-            }
+            }, PluginExecutors.safeBcryptExecutor(plugin)).thenCompose(passwordMatches -> {
+                if (!passwordMatches) {
+                    int attempts = limboManager.recordFailedAttempt(player, ip);
+                    int maxAttempts = plugin.getConfig().getInt("settings.cracked.max-failed-attempts", 5);
+                    if (attempts < maxAttempts) {
+                        SchedulerUtil.runEntity(plugin, player, () -> {
+                            ChatUI.sendError(player, "Incorrect password! Attempts: " + attempts + "/" + maxAttempts + ".");
+                            player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1.0f, 0.8f);
+                        });
+                    }
+                    return CompletableFuture.completedFuture(false);
+                }
 
-            // Create auto-login session
-            int sessionHours = plugin.getConfig().getInt("settings.cracked.session-duration-hours", 3);
-            Timestamp sessionExpiry = new Timestamp(System.currentTimeMillis() + (sessionHours * 3600 * 1000L));
+                // Create auto-login session
+                int sessionHours = plugin.getConfig().getInt("settings.cracked.session-duration-hours", 3);
+                Timestamp sessionExpiry = new Timestamp(System.currentTimeMillis() + (sessionHours * 3600 * 1000L));
 
-            return plugin.getAuthRepository().updateSessionExpiry(uuid, ip, sessionExpiry).thenApply(v -> {
-                SchedulerUtil.runEntity(plugin, player, () -> {
-                    limboManager.releaseFromLimbo(player);
-                    ChatUI.sendSuccess(player, "Login successful! Enjoy the game.");
-                    ChatUI.sendInfo(player, "Auto-login session is now active.");
-                    player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
+                return plugin.getAuthRepository().updateSessionExpiry(uuid, ip, sessionExpiry).thenApply(v -> {
+                    SchedulerUtil.runEntity(plugin, player, () -> {
+                        limboManager.releaseFromLimbo(player);
+                        ChatUI.sendSuccess(player, "Login successful! Enjoy the game.");
+                        ChatUI.sendInfo(player, "Auto-login session is now active.");
+                        player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
+                    });
+                    return true;
                 });
-                return true;
             });
         });
     }
@@ -182,18 +185,23 @@ public class AuthService {
             }
 
             String currentHash = authPlayer.getPasswordHash();
-            if (currentHash != null && !BCrypt.checkpw(oldPassword, currentHash)) {
-                ChatUI.sendError(player, "Current password entered is incorrect!");
-                return CompletableFuture.completedFuture(false);
-            }
-
-            String newHash = BCrypt.hashpw(newPassword, BCrypt.gensalt(10));
-            return plugin.getAuthRepository().updatePassword(uuid, newHash).thenApply(v -> {
-                SchedulerUtil.runEntity(plugin, player, () -> {
-                    ChatUI.sendSuccess(player, "Password updated successfully!");
-                    player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.5f);
+            return CompletableFuture.supplyAsync(() -> {
+                if (currentHash != null && !BCrypt.checkpw(oldPassword, currentHash)) {
+                    return null;
+                }
+                return BCrypt.hashpw(newPassword, BCrypt.gensalt(10));
+            }, PluginExecutors.safeBcryptExecutor(plugin)).thenCompose(newHash -> {
+                if (newHash == null) {
+                    ChatUI.sendError(player, "Current password entered is incorrect!");
+                    return CompletableFuture.completedFuture(false);
+                }
+                return plugin.getAuthRepository().updatePassword(uuid, newHash).thenApply(v -> {
+                    SchedulerUtil.runEntity(plugin, player, () -> {
+                        ChatUI.sendSuccess(player, "Password updated successfully!");
+                        player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.5f);
+                    });
+                    return true;
                 });
-                return true;
             });
         });
     }

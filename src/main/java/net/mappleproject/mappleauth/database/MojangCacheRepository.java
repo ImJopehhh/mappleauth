@@ -1,11 +1,13 @@
 package net.mappleproject.mappleauth.database;
 
 import net.mappleproject.mappleauth.MappleAuth;
+import net.mappleproject.mappleauth.util.PluginExecutors;
 
 import java.sql.*;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.logging.Level;
 
 public class MojangCacheRepository {
@@ -23,6 +25,10 @@ public class MojangCacheRepository {
     public MojangCacheRepository(MappleAuth plugin, DatabaseManager databaseManager) {
         this.plugin = plugin;
         this.databaseManager = databaseManager;
+    }
+
+    private Executor dbExec() {
+        return PluginExecutors.safeDbExecutor(plugin);
     }
 
     public CompletableFuture<Optional<CachedMojangProfile>> getCached(String username, long maxAgeMillis) {
@@ -46,7 +52,7 @@ public class MojangCacheRepository {
                 plugin.getLogger().log(Level.SEVERE, "Error reading mappleauth_cache for: " + username, e);
             }
             return Optional.empty();
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Void> cacheResult(String username, boolean isOfficial, UUID mojangUuid) {
@@ -78,6 +84,6 @@ public class MojangCacheRepository {
             } catch (SQLException e) {
                 plugin.getLogger().log(Level.SEVERE, "Error writing mappleauth_cache for: " + username, e);
             }
-        });
+        }, dbExec());
     }
 }

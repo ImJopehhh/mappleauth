@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.database.MojangCacheRepository;
+import net.mappleproject.mappleauth.util.PluginExecutors;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -40,6 +41,7 @@ public class MojangService {
         this.plugin = plugin;
         this.cacheRepository = cacheRepository;
         this.httpClient = HttpClient.newBuilder()
+                .executor(PluginExecutors.safeDbExecutor(plugin))
                 .connectTimeout(Duration.ofSeconds(3))
                 .build();
         int cacheHours = plugin.getConfig().getInt("settings.mojang-cache-hours", 24);

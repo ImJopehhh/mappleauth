@@ -6,6 +6,7 @@ import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.PluginExecutors;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -288,10 +289,11 @@ public class AdminAuthCommand implements BasicCommand {
             }
 
             AuthPlayer player = optPlayer.get();
-            String hash = BCrypt.hashpw(newPassword, BCrypt.gensalt(10));
-            plugin.getAuthRepository().updatePassword(player.getUuid(), hash).thenRun(() -> {
-                ChatUI.sendSuccess(sender, "Password for <yellow>" + player.getUsername() + "</yellow> was successfully updated!");
-            });
+            CompletableFuture.supplyAsync(
+                    () -> BCrypt.hashpw(newPassword, BCrypt.gensalt(10)),
+                    PluginExecutors.safeBcryptExecutor(plugin)
+            ).thenCompose(hash -> plugin.getAuthRepository().updatePassword(player.getUuid(), hash))
+             .thenRun(() -> ChatUI.sendSuccess(sender, "Password for <yellow>" + player.getUsername() + "</yellow> was successfully updated!"));
         });
     }
 

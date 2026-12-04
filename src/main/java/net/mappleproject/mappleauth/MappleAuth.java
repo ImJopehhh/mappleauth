@@ -21,6 +21,7 @@ import net.mappleproject.mappleauth.protocol.ProtocolLibAuthListener;
 import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
+import net.mappleproject.mappleauth.util.PluginExecutors;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -50,6 +51,7 @@ public final class MappleAuth extends JavaPlugin {
     private AuthService authService;
     private AuthDialogRenderer dialogRenderer;
     private ProtocolLibAuthListener protocolListener;
+    private PluginExecutors executors;
 
     public static MappleAuth getInstance() {
         return instance;
@@ -75,6 +77,7 @@ public final class MappleAuth extends JavaPlugin {
         }
 
         saveDefaultConfig();
+        this.executors = new PluginExecutors();
 
         String platform = ServerCompatibilityChecker.detectPlatform();
         getLogger().info("Initializing MappleAuth on " + platform + " (" + getServer().getMinecraftVersion() + ")...");
@@ -170,6 +173,10 @@ public final class MappleAuth extends JavaPlugin {
             databaseManager.close();
         }
 
+        if (executors != null) {
+            executors.shutdown();
+        }
+
         instance = null;
         getLogger().info("MappleAuth disabled cleanly.");
     }
@@ -250,6 +257,10 @@ public final class MappleAuth extends JavaPlugin {
 
     public ProtocolLibAuthListener getProtocolListener() {
         return protocolListener;
+    }
+
+    public PluginExecutors getExecutors() {
+        return executors;
     }
 
     public boolean isDebug() {

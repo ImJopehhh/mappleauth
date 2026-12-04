@@ -2,6 +2,7 @@ package net.mappleproject.mappleauth.database;
 
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.model.AccountType;
+import net.mappleproject.mappleauth.util.PluginExecutors;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -12,6 +13,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.logging.Level;
 
 public class AltRepository {
@@ -43,6 +45,10 @@ public class AltRepository {
         this.databaseManager = databaseManager;
     }
 
+    private Executor dbExec() {
+        return PluginExecutors.safeDbExecutor(plugin);
+    }
+
     public CompletableFuture<Void> recordLogin(UUID uuid, String ip) {
         return CompletableFuture.runAsync(() -> {
             if (uuid == null || ip == null || ip.trim().isEmpty()) return;
@@ -58,7 +64,7 @@ public class AltRepository {
             } catch (SQLException e) {
                 plugin.getLogger().log(Level.WARNING, "Error recording IP history for " + uuid + " (" + ip + "): " + e.getMessage());
             }
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Integer> countAccountsByIp(String ip) {
@@ -75,7 +81,7 @@ public class AltRepository {
                 plugin.getLogger().log(Level.WARNING, "Error counting accounts for IP " + ip + ": " + e.getMessage());
             }
             return 0;
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<List<AltRecord>> findAccountsByIp(String ip) {
@@ -101,7 +107,7 @@ public class AltRepository {
                 plugin.getLogger().log(Level.WARNING, "Error querying accounts by IP " + ip + ": " + e.getMessage());
             }
             return list;
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<List<AltRecord>> findAltsByUuid(UUID targetUuid) {
@@ -129,7 +135,7 @@ public class AltRepository {
                 plugin.getLogger().log(Level.WARNING, "Error querying alts for UUID " + targetUuid + ": " + e.getMessage());
             }
             return list;
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Boolean> isExempt(UUID uuid, String username, String ip) {
@@ -147,7 +153,7 @@ public class AltRepository {
                 plugin.getLogger().log(Level.WARNING, "Error checking alt exemption: " + e.getMessage());
             }
             return false;
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Boolean> addExemption(String targetType, String targetValue, String reason, String exemptedBy) {
@@ -170,7 +176,7 @@ public class AltRepository {
                 plugin.getLogger().log(Level.WARNING, "Error adding alt exemption: " + e.getMessage());
                 return false;
             }
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Boolean> removeExemption(String targetValue) {
@@ -184,7 +190,7 @@ public class AltRepository {
                 plugin.getLogger().log(Level.WARNING, "Error removing alt exemption: " + e.getMessage());
                 return false;
             }
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<List<AltExemption>> getExemptions() {
@@ -208,7 +214,7 @@ public class AltRepository {
                 plugin.getLogger().log(Level.WARNING, "Error getting alt exemptions: " + e.getMessage());
             }
             return list;
-        });
+        }, dbExec());
     }
 
     private AltRecord mapRecord(ResultSet rs) throws SQLException {

@@ -1,6 +1,7 @@
 package net.mappleproject.mappleauth.database;
 
 import net.mappleproject.mappleauth.MappleAuth;
+import net.mappleproject.mappleauth.util.PluginExecutors;
 
 import java.sql.*;
 import java.util.ArrayList;
@@ -8,6 +9,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.logging.Level;
 
 public class BedrockSyncRepository {
@@ -41,6 +43,10 @@ public class BedrockSyncRepository {
         this.databaseManager = databaseManager;
     }
 
+    private Executor dbExec() {
+        return PluginExecutors.safeDbExecutor(plugin);
+    }
+
     public CompletableFuture<Optional<BedrockLink>> findLinkByXuid(String xuid) {
         return CompletableFuture.supplyAsync(() -> {
             String query = "SELECT bedrock_xuid, bedrock_name, java_uuid, java_name, linked_at FROM mappleauth_links WHERE bedrock_xuid = ?;";
@@ -56,7 +62,7 @@ public class BedrockSyncRepository {
                 plugin.getLogger().log(Level.SEVERE, "Error querying mappleauth_links by XUID: " + xuid, e);
             }
             return Optional.empty();
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Optional<BedrockLink>> findLinkByJavaUuid(UUID javaUuid) {
@@ -74,7 +80,7 @@ public class BedrockSyncRepository {
                 plugin.getLogger().log(Level.SEVERE, "Error querying mappleauth_links by Java UUID: " + javaUuid, e);
             }
             return Optional.empty();
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<List<BedrockLink>> getAllLinks() {
@@ -91,7 +97,7 @@ public class BedrockSyncRepository {
                 plugin.getLogger().log(Level.SEVERE, "Error loading all mappleauth_links", e);
             }
             return list;
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Void> linkAccounts(UUID javaUuid, String javaName, String bedrockXuid, String bedrockName) {
@@ -126,7 +132,7 @@ public class BedrockSyncRepository {
             } catch (SQLException e) {
                 plugin.getLogger().log(Level.SEVERE, "Error linking accounts in mappleauth_links", e);
             }
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Boolean> unlinkAccount(UUID javaUuid) {
@@ -140,7 +146,7 @@ public class BedrockSyncRepository {
                 plugin.getLogger().log(Level.SEVERE, "Error unlinking account by Java UUID: " + javaUuid, e);
                 return false;
             }
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Boolean> unlinkByXuid(String bedrockXuid) {
@@ -154,7 +160,7 @@ public class BedrockSyncRepository {
                 plugin.getLogger().log(Level.SEVERE, "Error unlinking account by XUID: " + bedrockXuid, e);
                 return false;
             }
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Void> saveToken(String token, String bedrockXuid, String bedrockName, String targetJavaName, Timestamp expiresAt) {
@@ -190,7 +196,7 @@ public class BedrockSyncRepository {
             } catch (SQLException e) {
                 plugin.getLogger().log(Level.SEVERE, "Error saving sync token: " + token, e);
             }
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Optional<SyncToken>> findToken(String token) {
@@ -215,7 +221,7 @@ public class BedrockSyncRepository {
                 plugin.getLogger().log(Level.SEVERE, "Error querying sync token: " + token, e);
             }
             return Optional.empty();
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Void> deleteToken(String token) {
@@ -228,7 +234,7 @@ public class BedrockSyncRepository {
             } catch (SQLException e) {
                 plugin.getLogger().log(Level.SEVERE, "Error deleting sync token: " + token, e);
             }
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Void> cleanExpiredTokens() {
@@ -240,7 +246,7 @@ public class BedrockSyncRepository {
             } catch (SQLException e) {
                 plugin.getLogger().log(Level.SEVERE, "Error cleaning expired sync tokens", e);
             }
-        });
+        }, dbExec());
     }
 
     private BedrockLink mapLink(ResultSet rs) throws SQLException {

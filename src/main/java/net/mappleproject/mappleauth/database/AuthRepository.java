@@ -3,11 +3,13 @@ package net.mappleproject.mappleauth.database;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
+import net.mappleproject.mappleauth.util.PluginExecutors;
 
 import java.sql.*;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
 import java.util.logging.Level;
 
 public class AuthRepository {
@@ -20,6 +22,10 @@ public class AuthRepository {
     public AuthRepository(MappleAuth plugin, DatabaseManager databaseManager) {
         this.plugin = plugin;
         this.databaseManager = databaseManager;
+    }
+
+    private Executor dbExec() {
+        return PluginExecutors.safeDbExecutor(plugin);
     }
 
     public CompletableFuture<Optional<AuthPlayer>> findByUuid(UUID uuid) {
@@ -37,7 +43,7 @@ public class AuthRepository {
                 plugin.getLogger().log(Level.SEVERE, "Error querying mappleauth_users by UUID: " + uuid, e);
             }
             return Optional.empty();
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Optional<AuthPlayer>> findByUsername(String username) {
@@ -55,7 +61,7 @@ public class AuthRepository {
                 plugin.getLogger().log(Level.SEVERE, "Error querying mappleauth_users by username: " + username, e);
             }
             return Optional.empty();
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Optional<AuthPlayer>> findByBedrockXuid(String xuid) {
@@ -73,7 +79,7 @@ public class AuthRepository {
                 plugin.getLogger().log(Level.SEVERE, "Error querying mappleauth_users by XUID: " + xuid, e);
             }
             return Optional.empty();
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Void> saveOrUpdate(AuthPlayer player) {
@@ -122,7 +128,7 @@ public class AuthRepository {
             } catch (SQLException e) {
                 plugin.getLogger().log(Level.SEVERE, "Error saving/updating mappleauth_users for: " + player.getUsername(), e);
             }
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Void> updatePassword(UUID uuid, String passwordHash) {
@@ -136,7 +142,7 @@ public class AuthRepository {
             } catch (SQLException e) {
                 plugin.getLogger().log(Level.SEVERE, "Error updating password for: " + uuid, e);
             }
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Void> updateSessionExpiry(UUID uuid, String ip, Timestamp sessionExpiry) {
@@ -151,7 +157,7 @@ public class AuthRepository {
             } catch (SQLException e) {
                 plugin.getLogger().log(Level.SEVERE, "Error updating session expiry for: " + uuid, e);
             }
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Void> clearSession(UUID uuid) {
@@ -169,7 +175,7 @@ public class AuthRepository {
             } catch (SQLException e) {
                 plugin.getLogger().log(Level.SEVERE, "Error updating is_official_locked for: " + uuid, e);
             }
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Boolean> setOfficialLockedByUsername(String username, boolean locked) {
@@ -184,7 +190,7 @@ public class AuthRepository {
                 plugin.getLogger().log(Level.SEVERE, "Error updating is_official_locked by username: " + username, e);
                 return false;
             }
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Boolean> deleteByUsername(String username) {
@@ -198,7 +204,7 @@ public class AuthRepository {
                 plugin.getLogger().log(Level.SEVERE, "Error deleting user: " + username, e);
                 return false;
             }
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Boolean> isTosAccepted(UUID uuid) {
@@ -216,7 +222,7 @@ public class AuthRepository {
                 plugin.getLogger().log(Level.SEVERE, "Error checking tos_accepted for: " + uuid, e);
             }
             return false;
-        });
+        }, dbExec());
     }
 
     public CompletableFuture<Void> setTosAccepted(UUID uuid, boolean accepted) {
@@ -230,7 +236,7 @@ public class AuthRepository {
             } catch (SQLException e) {
                 plugin.getLogger().log(Level.SEVERE, "Error updating tos_accepted for: " + uuid, e);
             }
-        });
+        }, dbExec());
     }
 
     private AuthPlayer mapResultSet(ResultSet rs) throws SQLException {
