@@ -87,7 +87,11 @@ public class AuthDialogRenderer {
                     SchedulerUtil.runEntity(plugin, player, () -> {
                         if (Boolean.TRUE.equals(agreed)) {
                             pendingTosPlayers.remove(player.getUniqueId());
-                            plugin.getAuthRepository().setTosAccepted(player.getUniqueId(), true);
+                            if (plugin.isProxyBridgeMode() && plugin.getBridgeListener() != null) {
+                                plugin.getBridgeListener().sendTosAccepted(player);
+                            } else if (plugin.getAuthRepository() != null) {
+                                plugin.getAuthRepository().setTosAccepted(player.getUniqueId(), true);
+                            }
                             player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
                             ChatUI.sendSuccess(player, "ToS agreement accepted. Welcome to MappleAuth!");
                         } else {

@@ -16,13 +16,13 @@ class SqliteDefaultTest {
 
     @Test
     void configDefaultsToSqlite() {
-        try (InputStream in = getClass().getClassLoader().getResourceAsStream("config.yml")) {
-            assertNotNull(in, "config.yml resource must exist");
+        try (InputStream in = getClass().getClassLoader().getResourceAsStream("configs/config-standalone.yml")) {
+            assertNotNull(in, "configs/config-standalone.yml resource must exist");
             YamlConfiguration yaml = YamlConfiguration.loadConfiguration(new InputStreamReader(in, StandardCharsets.UTF_8));
             assertEquals("SQLITE", yaml.getString("database.type"));
             assertEquals("database.db", yaml.getString("database.sqlite.file"));
         } catch (Exception e) {
-            fail("Failed to read config.yml", e);
+            fail("Failed to read configs/config-standalone.yml", e);
         }
     }
 

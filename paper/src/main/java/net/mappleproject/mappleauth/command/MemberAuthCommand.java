@@ -52,6 +52,11 @@ public class MemberAuthCommand {
             return;
         }
 
+        if (plugin.isProxyBridgeMode()) {
+            ChatUI.sendInfo(player, "Authentication is managed by the Proxy. Use the standard command without a namespace prefix.");
+            return;
+        }
+
         // 1. Direct Shortcuts (/login, /l)
         if (cmdName.equals("login") || cmdName.equals("l")) {
             if (!hasPermission(player, "mappleauth.player.login")) {

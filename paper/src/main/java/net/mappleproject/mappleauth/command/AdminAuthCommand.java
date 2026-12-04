@@ -59,6 +59,10 @@ public class AdminAuthCommand implements BasicCommand {
             ChatUI.sendError(sender, "Authentication database is currently in lockdown. Fix config.yml and restart the server (or check console logs).");
             return;
         }
+        if (plugin.isProxyBridgeMode() && !sub.equals("reload")) {
+            ChatUI.sendInfo(sender, "This backend runs in Proxy Bridge mode. Execute administration commands on the Proxy.");
+            return;
+        }
         switch (sub) {
             case "reload" -> {
                 if (!hasPermission(sender, "mappleauth.admin.reload")) {

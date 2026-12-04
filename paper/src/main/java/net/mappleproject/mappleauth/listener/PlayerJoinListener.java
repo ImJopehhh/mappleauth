@@ -40,6 +40,9 @@ public class PlayerJoinListener implements Listener {
                     miniMessage.deserialize(plugin.getServiceUnavailableMessage()));
             return;
         }
+        if (plugin.isProxyBridgeMode()) {
+            return;
+        }
 
         UUID uuid = event.getUniqueId();
         String name = event.getName();
@@ -104,6 +107,28 @@ public class PlayerJoinListener implements Listener {
         Player player = event.getPlayer();
         UUID uuid = player.getUniqueId();
         String username = player.getName();
+
+        if (plugin.isDatabaseLockdown()) {
+            SchedulerUtil.runEntity(plugin, player, () ->
+                    player.kick(miniMessage.deserialize(plugin.getServiceUnavailableMessage())));
+            return;
+        }
+
+        if (plugin.isProxyBridgeMode()) {
+            plugin.getLimboManager().beginBridgeHold(uuid);
+            if (!plugin.getBridgeListener().consumePendingStateIfPresent(player)) {
+                long timeoutSeconds = Math.max(1L, plugin.getConfig().getLong("proxy.bridge.backend-handshake-timeout-seconds", 5L));
+                SchedulerUtil.runEntityDelayed(plugin, player, () -> {
+                    if (player.isOnline() && plugin.getBridgeListener() != null
+                            && !plugin.getBridgeListener().isVerifiedConnection(uuid)) {
+                        plugin.getLimboManager().cleanup(uuid);
+                        player.kick(miniMessage.deserialize(plugin.getServiceUnavailableMessage()));
+                    }
+                }, timeoutSeconds * 20L);
+            }
+            return;
+        }
+
         String ip = getPlayerIp(player);
 
         if (plugin.getProtocolListener() != null) {
@@ -326,7 +351,7 @@ public class PlayerJoinListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerMove(PlayerMoveEvent event) {
-        if (plugin.getDialogRenderer().isPendingTos(event.getPlayer().getUniqueId())) {
+        if (plugin.getDialogRenderer() != null && plugin.getDialogRenderer().isPendingTos(event.getPlayer().getUniqueId())) {
             if (event.hasChangedBlock()) {
                 event.setCancelled(true);
             }
@@ -335,7 +360,7 @@ public class PlayerJoinListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerChat(AsyncChatEvent event) {
-        if (plugin.getDialogRenderer().isPendingTos(event.getPlayer().getUniqueId())) {
+        if (plugin.getDialogRenderer() != null && plugin.getDialogRenderer().isPendingTos(event.getPlayer().getUniqueId())) {
             event.setCancelled(true);
             ChatUI.sendError(event.getPlayer(), "Please complete the warning dialog before typing in chat!");
         }
@@ -343,7 +368,7 @@ public class PlayerJoinListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerCommand(PlayerCommandPreprocessEvent event) {
-        if (plugin.getDialogRenderer().isPendingTos(event.getPlayer().getUniqueId())) {
+        if (plugin.getDialogRenderer() != null && plugin.getDialogRenderer().isPendingTos(event.getPlayer().getUniqueId())) {
             event.setCancelled(true);
             ChatUI.sendError(event.getPlayer(), "Please complete the warning dialog before using commands!");
         }
@@ -351,7 +376,7 @@ public class PlayerJoinListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerInteract(PlayerInteractEvent event) {
-        if (plugin.getDialogRenderer().isPendingTos(event.getPlayer().getUniqueId())) {
+        if (plugin.getDialogRenderer() != null && plugin.getDialogRenderer().isPendingTos(event.getPlayer().getUniqueId())) {
             event.setCancelled(true);
         }
     }
@@ -408,8 +433,15 @@ public class PlayerJoinListener implements Listener {
         if (plugin.getAltDetectionService() != null) {
             plugin.getAltDetectionService().trackQuit(player.getUniqueId());
         }
-        plugin.getDialogRenderer().removePending(player.getUniqueId());
-        plugin.getLimboManager().cleanup(player.getUniqueId());
+        if (plugin.getBridgeListener() != null) {
+            plugin.getBridgeListener().cleanupPlayer(player.getUniqueId());
+        }
+        if (plugin.getDialogRenderer() != null) {
+            plugin.getDialogRenderer().removePending(player.getUniqueId());
+        }
+        if (plugin.getLimboManager() != null) {
+            plugin.getLimboManager().cleanup(player.getUniqueId());
+        }
         if (plugin.getBedrockSyncService() != null) {
             plugin.getBedrockSyncService().removeActiveLinkedBedrock(player.getUniqueId(), player.getName());
         }

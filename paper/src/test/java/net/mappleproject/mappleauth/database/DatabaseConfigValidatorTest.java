@@ -13,7 +13,7 @@ class DatabaseConfigValidatorTest {
 
     @Test
     void mysqlDefaultsInConfigAreBlank() {
-        try (InputStream in = getClass().getClassLoader().getResourceAsStream("config.yml")) {
+        try (InputStream in = getClass().getClassLoader().getResourceAsStream("configs/config-standalone.yml")) {
             assertNotNull(in);
             YamlConfiguration yaml = YamlConfiguration.loadConfiguration(new InputStreamReader(in, StandardCharsets.UTF_8));
             assertEquals("", yaml.getString("database.mysql.host"));
@@ -21,7 +21,7 @@ class DatabaseConfigValidatorTest {
             assertEquals("", yaml.getString("database.mysql.username"));
             assertEquals("", yaml.getString("database.mysql.password"));
         } catch (Exception e) {
-            fail("Failed reading config.yml", e);
+            fail("Failed reading configs/config-standalone.yml", e);
         }
     }
 

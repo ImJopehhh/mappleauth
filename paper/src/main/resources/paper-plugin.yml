@@ -11,7 +11,7 @@ dependencies:
   server:
     ProtocolLib:
       load: BEFORE
-      required: true
+      required: false
       join-classpath: true
     floodgate:
       load: BEFORE

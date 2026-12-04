@@ -21,6 +21,7 @@ public class AuthLimboManager {
 
     private final MappleAuth plugin;
     private final Set<UUID> unauthenticatedPlayers = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> awaitingBridgePlayers = ConcurrentHashMap.newKeySet();
     private final Map<UUID, ScheduledTask> timeoutTasks = new ConcurrentHashMap<>();
     private final Map<UUID, ScheduledTask> reminderTasks = new ConcurrentHashMap<>();
     private final Map<UUID, Integer> failedAttempts = new ConcurrentHashMap<>();
@@ -31,7 +32,15 @@ public class AuthLimboManager {
     }
 
     public boolean isUnauthenticated(UUID uuid) {
-        return unauthenticatedPlayers.contains(uuid);
+        return unauthenticatedPlayers.contains(uuid) || awaitingBridgePlayers.contains(uuid);
+    }
+
+    public void beginBridgeHold(UUID uuid) {
+        awaitingBridgePlayers.add(uuid);
+    }
+
+    public void endBridgeHold(UUID uuid) {
+        awaitingBridgePlayers.remove(uuid);
     }
 
     public boolean isIpLocked(String ip) {
@@ -54,6 +63,7 @@ public class AuthLimboManager {
 
     public void putInLimbo(Player player, boolean isRegistered) {
         UUID uuid = player.getUniqueId();
+        awaitingBridgePlayers.remove(uuid);
         unauthenticatedPlayers.add(uuid);
 
         // Beri efek Blindness dan Slowness
@@ -106,6 +116,7 @@ public class AuthLimboManager {
 
     public void releaseFromLimbo(Player player) {
         UUID uuid = player.getUniqueId();
+        awaitingBridgePlayers.remove(uuid);
         unauthenticatedPlayers.remove(uuid);
         failedAttempts.remove(uuid);
 
@@ -137,6 +148,7 @@ public class AuthLimboManager {
     }
 
     public void cleanup(UUID uuid) {
+        awaitingBridgePlayers.remove(uuid);
         unauthenticatedPlayers.remove(uuid);
         failedAttempts.remove(uuid);
         SchedulerUtil.cancel(timeoutTasks.remove(uuid));

@@ -21,7 +21,8 @@ class PaperPluginDescriptorTest {
             assertEquals("net.mappleproject.mappleauth.bootstrap.MappleAuthBootstrap", yaml.getString("bootstrapper"));
             assertEquals("1.21.6", yaml.getString("api-version"));
             assertTrue(yaml.getBoolean("folia-supported"));
-            assertTrue(yaml.getBoolean("dependencies.server.ProtocolLib.required"));
+            assertFalse(yaml.getBoolean("dependencies.server.ProtocolLib.required"),
+                    "ProtocolLib must be optional at descriptor level so bridge backends run without it");
             assertTrue(yaml.getBoolean("dependencies.server.ProtocolLib.join-classpath"));
             assertFalse(yaml.getBoolean("dependencies.server.floodgate.required"));
             assertTrue(yaml.getBoolean("dependencies.server.floodgate.join-classpath"));
