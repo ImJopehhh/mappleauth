@@ -31,6 +31,11 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
             return true;
         }
 
+        if (plugin.isDatabaseLockdown()) {
+            ChatUI.sendError(player, "The authentication service is temporarily unavailable. Please contact an administrator.");
+            return true;
+        }
+
         String cmdName = command.getName().toLowerCase();
 
         // 1. Direct Shortcuts (/login, /l)

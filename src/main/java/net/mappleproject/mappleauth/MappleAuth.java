@@ -63,12 +63,27 @@ public final class MappleAuth extends JavaPlugin {
         getLogger().info("Initializing MappleAuth (Hybrid Authentication & Floodgate) for Paper 1.21.11...");
 
         // 1. Inisialisasi Database Manager (MySQL / SQLite)
-        try {
-            this.databaseManager = new DatabaseManager(this);
-            this.databaseManager.initialize();
-        } catch (Exception e) {
-            getLogger().log(Level.SEVERE, "Failed to initialize DatabaseManager! Disabling MappleAuth...", e);
-            getServer().getPluginManager().disablePlugin(this);
+        this.databaseManager = new DatabaseManager(this);
+        this.databaseManager.initialize();
+
+        if (this.databaseManager.isLockdownMode()) {
+            this.protocolListener = new ProtocolLibAuthListener(this);
+            com.comphenix.protocol.ProtocolLibrary.getProtocolManager()
+                    .getAsynchronousManager()
+                    .registerAsyncHandler(this.protocolListener)
+                    .start();
+            getServer().getPluginManager().registerEvents(new PlayerJoinListener(this), this);
+
+            MemberAuthCommand memberHandler = new MemberAuthCommand(this);
+            registerCommand("mappleauth", memberHandler);
+            registerCommand("login", memberHandler);
+            registerCommand("register", memberHandler);
+            registerCommand("logout", memberHandler);
+            registerCommand("changepassword", memberHandler);
+            registerCommand("sync", memberHandler);
+            registerCommand("mappleauthadmin", new AdminAuthCommand(this));
+
+            schedulePostStartupLockdownBanner();
             return;
         }
 
@@ -147,6 +162,32 @@ public final class MappleAuth extends JavaPlugin {
 
         instance = null;
         getLogger().info("MappleAuth disabled cleanly.");
+    }
+
+    public boolean isDatabaseLockdown() {
+        return databaseManager != null && databaseManager.isLockdownMode();
+    }
+
+    public String getServiceUnavailableMessage() {
+        return getConfig().getString("messages.service-unavailable",
+                "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                "<gray>The authentication service is temporarily unavailable.</gray><newline>" +
+                "<white>Please wait a moment and try reconnecting.</white>");
+    }
+
+    private void schedulePostStartupLockdownBanner() {
+        boolean unconfigured = databaseManager != null && databaseManager.isLockdownUnconfigured();
+        getServer().getGlobalRegionScheduler().runDelayed(this, task -> {
+            if (unconfigured) {
+                getLogger().severe("MySQL database is enabled in config.yml, but connection settings are empty/default.");
+                getLogger().severe("Misconfigured? Check our official wiki for MySQL setup, or switch database.type to SQLITE in config.yml.");
+                getLogger().severe("Fail-closed lockdown is active: player logins are blocked until database settings are fixed.");
+            } else {
+                getLogger().severe("MySQL database failed to connect during startup.");
+                getLogger().severe("Misconfigured or offline? Check our official wiki, verify your MySQL settings, or switch database.type to SQLITE.");
+                getLogger().severe("Fail-closed lockdown is active: player logins are blocked until the database is reachable.");
+            }
+        }, 1L);
     }
 
     public DatabaseManager getDatabaseManager() {

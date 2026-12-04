@@ -105,6 +105,12 @@ public class ProtocolLibAuthListener extends PacketAdapter {
             return;
         }
 
+        if (plugin.isDatabaseLockdown()) {
+            kickPlayer(player, plugin.getServiceUnavailableMessage());
+            packetEvent.setCancelled(true);
+            return;
+        }
+
         InetSocketAddress address = player.getAddress();
         UUID clientUuid = packet.getUUIDs().readSafely(0);
 
@@ -296,6 +302,12 @@ public class ProtocolLibAuthListener extends PacketAdapter {
     }
 
     private void onEncryptionBegin(PacketEvent packetEvent, Player player) {
+        if (plugin.isDatabaseLockdown()) {
+            kickPlayer(player, plugin.getServiceUnavailableMessage());
+            packetEvent.setCancelled(true);
+            return;
+        }
+
         InetSocketAddress address = player.getAddress();
         LoginSession session = sessions.get(address);
 

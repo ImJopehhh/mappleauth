@@ -34,6 +34,12 @@ public class PlayerJoinListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPreLogin(AsyncPlayerPreLoginEvent event) {
+        if (plugin.isDatabaseLockdown()) {
+            event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
+                    miniMessage.deserialize(plugin.getServiceUnavailableMessage()));
+            return;
+        }
+
         UUID uuid = event.getUniqueId();
         String name = event.getName();
         boolean sjbEnabled = plugin.getBedrockSyncService() != null;

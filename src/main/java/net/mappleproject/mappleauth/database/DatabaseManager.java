@@ -16,6 +16,8 @@ public class DatabaseManager {
     private final MappleAuth plugin;
     private DatabaseType databaseType = DatabaseType.SQLITE;
     private HikariDataSource dataSource;
+    private volatile boolean lockdownMode = false;
+    private volatile boolean lockdownUnconfigured = false;
 
     public DatabaseManager(MappleAuth plugin) {
         this.plugin = plugin;
@@ -25,6 +27,8 @@ public class DatabaseManager {
         FileConfiguration config = plugin.getConfig();
         String typeString = config.getString("database.type", "SQLITE");
         this.databaseType = DatabaseType.fromString(typeString);
+        this.lockdownMode = false;
+        this.lockdownUnconfigured = false;
 
         plugin.getLogger().info("Initializing database with storage type: " + databaseType);
 
@@ -32,12 +36,21 @@ public class DatabaseManager {
 
         switch (databaseType) {
             case MYSQL -> {
-                String host = config.getString("database.mysql.host", "localhost");
+                String host = config.getString("database.mysql.host", "");
                 int port = config.getInt("database.mysql.port", 3306);
-                String database = config.getString("database.mysql.database", "mappledata");
-                String username = config.getString("database.mysql.username", "mappledata_user");
+                String database = config.getString("database.mysql.database", "");
+                String username = config.getString("database.mysql.username", "");
                 String password = config.getString("database.mysql.password", "");
                 boolean useSsl = config.getBoolean("database.mysql.use-ssl", false);
+
+                DatabaseConfigValidator.ValidationResult validation =
+                        DatabaseConfigValidator.validateMySql(host, port, database, username, password);
+                if (!validation.valid()) {
+                    this.lockdownMode = true;
+                    this.lockdownUnconfigured = validation.unconfigured();
+                    plugin.getLogger().severe("[Database] FAIL: " + validation.reason() + " Entering fail-closed lockdown mode.");
+                    return;
+                }
 
                 int maxPool = config.getInt("database.mysql.pool.maximum-pool-size", 10);
                 int minIdle = config.getInt("database.mysql.pool.minimum-idle", 2);
@@ -78,8 +91,25 @@ public class DatabaseManager {
             }
         }
 
-        this.dataSource = new HikariDataSource(hikariConfig);
-        createTables();
+        try {
+            this.dataSource = new HikariDataSource(hikariConfig);
+            createTables();
+        } catch (Exception e) {
+            this.lockdownMode = true;
+            this.lockdownUnconfigured = false;
+            if (this.dataSource != null && !this.dataSource.isClosed()) {
+                this.dataSource.close();
+            }
+            plugin.getLogger().log(Level.SEVERE, "[Database] FAIL: Could not initialize " + databaseType + " database connection. Entering fail-closed lockdown mode.", e);
+        }
+    }
+
+    public boolean isLockdownMode() {
+        return lockdownMode;
+    }
+
+    public boolean isLockdownUnconfigured() {
+        return lockdownUnconfigured;
     }
 
     public static File resolveSqliteFile(File dataFolder, String fileName) {
@@ -208,7 +238,8 @@ public class DatabaseManager {
 
             plugin.getLogger().info("MySQL database tables & migrations initialized successfully.");
         } catch (SQLException e) {
-            plugin.getLogger().log(Level.SEVERE, "Failed to create MySQL database tables!", e);
+            this.lockdownMode = true;
+            plugin.getLogger().log(Level.SEVERE, "[Database] FAIL: Failed to create MySQL database tables! Entering fail-closed lockdown mode.", e);
         }
     }
 
@@ -323,7 +354,8 @@ public class DatabaseManager {
 
             plugin.getLogger().info("SQLite database tables & migrations initialized successfully.");
         } catch (SQLException e) {
-            plugin.getLogger().log(Level.SEVERE, "Failed to create SQLite database tables!", e);
+            this.lockdownMode = true;
+            plugin.getLogger().log(Level.SEVERE, "[Database] FAIL: Failed to create SQLite database tables! Entering fail-closed lockdown mode.", e);
         }
     }
 

@@ -44,6 +44,10 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
         }
 
         String sub = args[0].toLowerCase();
+        if (plugin.isDatabaseLockdown() && !sub.equals("reload")) {
+            ChatUI.sendError(sender, "Authentication database is currently in lockdown. Fix config.yml and restart the server (or check console logs).");
+            return true;
+        }
         switch (sub) {
             case "reload" -> {
                 if (!hasPermission(sender, "mappleauth.admin.reload")) {
