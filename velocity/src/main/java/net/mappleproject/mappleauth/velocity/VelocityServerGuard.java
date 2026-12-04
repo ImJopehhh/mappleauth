@@ -67,6 +67,7 @@ public class VelocityServerGuard {
             RegisteredServer fallbackServer = proxy.getServer(fallbackName.get()).orElse(null);
             if (fallbackServer != null) {
                 event.setResult(ServerPreConnectEvent.ServerResult.allowed(fallbackServer));
+                platform.debug("Routing", "Redirected unauthenticated " + player.getUsername() + " from " + targetName + " -> " + fallbackName.get());
                 if (event.getPreviousServer() != null) {
                     ChatUI.sendError(platform.wrapPlayer(player), "Please complete authentication before switching servers!");
                 }
@@ -95,6 +96,7 @@ public class VelocityServerGuard {
             RegisteredServer fallbackServer = proxy.getServer(fallbackName.get()).orElse(null);
             if (fallbackServer != null) {
                 event.setResult(KickedFromServerEvent.RedirectPlayer.create(fallbackServer));
+                platform.debug("Routing", "Failover unauthenticated " + player.getUsername() + " from " + failedServer + " -> " + fallbackName.get());
                 return;
             }
         }

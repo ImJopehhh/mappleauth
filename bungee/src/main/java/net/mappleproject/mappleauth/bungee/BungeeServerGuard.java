@@ -60,6 +60,7 @@ public class BungeeServerGuard implements Listener {
             ServerInfo fallbackInfo = proxy.getServerInfo(fallbackName.get());
             if (fallbackInfo != null) {
                 event.setTarget(fallbackInfo);
+                platform.debug("Routing", "Redirected unauthenticated " + player.getName() + " from " + targetName + " -> " + fallbackName.get());
                 if (player.getServer() != null) {
                     ChatUI.sendError(platform.wrapPlayer(player), "Please complete authentication before switching servers!");
                 }
@@ -89,6 +90,7 @@ public class BungeeServerGuard implements Listener {
             if (fallbackInfo != null) {
                 event.setCancelled(true);
                 event.setCancelServer(fallbackInfo);
+                platform.debug("Routing", "Failover unauthenticated " + player.getName() + " from " + failedServer + " -> " + fallbackName.get());
                 return;
             }
         }

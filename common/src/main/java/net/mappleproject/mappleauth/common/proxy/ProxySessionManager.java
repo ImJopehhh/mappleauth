@@ -274,6 +274,7 @@ public class ProxySessionManager implements AuthSessionGateway {
                     registration ? "REGISTER" : "LOGIN"
             );
             messenger.sendToCurrentBackend(uuid, payload);
+            plugin.debug("Bridge", "Sent AUTH_UNLOCK for " + player.getName() + " (" + (registration ? "REGISTER" : "LOGIN") + ")");
         } else {
             player.clearTitle();
             ChatUI.sendSuccess(player, registration
@@ -281,6 +282,8 @@ public class ProxySessionManager implements AuthSessionGateway {
                     : "Login successful! Enjoy the game.");
             ChatUI.sendInfo(player, "Auto-login session is now active.");
         }
+        plugin.debug("Auth", player.getName() + " authenticated via " + (registration ? "REGISTER" : "LOGIN")
+                + " (bridge=" + isBridgeEnabled() + ", autoSend=" + autoSendServer + ")");
 
         if (autoSendServer != null && !autoSendServer.isBlank()) {
             messenger.connectPlayer(uuid, autoSendServer);
@@ -393,11 +396,13 @@ public class ProxySessionManager implements AuthSessionGateway {
             String bedrockGamertag
     ) {
         if (lockdownMode) {
+            plugin.debug("PreLogin", "Denied " + username + " (" + ip + "): lockdown active");
             return CompletableFuture.completedFuture(PreLoginDecision.deny(getServiceUnavailableMessage()));
         }
 
         boolean isExempt = altDetectionService != null && altDetectionService.isExemptCached(clientUuid, username, ip);
         if (!isExempt && rateLimiter != null && !rateLimiter.allow(ip)) {
+            plugin.debug("PreLogin", "Denied " + username + " (" + ip + "): rate limited");
             return CompletableFuture.completedFuture(PreLoginDecision.deny(getThrottledMessage()));
         }
 
@@ -412,10 +417,13 @@ public class ProxySessionManager implements AuthSessionGateway {
         String lockKey = buildLockKey(ip, username);
         if (isBedrock) {
             putPendingPreLogin(lockKey, new PendingPreLogin(AccountType.BEDROCK, false, true, bedrockXuid, bedrockGamertag, System.currentTimeMillis()));
-            return CompletableFuture.completedFuture(PreLoginDecision.allowOffline(AccountType.BEDROCK, false));
+            PreLoginDecision decision = PreLoginDecision.allowOffline(AccountType.BEDROCK, false);
+            plugin.debug("PreLogin", username + " (" + ip + ") -> " + decision.action() + " (type=" + decision.accountType() + ", bedrock=true)");
+            return CompletableFuture.completedFuture(decision);
         }
 
         if (bedrockSyncService != null && bedrockSyncService.isBedrockLoginInProgress(username)) {
+            plugin.debug("PreLogin", "Denied " + username + " (" + ip + "): SJB Bedrock login in progress");
             return CompletableFuture.completedFuture(PreLoginDecision.deny(
                     "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
                     "<yellow>Your account is currently logging in from Bedrock Edition.</yellow><newline>" +
@@ -429,6 +437,7 @@ public class ProxySessionManager implements AuthSessionGateway {
             boolean existingBedrock = bedrockSyncService != null
                     && (bedrockSyncService.isActiveLinkedBedrock(existingUuid) || floodgateService.isBedrockPlayer(existingUuid));
             if (!existingBedrock) {
+                plugin.debug("PreLogin", "Denied " + username + " (" + ip + "): already online");
                 return CompletableFuture.completedFuture(PreLoginDecision.deny(
                         "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
                         "<red>An account with this username is already connected to the server.</red>"
@@ -438,6 +447,7 @@ public class ProxySessionManager implements AuthSessionGateway {
 
         long now = System.currentTimeMillis();
         if (!tryAcquireLoginLock(lockKey, now)) {
+            plugin.debug("PreLogin", "Denied " + username + " (" + ip + "): concurrent login lock");
             return CompletableFuture.completedFuture(PreLoginDecision.deny(
                     "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
                     "<yellow>A login attempt for this account is already in progress.</yellow><newline>" +
@@ -458,7 +468,7 @@ public class ProxySessionManager implements AuthSessionGateway {
                         username, clientUuid, true, MojangService.MojangLookupResult.unavailable(),
                         allowCracked, spoofMsg, throttledMsg
                 );
-                finalizePreLoginDecision(lockKey, decision);
+                finalizePreLoginDecision(lockKey, username, ip, decision);
                 return CompletableFuture.completedFuture(decision);
             }
 
@@ -467,7 +477,7 @@ public class ProxySessionManager implements AuthSessionGateway {
                         username, clientUuid, false, lookupResult,
                         allowCracked, spoofMsg, throttledMsg
                 );
-                finalizePreLoginDecision(lockKey, decision);
+                finalizePreLoginDecision(lockKey, username, ip, decision);
                 return decision;
             });
         }, PluginExecutors.safeDbExecutor(plugin)).exceptionally(ex -> {
@@ -477,7 +487,9 @@ public class ProxySessionManager implements AuthSessionGateway {
         });
     }
 
-    private void finalizePreLoginDecision(String lockKey, PreLoginDecision decision) {
+    private void finalizePreLoginDecision(String lockKey, String username, String ip, PreLoginDecision decision) {
+        plugin.debug("PreLogin", username + " (" + ip + ") -> " + decision.action()
+                + " (type=" + decision.accountType() + ", flaggedOfficial=" + decision.flaggedOfficial() + ")");
         if (decision.action() == PreLoginAction.DENY) {
             releaseLoginLock(lockKey);
             return;
@@ -586,6 +598,7 @@ public class ProxySessionManager implements AuthSessionGateway {
                         false, true, link.javaUsername(), link.bedrockName()
                 );
                 sessions.put(uuid, session);
+                logPreparedSession(session);
                 return LoginOutcome.allow(session);
             });
         }
@@ -600,6 +613,7 @@ public class ProxySessionManager implements AuthSessionGateway {
                     uuid, username, ip, AccountType.BEDROCK, true, false, false, false, null, username
             );
             sessions.put(uuid, session);
+            logPreparedSession(session);
             return CompletableFuture.completedFuture(LoginOutcome.allow(session));
         }
 
@@ -619,6 +633,7 @@ public class ProxySessionManager implements AuthSessionGateway {
                     uuid, username, ip, AccountType.OFFICIAL, true, true, false, false, null, null
             );
             sessions.put(uuid, session);
+            logPreparedSession(session);
             return CompletableFuture.completedFuture(LoginOutcome.allow(session));
         }
 
@@ -631,8 +646,15 @@ public class ProxySessionManager implements AuthSessionGateway {
                     flaggedOfficial, false, null, null
             );
             sessions.put(uuid, session);
+            logPreparedSession(session);
             return LoginOutcome.allow(session);
         });
+    }
+
+    private void logPreparedSession(ProxyAuthSession session) {
+        plugin.debug("Login", session.getUsername() + " (" + session.getPlayerUuid() + ") -> type="
+                + session.getAccountType() + ", auth=" + session.isAuthenticated()
+                + ", reg=" + session.isRegistered() + ", sjb=" + session.isSjbLinked());
     }
 
     public void activateSessionOnPostLogin(PlatformPlayer player) {
@@ -674,6 +696,8 @@ public class ProxySessionManager implements AuthSessionGateway {
         }
         byte[] payload = bridgeCodec.encodeAuthState(session.toBridgeAuthState());
         messenger.sendToCurrentBackend(session.getPlayerUuid(), payload);
+        plugin.debug("Bridge", "Sent AUTH_STATE for " + session.getUsername()
+                + " (auth=" + session.isAuthenticated() + ", reg=" + session.isRegistered() + ")");
     }
 
     public void dispatchHandoffKick(UUID playerUuid, String miniMessageReason) {
@@ -682,6 +706,7 @@ public class ProxySessionManager implements AuthSessionGateway {
         }
         byte[] payload = bridgeCodec.encodeDetail(BridgeMessageType.HANDOFF_KICK, playerUuid, miniMessageReason);
         messenger.sendToCurrentBackend(playerUuid, payload);
+        plugin.debug("Bridge", "Sent HANDOFF_KICK for " + playerUuid);
     }
 
     public void handleBackendBridgeMessage(UUID carrierUuid, byte[] rawPayload) {
@@ -714,6 +739,7 @@ public class ProxySessionManager implements AuthSessionGateway {
         if (bedrockSyncService != null) {
             bedrockSyncService.removeActiveLinkedBedrock(uuid, username);
         }
+        plugin.debug("Disconnect", username + " (" + uuid + ") session cleaned up");
     }
 
     private void scheduleLimboTimers(PlatformPlayer player, ProxyAuthSession session) {
