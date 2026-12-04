@@ -2,11 +2,11 @@
 
 # MappleAuth
 
-**Modern Hybrid Authentication, Synchronization Java-Bedrock (SJB) & Lightweight Alt Detection Engine for Paper 1.21.6+**
+**Modern Hybrid Authentication, Synchronization Java-Bedrock (SJB) & Lightweight Alt Detection Engine for Paper 1.21.6+, Velocity & BungeeCord**
 
 [![Java](https://img.shields.io/badge/Java-21-orange?style=for-the-badge&logo=openjdk&logoColor=white)](https://adoptium.net/)
-[![PaperMC](https://img.shields.io/badge/Paper-1.21.6--1.21.11-blue?style=for-the-badge&logo=minecraft&logoColor=white)](https://papermc.io/)
-[![ProtocolLib](https://img.shields.io/badge/Requires-ProtocolLib%205.4%2B-brightgreen?style=for-the-badge)](https://www.spigotmc.org/resources/protocollib.1997/)
+[![PaperMC](https://img.shields.io/badge/Paper-1.21.6--26.3%2B-blue?style=for-the-badge&logo=minecraft&logoColor=white)](https://papermc.io/)
+[![Proxy](https://img.shields.io/badge/Proxy-Velocity%20%7C%20BungeeCord-00b894?style=for-the-badge)](https://papermc.io/software/velocity)
 [![Floodgate](https://img.shields.io/badge/Supports-Floodgate%202.2%2B-blueviolet?style=for-the-badge)](https://geysermc.org/)
 [![License: GPL v2](https://img.shields.io/badge/License-GPLv2-red?style=for-the-badge)](./LICENSE)
 
@@ -18,7 +18,7 @@
 
 ## 📖 Documentation
 
-**MappleAuth** is a high-performance hybrid authentication plugin engineered for modern PaperMC servers (`1.21.6 - 1.21.11`). It unifies **Official** (Microsoft/Mojang verified), **Crack** (Offline Mode), and **Bedrock** (Xbox Live via Geyser/Floodgate) players on a single server without requiring an external proxy.
+**MappleAuth** is a high-performance hybrid authentication plugin packaged as a **Single Universal JAR** (`MappleAuth-1.1.0.jar`) for **Velocity**, **BungeeCord**, and **PaperMC / Purpur / Folia (`1.21.6 - 26.3+`)**. It unifies **Official** (Microsoft/Mojang verified), **Crack** (Offline Mode), and **Bedrock** (Xbox Live via Geyser/Floodgate) players cleanly across both single-server and multi-server proxy networks.
 
 > [!IMPORTANT]
 > MappleAuth strictly uses the **Official** and **Crack** classification—there is no "Premium" terminology. Official and Bedrock accounts enjoy frictionless auto-login, while Crack accounts are secured in a protected Virtual Limbo.
@@ -50,15 +50,27 @@
 | Dependency | Version | Required? | Purpose |
 | :--- | :--- | :---: | :--- |
 | **Java** | `21+` | ✅ Required | Runtime & compilation target |
-| **PaperMC** | `1.21.6 - 1.21.11` | ✅ Required | Server software & Paper Dialog API |
-| **ProtocolLib** | `5.4.0+` | ✅ Required | Login packet & encryption handshake interception |
-| **Floodgate** | `2.2.5+` | ⚪ Optional | Bedrock Edition detection & SJB Handshake API |
-| **MySQL / SQLite** | `8.x` / Built-in | ✅ Required | Persistent storage via HikariCP |
+| **Velocity / BungeeCord** | `3.4.0+` / `1.21+` | ⚪ Proxy Mode | Native Mojang encryption, routing containment & centralized DB |
+| **PaperMC / Purpur / Folia** | `1.21.6 - 26.3+` | ⚪ Standalone / Auth Backend | Virtual Limbo, Paper Native ToS Dialog, & standalone play |
+| **ProtocolLib** | `5.4.0+` (5.5+ on 1.21.11+) | ⚪ Standalone Only | Login packet interception (not needed on Proxy or Paper Bridge!) |
+| **Floodgate** | `2.2.5+` | ⚪ Optional | Installed once at Proxy (or Standalone Paper) for Bedrock/SJB |
+| **SQLite / MySQL** | Built-in / `8.x` | ✅ Required | Centralized on Proxy (or Standalone Paper); Auth backends need 0 DB |
 
-### Pre-built Installation
-1. Download and place **ProtocolLib** (plus **Geyser** & **Floodgate** if supporting Bedrock) inside your server's `plugins/` directory.
-2. Place `MappleAuth-1.1.0.jar` into `plugins/`.
-3. Start the server once to generate `plugins/MappleAuth/config.yml` and initialize database schemas.
+### Installation Topologies (Single Universal JAR: `MappleAuth-1.1.0.jar`)
+
+#### Topology A — Proxy Network (Velocity or BungeeCord + Auth/Lobby Paper) *(Recommended)*
+1. Drop `MappleAuth-1.1.0.jar` into your **Proxy** `plugins/` folder (alongside **Geyser + Floodgate** on the Proxy if supporting Bedrock — backend servers do **not** need Floodgate!).
+2. Start the Proxy once to generate `config-proxy.yml` as `plugins/MappleAuth/config.yml` along with an automatic 48-character `proxy.bridge.shared-secret` and centralized DB (SQLite works out of the box across multi-server networks!).
+3. Drop the **same** `MappleAuth-1.1.0.jar` into your **Auth/Lobby Paper** `plugins/` folder (ProtocolLib is **not** required on backend Paper). MappleAuth auto-detects Paper proxy forwarding (`paper-global.yml` / `spigot.yml`), installs the minimal `config-paper-bridge.yml` (`proxy.bridge.enabled: true`), and enters HMAC-SHA256 bridge mode for Virtual Limbo & ToS Dialogs.
+4. Copy `proxy.bridge.shared-secret` from the Proxy's `config.yml` into your Auth/Lobby Paper `config.yml`, then configure `proxy.routing.auth-servers` (`["auth", "lobby"]`) on the Proxy. Gameplay servers (`Survival`, `Skyblock`, etc.) need **no MappleAuth plugin**.
+
+> [!TIP]
+> **Proxy-Only (Option B):** You can also omit the JAR from Auth/Lobby Paper (`proxy.bridge.enabled: false` on Proxy) and MappleAuth will run 100% on the Proxy alone (blocking chat/commands/transfers until `/login`).
+
+#### Topology B — Standalone PaperMC / Purpur / Folia Server
+1. Place **ProtocolLib** (plus **Geyser** & **Floodgate** if supporting Bedrock) inside `plugins/`.
+2. Drop `MappleAuth-1.1.0.jar` into `plugins/`.
+3. Start the server once to generate `config-standalone.yml` as `plugins/MappleAuth/config.yml` (defaults to `SQLITE` in `plugins/MappleAuth/database.db`).
 
 ### Building from Source
 
@@ -67,40 +79,45 @@
 git clone https://github.com/ImJopehhh/mappleauth.git
 cd mappleauth
 
-# Run unit tests and build the shaded JAR
-mvn clean package
+# Run all unit tests across all modules, build Universal JAR, and verify shaded contents
+mvn clean verify
 ```
 
-The compiled shaded JAR will be located at:
+The compiled Universal shaded JAR will be located at:
 
 ```text
 target/MappleAuth-1.1.0.jar
 ```
 
 > [!TIP]
-> To skip unit tests during local builds, run `mvn clean package -DskipTests`.
+> To skip tests during quick local builds, run `mvn clean package -DskipTests`.
 
 ---
 
 ## ⚙️ Setup Guide
 
-### 1. Database & Plugin Configuration
+### 1. Environment-Specific Configuration (`config.yml`)
 
-Edit `plugins/MappleAuth/config.yml` to match your server environment:
+MappleAuth automatically writes the matching template on first startup based on where the Universal JAR runs:
+* **Proxy (`Velocity` / `BungeeCord`):** Full gatekeeper config (`configs/config-proxy.yml`) with `proxy.bridge.shared-secret` auto-generation, `proxy.routing.auth-servers`, low-core BCrypt cap (`bcrypt-threads: 0` → `1` worker on 2–3 vCPU proxies), and centralized DB (`SQLITE` default with auto-resolved JDBC driver shim).
+* **Auth/Lobby Paper Bridge Backend:** Ultra-minimal config (`configs/config-paper-bridge.yml`) containing only `proxy.bridge.enabled: true`, `shared-secret`, `max-clock-skew-seconds`, UI/dialog customization, and `settings.cracked.timeout-seconds`.
+* **Standalone Paper / Purpur / Folia:** Complete standalone config (`configs/config-standalone.yml`).
 
 <details>
-<summary><b>Click to view config.yml setup reference</b></summary>
+<summary><b>Click to view Standalone config.yml key reference</b></summary>
 
 ```yaml
 database:
-  type: MYSQL # Options: SQLITE or MYSQL
+  type: SQLITE # Options: SQLITE or MYSQL
   mysql:
-    host: localhost
+    host: ""
     port: 3306
-    database: mappledata
-    username: mappledata_user
+    database: ""
+    username: ""
     password: ""
     use-ssl: false
+  sqlite:
+    file: database.db
 
 settings:
   debug: false
