@@ -81,7 +81,12 @@ public final class MappleAuth extends JavaPlugin {
         // 3. Inisialisasi Services & Managers
         this.mojangService = new MojangService(this, mojangCacheRepository);
         this.floodgateService = new FloodgateService(this);
-        this.bedrockSyncService = new BedrockSyncService(this, bedrockSyncRepository, floodgateService);
+        if (this.floodgateService.isSjbAvailable()) {
+            this.bedrockSyncService = new BedrockSyncService(this, bedrockSyncRepository, floodgateService);
+        } else {
+            this.bedrockSyncService = null;
+            getLogger().info("[SJB] Synchronization Java-Bedrock disabled because Floodgate is not installed.");
+        }
         this.altDetectionService = new AltDetectionService(this, altRepository);
         this.dialogRenderer = new AuthDialogRenderer(this);
         this.limboManager = new AuthLimboManager(this);
@@ -111,7 +116,11 @@ public final class MappleAuth extends JavaPlugin {
         AdminAuthCommand adminHandler = new AdminAuthCommand(this);
         registerCommand("mappleauthadmin", adminHandler);
 
-        getLogger().info("MappleAuth successfully enabled! Ready for Cracked, Official, and Bedrock players.");
+        if (floodgateService.isSjbAvailable()) {
+            getLogger().info("MappleAuth successfully enabled! Ready for Official, Cracked, and Bedrock players.");
+        } else {
+            getLogger().info("MappleAuth successfully enabled! Ready for Official and Cracked players (Java-only mode).");
+        }
     }
 
     private void registerCommand(String name, org.bukkit.command.CommandExecutor executor) {

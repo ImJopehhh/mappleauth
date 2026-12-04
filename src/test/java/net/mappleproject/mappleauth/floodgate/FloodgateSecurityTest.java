@@ -31,4 +31,10 @@ class FloodgateSecurityTest {
         assertTrue(FloodgateService.isVerifiedBedrockIdentity(true, true, false));
         assertTrue(FloodgateService.isVerifiedBedrockIdentity(true, false, true));
     }
+
+    @Test
+    void sjbIsDisabledWhenFloodgateIsAbsent() {
+        assertFalse(FloodgateService.isSjbAvailable(false));
+        assertTrue(FloodgateService.isSjbAvailable(true));
+    }
 }

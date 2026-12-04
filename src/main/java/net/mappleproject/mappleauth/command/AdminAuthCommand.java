@@ -220,7 +220,7 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
 
     private void handleForceLink(CommandSender sender, String javaPlayer, String bedrockXuid, String bedrockGamertag) {
         if (plugin.getBedrockSyncService() == null) {
-            ChatUI.sendError(sender, "Bedrock synchronization service is not available.");
+            ChatUI.sendError(sender, "SJB synchronization is disabled because Floodgate is not installed.");
             return;
         }
 
@@ -242,7 +242,7 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
 
     private void handleAdminUnlink(CommandSender sender, String javaPlayer) {
         if (plugin.getBedrockSyncService() == null) {
-            ChatUI.sendError(sender, "Bedrock synchronization service is not available.");
+            ChatUI.sendError(sender, "SJB synchronization is disabled because Floodgate is not installed.");
             return;
         }
 

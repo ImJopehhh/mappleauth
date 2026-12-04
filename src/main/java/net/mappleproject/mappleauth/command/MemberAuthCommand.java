@@ -166,7 +166,7 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
 
     private void handleSync(Player player, String[] args) {
         if (plugin.getBedrockSyncService() == null) {
-            ChatUI.sendError(player, "Bedrock synchronization service is not available.");
+            ChatUI.sendError(player, "Account synchronization is disabled because Floodgate is not active on this server.");
             return;
         }
 

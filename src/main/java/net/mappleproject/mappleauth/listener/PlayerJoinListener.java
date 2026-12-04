@@ -36,22 +36,20 @@ public class PlayerJoinListener implements Listener {
     public void onPreLogin(AsyncPlayerPreLoginEvent event) {
         UUID uuid = event.getUniqueId();
         String name = event.getName();
-
-        if (plugin.getBedrockSyncService() == null) return;
+        boolean sjbEnabled = plugin.getBedrockSyncService() != null;
 
         // 1. Guard against duplicate online connections under the same username
         Player existing = plugin.getServer().getPlayerExact(name);
         if (existing != null && existing.isOnline()) {
-            boolean isExistingBedrock = plugin.getBedrockSyncService() != null && 
+            boolean isExistingBedrock = sjbEnabled &&
                     (plugin.getBedrockSyncService().isActiveLinkedBedrock(existing.getUniqueId()) || plugin.getFloodgateService().isBedrockPlayer(existing.getUniqueId()));
-            boolean isIncomingBedrock = plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().hasPendingSession(uuid);
+            boolean isIncomingBedrock = sjbEnabled && plugin.getBedrockSyncService().hasPendingSession(uuid);
 
             if (isExistingBedrock && !isIncomingBedrock) {
-                // Java client is taking over from an online Bedrock player!
                 plugin.getServer().getScheduler().runTask(plugin, () -> {
                     existing.kick(miniMessage.deserialize(
                             "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
-                            "<gray>You were disconnected because your account logged in from another location (Java Edition).</gray>"
+                            "<gray>You were disconnected because your account logged in from another location.</gray>"
                     ));
                 });
                 plugin.getBedrockSyncService().removeActiveLinkedBedrock(existing.getUniqueId(), name);
@@ -63,6 +61,10 @@ public class PlayerJoinListener implements Listener {
                 plugin.getLogger().warning("[SJB Guard] Disallowed duplicate pre-login for username " + name + " (UUID: " + uuid + ")");
                 return;
             }
+        }
+
+        if (!sjbEnabled) {
+            return;
         }
 
         // 2. Guard against Java pre-login while Bedrock login is currently in progress

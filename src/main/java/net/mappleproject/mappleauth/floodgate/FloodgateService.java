@@ -17,13 +17,21 @@ public class FloodgateService {
         this.plugin = plugin;
         this.floodgateInstalled = Bukkit.getPluginManager().isPluginEnabled("floodgate");
         if (floodgateInstalled) {
-            plugin.getLogger().info("Floodgate detected! Bedrock auto-login enabled.");
+            plugin.getLogger().info("Floodgate detected! Bedrock auto-login and SJB enabled.");
         } else {
-            plugin.getLogger().info("Floodgate not found. Running in Java-only mode.");
+            plugin.getLogger().info("Floodgate not found. Running in Java-only mode (Bedrock/SJB disabled).");
         }
     }
 
     public boolean isFloodgateInstalled() {
+        return floodgateInstalled;
+    }
+
+    public boolean isSjbAvailable() {
+        return isSjbAvailable(floodgateInstalled);
+    }
+
+    public static boolean isSjbAvailable(boolean floodgateInstalled) {
         return floodgateInstalled;
     }
 
