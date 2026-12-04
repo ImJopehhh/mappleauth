@@ -1,0 +1,83 @@
+name: Feature Suggestion
+description: Suggest a new feature, improvement, or enhancement for MappleAuth
+title: "[Suggestion]: "
+labels: ["enhancement"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Have an idea to improve MappleAuth?** Explain the problem you want to solve and how you envision the feature working.
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Feature Area
+      description: Which part of MappleAuth does this suggestion apply to?
+      options:
+        - Authentication Flow (Official / Crack / Limbo)
+        - Bedrock & SJB (/sync)
+        - Security & Anti-Bot
+        - Alt Detection & Moderation
+        - UI / Dialogs / Messages
+        - Database & Performance
+        - Proxy / Compatibility (Paper, Folia, Velocity, BungeeCord)
+        - Configuration / Admin Commands
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Motivation
+      description: What limitation or pain point does this address? Why would it be useful?
+      placeholder: "e.g. Server admins currently cannot..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe clearly how you would like this feature to work (commands, config options, permissions, or UI flow).
+      placeholder: "Describe the expected behavior here..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Any workarounds or alternative plugins/approaches you've considered.
+    validations:
+      required: false
+
+  - type: dropdown
+    id: target-audience
+    attributes:
+      label: Primary Beneficiary
+      description: Who would benefit most from this feature?
+      options:
+        - All Players & Staff
+        - Server Administrators
+        - Java Players
+        - Bedrock Players
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context
+      description: Add mockups, config examples, or any other relevant notes.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-submission Checklist
+      options:
+        - label: I have searched existing issues to make sure this has not already been suggested.
+          required: true

@@ -14,7 +14,20 @@ body:
     attributes:
       label: MappleAuth Version
       description: Which version of MappleAuth are you using?
-      placeholder: "e.g. 1.0.0"
+      placeholder: "e.g. 1.1.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Server Environment
+      description: Where is MappleAuth installed?
+      options:
+        - Standalone (Paper / Purpur / Folia)
+        - Velocity
+        - BungeeCord / Waterfall
+        - Other
     validations:
       required: true
 
@@ -22,8 +35,17 @@ body:
     id: server-version
     attributes:
       label: Server Software & Version
-      description: Specify your server engine and Minecraft version (PaperMC 1.21.6 - 1.21.11).
-      placeholder: "e.g. Paper 1.21.8 (Java 21)"
+      description: Specify your server engine, version, and Java version (Paper, Purpur, or Folia 1.21.6 - 26.3+, Java 21+).
+      placeholder: "e.g. Paper 1.21.11 (Java 21)"
+    validations:
+      required: true
+
+  - type: input
+    id: dependency-versions
+    attributes:
+      label: ProtocolLib & Floodgate Versions
+      description: Specify the installed ProtocolLib version and Floodgate version (or "None" if not installed).
+      placeholder: "e.g. ProtocolLib 5.5.0-SNAPSHOT, Floodgate 2.2.5 (or None)"
     validations:
       required: true
 
@@ -98,6 +120,16 @@ body:
     id: context
     attributes:
       label: Additional Context
-      description: ProtocolLib/Floodgate versions, screenshots, or any other relevant details.
+      description: Screenshots, config snippets, or any other relevant details.
     validations:
       required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-submission Checklist
+      options:
+        - label: I am running a supported server/proxy environment (Paper, Purpur, or Folia 1.21.6+ with Java 21+, not Spigot/CraftBukkit).
+          required: true
+        - label: I have removed sensitive credentials (such as MySQL passwords or private tokens) before pasting logs or config snippets.
+          required: true
