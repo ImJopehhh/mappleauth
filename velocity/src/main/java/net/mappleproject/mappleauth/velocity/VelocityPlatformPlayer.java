@@ -1,0 +1,62 @@
+package net.mappleproject.mappleauth.velocity;
+
+import com.velocitypowered.api.proxy.Player;
+import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
+
+import java.net.InetSocketAddress;
+import java.util.UUID;
+
+public class VelocityPlatformPlayer implements PlatformPlayer {
+
+    private static final MiniMessage MM = MiniMessage.miniMessage();
+
+    private final Player player;
+
+    public VelocityPlatformPlayer(Player player) {
+        this.player = player;
+    }
+
+    public Player getHandle() {
+        return player;
+    }
+
+    @Override
+    public UUID getUniqueId() {
+        return player.getUniqueId();
+    }
+
+    @Override
+    public String getName() {
+        return player.getUsername();
+    }
+
+    @Override
+    public String getIp() {
+        InetSocketAddress addr = player.getRemoteAddress();
+        if (addr != null && addr.getAddress() != null) {
+            return addr.getAddress().getHostAddress();
+        }
+        return "127.0.0.1";
+    }
+
+    @Override
+    public boolean isOnline() {
+        return player.isActive();
+    }
+
+    @Override
+    public boolean hasPermission(String permission) {
+        return player.hasPermission(permission);
+    }
+
+    @Override
+    public void sendMiniMessage(String miniMessage) {
+        player.sendMessage(MM.deserialize(miniMessage != null ? miniMessage : ""));
+    }
+
+    @Override
+    public void kickMiniMessage(String miniMessage) {
+        player.disconnect(MM.deserialize(miniMessage != null ? miniMessage : ""));
+    }
+}

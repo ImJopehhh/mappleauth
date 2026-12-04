@@ -83,7 +83,19 @@ public class DatabaseManager {
                 File dbFile = resolveSqliteFile(plugin.getDataDirectory().toFile(), fileName);
                 plugin.getLogger().info("SQLite database file: " + dbFile.getAbsolutePath());
 
-                hikariConfig.setDriverClassName("org.sqlite.JDBC");
+                try {
+                    DatabaseDriverResolver.DriverResolution resolution =
+                            DatabaseDriverResolver.ensureSqliteDriver(plugin.getDataDirectory(), plugin.getLogger());
+                    if (resolution == DatabaseDriverResolver.DriverResolution.ON_CLASSPATH) {
+                        hikariConfig.setDriverClassName(DatabaseDriverResolver.SQLITE_DRIVER_CLASS);
+                    }
+                } catch (Exception e) {
+                    this.lockdownMode = true;
+                    this.lockdownUnconfigured = false;
+                    plugin.getLogger().log(Level.SEVERE, "[Database] FAIL: Could not prepare SQLite JDBC driver. Entering fail-closed lockdown mode.", e);
+                    return;
+                }
+
                 hikariConfig.setJdbcUrl("jdbc:sqlite:" + dbFile.getAbsolutePath());
                 hikariConfig.setMaximumPoolSize(1); // SQLite is single-writer file-based
                 hikariConfig.setConnectionTestQuery("SELECT 1");

@@ -1,5 +1,6 @@
 package net.mappleproject.mappleauth.common.bridge;
 
+import net.mappleproject.mappleauth.common.platform.PluginConfig;
 import net.mappleproject.mappleauth.model.AccountType;
 
 import java.io.ByteArrayInputStream;
@@ -40,6 +41,35 @@ public final class BridgeCodec {
         this.replayCache = Objects.requireNonNull(replayCache, "replayCache must not be null");
         this.maxClockSkewMillis = Math.max(1_000L, maxClockSkewMillis);
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
+    }
+
+    public static boolean isBridgeSecretInvalid(PluginConfig config, java.util.logging.Logger logger) {
+        if (!config.getBoolean("proxy.bridge.enabled", true)) {
+            return false;
+        }
+        String secret = config.getString("proxy.bridge.shared-secret", "");
+        if (!HmacSigner.isValidSecret(secret)) {
+            if (logger != null) {
+                logger.severe("[Bridge Security] Invalid or short proxy.bridge.shared-secret (must be >= "
+                        + BridgeConstants.MIN_SECRET_LENGTH + " chars).");
+            }
+            return true;
+        }
+        return false;
+    }
+
+    public static BridgeCodec fromConfig(PluginConfig config) {
+        if (!config.getBoolean("proxy.bridge.enabled", true)) {
+            return null;
+        }
+        String secret = config.getString("proxy.bridge.shared-secret", "");
+        if (!HmacSigner.isValidSecret(secret)) {
+            return null;
+        }
+        long maxSkewSeconds = Math.max(1L, config.getLong("proxy.bridge.max-clock-skew-seconds", 30L));
+        HmacSigner signer = new HmacSigner(secret);
+        NonceReplayCache replayCache = new NonceReplayCache(Math.max(30_000L, maxSkewSeconds * 2_000L), 20_000, System::currentTimeMillis);
+        return new BridgeCodec(signer, replayCache, maxSkewSeconds * 1_000L, System::currentTimeMillis);
     }
 
     public byte[] encodeAuthState(BridgeAuthState state) {

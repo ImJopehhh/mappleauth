@@ -1,0 +1,203 @@
+package net.mappleproject.mappleauth.velocity;
+
+import com.google.inject.Inject;
+import com.velocitypowered.api.event.Subscribe;
+import com.velocitypowered.api.event.proxy.ProxyInitializeEvent;
+import com.velocitypowered.api.event.proxy.ProxyShutdownEvent;
+import com.velocitypowered.api.plugin.Dependency;
+import com.velocitypowered.api.plugin.Plugin;
+import com.velocitypowered.api.plugin.annotation.DataDirectory;
+import com.velocitypowered.api.proxy.ProxyServer;
+import net.mappleproject.mappleauth.common.bridge.BridgeCodec;
+import net.mappleproject.mappleauth.common.platform.ConfigTemplateInstaller;
+import net.mappleproject.mappleauth.common.platform.PluginConfig;
+import net.mappleproject.mappleauth.common.platform.YamlPluginConfig;
+import net.mappleproject.mappleauth.common.proxy.ProxyBridgeMessenger;
+import net.mappleproject.mappleauth.common.proxy.ProxyCommandProcessor;
+import net.mappleproject.mappleauth.common.proxy.ProxySessionManager;
+import net.mappleproject.mappleauth.database.AltRepository;
+import net.mappleproject.mappleauth.database.AuthRepository;
+import net.mappleproject.mappleauth.database.BedrockSyncRepository;
+import net.mappleproject.mappleauth.database.DatabaseManager;
+import net.mappleproject.mappleauth.database.MojangCacheRepository;
+import net.mappleproject.mappleauth.floodgate.FloodgateService;
+import net.mappleproject.mappleauth.mojang.MojangService;
+import net.mappleproject.mappleauth.service.AltDetectionService;
+import net.mappleproject.mappleauth.service.AuthService;
+import net.mappleproject.mappleauth.service.BedrockSyncService;
+import net.mappleproject.mappleauth.util.PluginExecutors;
+import org.slf4j.Logger;
+
+import java.nio.file.Path;
+import java.util.UUID;
+
+@Plugin(
+        id = "mappleauth",
+        name = "MappleAuth",
+        version = "1.1.0",
+        description = "Modern Hybrid Authentication System for Velocity, BungeeCord, and Paper",
+        authors = {"MappleProject"},
+        dependencies = {
+                @Dependency(id = "floodgate", optional = true)
+        }
+)
+public class VelocityMappleAuth {
+
+    private final ProxyServer proxy;
+    private final Logger slf4jLogger;
+    private final Path dataDirectory;
+
+    private PluginExecutors executors;
+    private DatabaseManager databaseManager;
+    private BedrockSyncService bedrockSyncService;
+    private ProxySessionManager sessionManager;
+    private VelocityPlatformAdapter platformAdapter;
+
+    @Inject
+    public VelocityMappleAuth(ProxyServer proxy, Logger logger, @DataDirectory Path dataDirectory) {
+        this.proxy = proxy;
+        this.slf4jLogger = logger;
+        this.dataDirectory = dataDirectory;
+    }
+
+    @Subscribe
+    public void onProxyInitialize(ProxyInitializeEvent event) {
+        VelocityLoggerBridge julLogger = new VelocityLoggerBridge(slf4jLogger);
+
+        boolean generatedSecret = false;
+        try {
+            generatedSecret = ConfigTemplateInstaller.installIfMissing(
+                    dataDirectory,
+                    ConfigTemplateInstaller.EnvironmentProfile.PROXY,
+                    getClass().getClassLoader()
+            );
+        } catch (Exception e) {
+            julLogger.severe("[Config] Failed to install default proxy config.yml: " + e.getMessage());
+        }
+
+        PluginConfig config = new YamlPluginConfig(dataDirectory.resolve("config.yml"));
+        if (generatedSecret) {
+            String secret = config.getString("proxy.bridge.shared-secret", "");
+            julLogger.info("========================================================");
+            julLogger.info("  Generated a new proxy.bridge.shared-secret in config.yml");
+            julLogger.info("  Copy this exact secret to your Auth/Lobby Paper config.yml:");
+            julLogger.info("  " + secret);
+            julLogger.info("========================================================");
+        }
+
+        int configuredBcrypt = config.getInt("settings.performance.bcrypt-threads", 0);
+        this.executors = new PluginExecutors(true, configuredBcrypt);
+
+        this.platformAdapter = new VelocityPlatformAdapter(
+                this, proxy, dataDirectory, julLogger, config, executors
+        );
+
+        this.databaseManager = new DatabaseManager(platformAdapter);
+        this.databaseManager.initialize();
+
+        boolean bridgeSecretInvalid = BridgeCodec.isBridgeSecretInvalid(config, julLogger);
+        boolean lockdownMode = databaseManager.isLockdownMode() || bridgeSecretInvalid;
+        if (lockdownMode) {
+            julLogger.severe("========================================================");
+            julLogger.severe("  MAPPLEAUTH RUNNING IN FAIL-CLOSED LOCKDOWN MODE");
+            julLogger.severe(databaseManager.isLockdownUnconfigured()
+                    ? "  MySQL selected, but credentials are not configured in config.yml."
+                    : (bridgeSecretInvalid
+                        ? "  proxy.bridge.enabled is true, but proxy.bridge.shared-secret is missing or < 32 chars."
+                        : "  Database initialization failed. Check database settings above."));
+            julLogger.severe("  All incoming connections will be rejected until resolved.");
+            julLogger.severe("========================================================");
+        }
+
+        AuthRepository authRepository = new AuthRepository(platformAdapter, databaseManager);
+        MojangCacheRepository mojangCacheRepository = new MojangCacheRepository(platformAdapter, databaseManager);
+        BedrockSyncRepository bedrockSyncRepository = new BedrockSyncRepository(platformAdapter, databaseManager);
+        AltRepository altRepository = new AltRepository(platformAdapter, databaseManager);
+
+        MojangService mojangService = new MojangService(platformAdapter, mojangCacheRepository);
+        FloodgateService floodgateService = new FloodgateService(platformAdapter);
+        this.bedrockSyncService = floodgateService.isFloodgateInstalled()
+                ? new BedrockSyncService(platformAdapter, bedrockSyncRepository, authRepository, floodgateService)
+                : null;
+        AltDetectionService altDetectionService = new AltDetectionService(platformAdapter, altRepository, bedrockSyncService);
+
+        BridgeCodec bridgeCodec = BridgeCodec.fromConfig(config);
+        ProxyBridgeMessenger messenger = new ProxyBridgeMessenger() {
+            @Override
+            public void sendToCurrentBackend(UUID playerUuid, byte[] signedPayload) {
+                proxy.getPlayer(playerUuid)
+                        .flatMap(com.velocitypowered.api.proxy.Player::getCurrentServer)
+                        .ifPresent(conn -> conn.sendPluginMessage(VelocityServerGuard.BRIDGE_CHANNEL, signedPayload));
+            }
+
+            @Override
+            public void connectPlayer(UUID playerUuid, String serverName) {
+                proxy.getPlayer(playerUuid).ifPresent(player -> proxy.getServer(serverName).ifPresent(target -> {
+                    boolean alreadyThere = player.getCurrentServer()
+                            .map(c -> c.getServerInfo().getName().equalsIgnoreCase(serverName))
+                            .orElse(false);
+                    if (!alreadyThere) {
+                        player.createConnectionRequest(target).fireAndForget();
+                    }
+                }));
+            }
+
+            @Override
+            public void disconnectPlayer(UUID playerUuid, String miniMessageReason) {
+                platformAdapter.getPlayer(playerUuid).ifPresent(p -> p.kickMiniMessage(miniMessageReason));
+            }
+        };
+
+        this.sessionManager = new ProxySessionManager(
+                platformAdapter,
+                authRepository,
+                mojangService,
+                floodgateService,
+                bedrockSyncService,
+                altDetectionService,
+                bridgeCodec,
+                messenger,
+                lockdownMode
+        );
+        AuthService authService = new AuthService(platformAdapter, authRepository, sessionManager);
+
+        ProxyCommandProcessor commandProcessor = new ProxyCommandProcessor(
+                platformAdapter,
+                authRepository,
+                altRepository,
+                authService,
+                floodgateService,
+                bedrockSyncService,
+                altDetectionService,
+                sessionManager,
+                () -> {
+                    boolean invalidSecret = BridgeCodec.isBridgeSecretInvalid(config, julLogger);
+                    sessionManager.updateBridgeCodec(BridgeCodec.fromConfig(config));
+                    sessionManager.setLockdownMode(databaseManager.isLockdownMode() || invalidSecret);
+                }
+        );
+
+        proxy.getChannelRegistrar().register(VelocityServerGuard.BRIDGE_CHANNEL);
+        proxy.getEventManager().register(this, new VelocityPreLoginListener(platformAdapter, sessionManager, floodgateService));
+        proxy.getEventManager().register(this, new VelocityServerGuard(platformAdapter, proxy, sessionManager));
+        VelocityCommands.registerAll(this, platformAdapter, commandProcessor);
+
+        julLogger.info("MappleAuth Proxy v1.1.0 initialized (Velocity, Floodgate=" + floodgateService.isFloodgateInstalled() + ", Bridge=" + sessionManager.isBridgeEnabled() + ")");
+    }
+
+    @Subscribe
+    public void onProxyShutdown(ProxyShutdownEvent event) {
+        if (sessionManager != null) {
+            sessionManager.shutdown();
+        }
+        if (bedrockSyncService != null) {
+            bedrockSyncService.unregisterFloodgateHook();
+        }
+        if (databaseManager != null) {
+            databaseManager.close();
+        }
+        if (executors != null) {
+            executors.shutdown();
+        }
+    }
+}

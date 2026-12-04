@@ -1,0 +1,849 @@
+package net.mappleproject.mappleauth.common.proxy;
+
+import net.mappleproject.mappleauth.common.bridge.BridgeAuthState;
+import net.mappleproject.mappleauth.common.bridge.BridgeCodec;
+import net.mappleproject.mappleauth.common.bridge.BridgeMessageType;
+import net.mappleproject.mappleauth.common.platform.AuthSessionGateway;
+import net.mappleproject.mappleauth.common.platform.CancellableTask;
+import net.mappleproject.mappleauth.common.platform.PlatformAdapter;
+import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
+import net.mappleproject.mappleauth.common.platform.PluginConfig;
+import net.mappleproject.mappleauth.database.AuthRepository;
+import net.mappleproject.mappleauth.database.BedrockSyncRepository.BedrockLink;
+import net.mappleproject.mappleauth.floodgate.FloodgateService;
+import net.mappleproject.mappleauth.model.AccountType;
+import net.mappleproject.mappleauth.model.AuthPlayer;
+import net.mappleproject.mappleauth.mojang.MojangService;
+import net.mappleproject.mappleauth.protocol.PreLoginRateLimiter;
+import net.mappleproject.mappleauth.service.AltDetectionService;
+import net.mappleproject.mappleauth.service.BedrockSyncService;
+import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.PluginExecutors;
+
+import java.sql.Timestamp;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.logging.Level;
+
+/**
+ * Coordinates PreLogin, Login, PostLogin, ServerConnect/Kick guards, failed attempt lockouts,
+ * and signed Proxy <-> Paper bridge messaging identically on Velocity and BungeeCord.
+ */
+public class ProxySessionManager implements AuthSessionGateway {
+
+    private static final int MAX_PENDING = 10_000;
+    private static final long PENDING_TTL_MILLIS = 120_000L;
+    private static final long LOGIN_LOCK_TTL_MILLIS = 5_000L;
+    private static final long IP_LOCKOUT_MILLIS = 5 * 60_000L;
+    private static final String DEFAULT_THROTTLED_MESSAGE =
+            "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+            "<yellow>Connection throttled.</yellow><newline>" +
+            "<gray>Please wait a few moments before reconnecting.</gray>";
+
+    public enum PreLoginAction {
+        ALLOW_ONLINE_MODE,
+        ALLOW_OFFLINE_MODE,
+        DENY
+    }
+
+    public record PreLoginDecision(
+            PreLoginAction action,
+            AccountType accountType,
+            boolean flaggedOfficial,
+            String denyReason
+    ) {
+        public static PreLoginDecision allowOnline() {
+            return new PreLoginDecision(PreLoginAction.ALLOW_ONLINE_MODE, AccountType.OFFICIAL, false, null);
+        }
+
+        public static PreLoginDecision allowOffline(AccountType accountType, boolean flaggedOfficial) {
+            return new PreLoginDecision(PreLoginAction.ALLOW_OFFLINE_MODE, accountType, flaggedOfficial, null);
+        }
+
+        public static PreLoginDecision deny(String reason) {
+            return new PreLoginDecision(PreLoginAction.DENY, AccountType.CRACK, false, reason);
+        }
+    }
+
+    public record LoginOutcome(boolean allowed, String denyReason, ProxyAuthSession session) {
+        public static LoginOutcome allow(ProxyAuthSession session) {
+            return new LoginOutcome(true, null, session);
+        }
+
+        public static LoginOutcome deny(String reason) {
+            return new LoginOutcome(false, reason, null);
+        }
+    }
+
+    private record PendingPreLogin(
+            AccountType accountType,
+            boolean flaggedOfficial,
+            boolean bedrock,
+            String bedrockXuid,
+            String bedrockGamertag,
+            long createdAtMillis
+    ) {
+        boolean isExpired(long now) {
+            return (now - createdAtMillis) > PENDING_TTL_MILLIS;
+        }
+    }
+
+    private final PlatformAdapter plugin;
+    private final AuthRepository authRepository;
+    private final MojangService mojangService;
+    private final FloodgateService floodgateService;
+    private final BedrockSyncService bedrockSyncService;
+    private final AltDetectionService altDetectionService;
+    private final ProxyBridgeMessenger messenger;
+
+    private final Map<String, PendingPreLogin> pendingPreLogins = new ConcurrentHashMap<>();
+    private final Map<String, Long> activeLoginLocks = new ConcurrentHashMap<>();
+    private final Map<UUID, ProxyAuthSession> sessions = new ConcurrentHashMap<>();
+    private final Map<String, Long> ipLockouts = new ConcurrentHashMap<>();
+
+    private volatile PreLoginRateLimiter rateLimiter;
+    private volatile List<String> authServers = List.of("auth", "lobby");
+    private volatile String autoSendServer = "";
+    private volatile BridgeCodec bridgeCodec;
+    private volatile boolean lockdownMode;
+    private final CancellableTask cleanupTask;
+
+    public ProxySessionManager(
+            PlatformAdapter plugin,
+            AuthRepository authRepository,
+            MojangService mojangService,
+            FloodgateService floodgateService,
+            BedrockSyncService bedrockSyncService,
+            AltDetectionService altDetectionService,
+            BridgeCodec bridgeCodec,
+            ProxyBridgeMessenger messenger,
+            boolean lockdownMode
+    ) {
+        this.plugin = plugin;
+        this.authRepository = authRepository;
+        this.mojangService = mojangService;
+        this.floodgateService = floodgateService;
+        this.bedrockSyncService = bedrockSyncService;
+        this.altDetectionService = altDetectionService;
+        this.bridgeCodec = bridgeCodec;
+        this.messenger = messenger;
+        this.lockdownMode = lockdownMode;
+
+        reload();
+
+        this.cleanupTask = plugin.runAsyncTimer(() -> {
+            long now = System.currentTimeMillis();
+            pendingPreLogins.entrySet().removeIf(e -> e.getValue().isExpired(now));
+            activeLoginLocks.entrySet().removeIf(e -> (now - e.getValue()) > LOGIN_LOCK_TTL_MILLIS);
+            ipLockouts.entrySet().removeIf(e -> now > e.getValue());
+        }, 60L, 60L);
+    }
+
+    public void reload() {
+        PluginConfig cfg = plugin.getConfig();
+        boolean rateLimitEnabled = cfg.getBoolean("settings.security.rate-limit.enabled", true);
+        if (rateLimitEnabled) {
+            int maxPerIp = cfg.getInt("settings.security.rate-limit.max-per-ip-per-window", 8);
+            long windowSeconds = cfg.getLong("settings.security.rate-limit.per-ip-window-seconds", 10L);
+            int maxGlobal = cfg.getInt("settings.security.rate-limit.max-global-per-second", 120);
+            this.rateLimiter = new PreLoginRateLimiter(maxPerIp, windowSeconds * 1000L, maxGlobal, 1000L);
+        } else {
+            this.rateLimiter = null;
+        }
+        List<String> configuredAuth = ProxyRoutingPolicy.normalizeServers(cfg.getStringList("proxy.routing.auth-servers"));
+        this.authServers = configuredAuth.isEmpty() ? List.of("auth", "lobby") : configuredAuth;
+        this.autoSendServer = cfg.getString("proxy.routing.auto-send-server", "").trim();
+    }
+
+    public void updateBridgeCodec(BridgeCodec bridgeCodec) {
+        this.bridgeCodec = bridgeCodec;
+    }
+
+    public void setLockdownMode(boolean lockdownMode) {
+        this.lockdownMode = lockdownMode;
+    }
+
+    public boolean isLockdownMode() {
+        return lockdownMode;
+    }
+
+    public boolean isBridgeEnabled() {
+        return plugin.getConfig().getBoolean("proxy.bridge.enabled", true) && bridgeCodec != null;
+    }
+
+    public List<String> getAuthServers() {
+        return authServers;
+    }
+
+    public String getAutoSendServer() {
+        return autoSendServer;
+    }
+
+    public void shutdown() {
+        CancellableTask.cancelQuietly(cleanupTask);
+        for (ProxyAuthSession session : sessions.values()) {
+            session.cancelTasks();
+        }
+        sessions.clear();
+        pendingPreLogins.clear();
+        activeLoginLocks.clear();
+    }
+
+    public Optional<ProxyAuthSession> getSession(UUID uuid) {
+        return uuid != null ? Optional.ofNullable(sessions.get(uuid)) : Optional.empty();
+    }
+
+    @Override
+    public boolean isUnauthenticated(UUID uuid) {
+        if (lockdownMode || uuid == null) {
+            return true;
+        }
+        ProxyAuthSession session = sessions.get(uuid);
+        return session == null || !session.isAuthenticated();
+    }
+
+    @Override
+    public boolean isIpLocked(String ip) {
+        if (ip == null) {
+            return false;
+        }
+        Long until = ipLockouts.get(ip);
+        if (until == null) {
+            return false;
+        }
+        if (System.currentTimeMillis() > until) {
+            ipLockouts.remove(ip);
+            return false;
+        }
+        return true;
+    }
+
+    @Override
+    public long getRemainingLockoutSeconds(String ip) {
+        Long until = ipLockouts.get(ip);
+        if (until == null) {
+            return 0;
+        }
+        return Math.max(0L, (until - System.currentTimeMillis()) / 1000L);
+    }
+
+    @Override
+    public int recordFailedAttempt(PlatformPlayer player, String ip) {
+        UUID uuid = player.getUniqueId();
+        ProxyAuthSession session = sessions.get(uuid);
+        int attempts = session != null ? session.incrementFailedAttempts() : 1;
+        int maxAttempts = plugin.getConfig().getInt("settings.cracked.max-failed-attempts", 5);
+        if (attempts >= maxAttempts) {
+            if (ip != null) {
+                ipLockouts.put(ip, System.currentTimeMillis() + IP_LOCKOUT_MILLIS);
+            }
+            String reason = "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                    "<red>Too many incorrect password attempts (" + attempts + "/" + maxAttempts + ").</red><newline>" +
+                    "<gray>Your IP address is suspended for 5 minutes.</gray>";
+            if (isBridgeEnabled()) {
+                dispatchHandoffKick(uuid, reason);
+            }
+            messenger.disconnectPlayer(uuid, reason);
+        }
+        return attempts;
+    }
+
+    @Override
+    public void onAuthSuccess(PlatformPlayer player, String ip, boolean registration) {
+        UUID uuid = player.getUniqueId();
+        ProxyAuthSession session = sessions.get(uuid);
+        if (session != null) {
+            session.setAuthenticated(true);
+            session.setRegistered(true);
+            session.resetFailedAttempts();
+            session.cancelTasks();
+        }
+        if (altDetectionService != null) {
+            altDetectionService.trackJoin(player, ip);
+        }
+
+        if (isBridgeEnabled()) {
+            byte[] payload = bridgeCodec.encodeDetail(
+                    BridgeMessageType.AUTH_UNLOCK,
+                    uuid,
+                    registration ? "REGISTER" : "LOGIN"
+            );
+            messenger.sendToCurrentBackend(uuid, payload);
+        } else {
+            ChatUI.sendSuccess(player, registration
+                    ? "Registration successful! Welcome to MappleAuth."
+                    : "Login successful! Enjoy the game.");
+            ChatUI.sendInfo(player, "Auto-login session is now active.");
+        }
+
+        if (autoSendServer != null && !autoSendServer.isBlank()) {
+            messenger.connectPlayer(uuid, autoSendServer);
+        }
+    }
+
+    @Override
+    public void onLogout(PlatformPlayer player) {
+        UUID uuid = player.getUniqueId();
+        ProxyAuthSession session = sessions.remove(uuid);
+        if (session != null) {
+            session.cancelTasks();
+        }
+        String kickMsg = plugin.getConfig().getString("messages.logout-kick",
+                "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                "<green>You have successfully logged out from the server.</green><newline>" +
+                "<gray>Your auto-login session has been terminated.<newline>" +
+                "<white>Please reconnect to log in again.</white>");
+        if (isBridgeEnabled()) {
+            dispatchHandoffKick(uuid, kickMsg);
+        }
+        messenger.disconnectPlayer(uuid, kickMsg);
+    }
+
+    @Override
+    public void onPasswordChanged(PlatformPlayer player) {
+        // Confirmation already dispatched by AuthService.
+    }
+
+    public void forceUnauthenticate(PlatformPlayer player) {
+        UUID uuid = player.getUniqueId();
+        ProxyAuthSession old = sessions.get(uuid);
+        String ip = player.getIp();
+        ProxyAuthSession updated = new ProxyAuthSession(
+                uuid,
+                player.getName(),
+                ip,
+                AccountType.CRACK,
+                false,
+                false,
+                old != null && old.isFlaggedOfficial(),
+                old != null && old.isSjbLinked(),
+                old != null ? old.getLinkedJavaName() : null,
+                old != null ? old.getBedrockGamertag() : null
+        );
+        if (old != null) {
+            old.cancelTasks();
+        }
+        sessions.put(uuid, updated);
+        scheduleLimboTimers(player, updated);
+        sendAuthStateToBackend(updated);
+        ChatUI.sendWarning(player, "Your account has been unregistered by an administrator.");
+    }
+
+    /**
+     * Pure PreLogin evaluation shared by Velocity and BungeeCord adapters.
+     */
+    public static PreLoginDecision evaluateJavaPreLoginDecision(
+            String username,
+            UUID clientUuid,
+            boolean lockedOfficial,
+            MojangService.MojangLookupResult lookupResult,
+            boolean allowCrackedOnOfficial,
+            String officialSpoofMsg,
+            String throttledMsg
+    ) {
+        String safeUser = username != null ? username : "";
+        String renderedSpoof = officialSpoofMsg.replace("{player}", safeUser);
+
+        if (lockedOfficial) {
+            if (clientUuid != null && clientUuid.version() != 4) {
+                return PreLoginDecision.deny(renderedSpoof);
+            }
+            return PreLoginDecision.allowOnline();
+        }
+
+        return switch (lookupResult.status()) {
+            case OFFICIAL -> {
+                UUID mojangUuid = lookupResult.uuid();
+                boolean isClientClaimingOnline = clientUuid != null
+                        && ((mojangUuid != null && clientUuid.equals(mojangUuid)) || clientUuid.version() == 4);
+                if (isClientClaimingOnline) {
+                    yield PreLoginDecision.allowOnline();
+                } else if (allowCrackedOnOfficial) {
+                    yield PreLoginDecision.allowOffline(AccountType.CRACK, true);
+                } else {
+                    yield PreLoginDecision.deny(renderedSpoof);
+                }
+            }
+            case UNAVAILABLE -> {
+                boolean isClientClaimingOnline = clientUuid != null && clientUuid.version() == 4;
+                if (isClientClaimingOnline) {
+                    yield PreLoginDecision.allowOnline();
+                } else if (allowCrackedOnOfficial) {
+                    yield PreLoginDecision.allowOffline(AccountType.CRACK, false);
+                } else {
+                    yield PreLoginDecision.deny(throttledMsg);
+                }
+            }
+            case NOT_FOUND -> PreLoginDecision.allowOffline(AccountType.CRACK, false);
+        };
+    }
+
+    public CompletableFuture<PreLoginDecision> resolvePreLogin(
+            String username,
+            UUID clientUuid,
+            String ip,
+            boolean isFloodgateApi,
+            String bedrockXuid,
+            String bedrockGamertag
+    ) {
+        if (lockdownMode) {
+            return CompletableFuture.completedFuture(PreLoginDecision.deny(getServiceUnavailableMessage()));
+        }
+
+        boolean isExempt = altDetectionService != null && altDetectionService.isExemptCached(clientUuid, username, ip);
+        if (!isExempt && rateLimiter != null && !rateLimiter.allow(ip)) {
+            return CompletableFuture.completedFuture(PreLoginDecision.deny(getThrottledMessage()));
+        }
+
+        boolean floodgateEnabled = floodgateService.isFloodgateInstalled();
+        boolean isBedrockPrefix = floodgateService.isBedrockUsername(username);
+        boolean isPendingSjb = bedrockSyncService != null && (
+                (clientUuid != null && bedrockSyncService.hasPendingSession(clientUuid))
+                        || bedrockSyncService.isPendingBedrockLogin(clientUuid, username)
+        );
+        boolean isBedrock = isFloodgateApi || (floodgateEnabled && (isBedrockPrefix || isPendingSjb));
+
+        String lockKey = buildLockKey(ip, username);
+        if (isBedrock) {
+            putPendingPreLogin(lockKey, new PendingPreLogin(AccountType.BEDROCK, false, true, bedrockXuid, bedrockGamertag, System.currentTimeMillis()));
+            return CompletableFuture.completedFuture(PreLoginDecision.allowOffline(AccountType.BEDROCK, false));
+        }
+
+        if (bedrockSyncService != null && bedrockSyncService.isBedrockLoginInProgress(username)) {
+            return CompletableFuture.completedFuture(PreLoginDecision.deny(
+                    "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                    "<yellow>Your account is currently logging in from Bedrock Edition.</yellow><newline>" +
+                    "<gray>Please wait a few moments for the Bedrock session to finish connecting.</gray>"
+            ));
+        }
+
+        Optional<PlatformPlayer> existingOnline = plugin.getPlayer(username);
+        if (existingOnline.isPresent() && existingOnline.get().isOnline()) {
+            UUID existingUuid = existingOnline.get().getUniqueId();
+            boolean existingBedrock = bedrockSyncService != null
+                    && (bedrockSyncService.isActiveLinkedBedrock(existingUuid) || floodgateService.isBedrockPlayer(existingUuid));
+            if (!existingBedrock) {
+                return CompletableFuture.completedFuture(PreLoginDecision.deny(
+                        "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                        "<red>An account with this username is already connected to the server.</red>"
+                ));
+            }
+        }
+
+        long now = System.currentTimeMillis();
+        if (!tryAcquireLoginLock(lockKey, now)) {
+            return CompletableFuture.completedFuture(PreLoginDecision.deny(
+                    "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                    "<yellow>A login attempt for this account is already in progress.</yellow><newline>" +
+                    "<gray>Please wait a few seconds before trying again.</gray>"
+            ));
+        }
+
+        return authRepository.findByUsername(username).thenComposeAsync(optDb -> {
+            boolean lockedOfficial = optDb.isPresent()
+                    && (optDb.get().isOfficialLocked() || optDb.get().getAccountType() == AccountType.OFFICIAL);
+            String spoofMsg = getOfficialSpoofKickMessage();
+            String throttledMsg = getThrottledMessage();
+            boolean allowCracked = plugin.getConfig().getBoolean("settings.allow-cracked-on-official-name",
+                    plugin.getConfig().getBoolean("settings.allow-cracked-on-premium-name", true));
+
+            if (lockedOfficial) {
+                PreLoginDecision decision = evaluateJavaPreLoginDecision(
+                        username, clientUuid, true, MojangService.MojangLookupResult.unavailable(),
+                        allowCracked, spoofMsg, throttledMsg
+                );
+                finalizePreLoginDecision(lockKey, decision);
+                return CompletableFuture.completedFuture(decision);
+            }
+
+            return mojangService.lookupOfficialProfile(username).thenApply(lookupResult -> {
+                PreLoginDecision decision = evaluateJavaPreLoginDecision(
+                        username, clientUuid, false, lookupResult,
+                        allowCracked, spoofMsg, throttledMsg
+                );
+                finalizePreLoginDecision(lockKey, decision);
+                return decision;
+            });
+        }, PluginExecutors.safeDbExecutor(plugin)).exceptionally(ex -> {
+            releaseLoginLock(lockKey);
+            plugin.getLogger().log(Level.SEVERE, "Error during proxy PreLogin for " + username, ex);
+            return PreLoginDecision.deny(getThrottledMessage());
+        });
+    }
+
+    private void finalizePreLoginDecision(String lockKey, PreLoginDecision decision) {
+        if (decision.action() == PreLoginAction.DENY) {
+            releaseLoginLock(lockKey);
+            return;
+        }
+        putPendingPreLogin(lockKey, new PendingPreLogin(
+                decision.accountType(),
+                decision.flaggedOfficial(),
+                false,
+                null,
+                null,
+                System.currentTimeMillis()
+        ));
+    }
+
+    /**
+     * Runs on LoginEvent (Velocity/Bungee) after encryption/UUID assignment and before PostLogin/ServerConnect.
+     */
+    public CompletableFuture<LoginOutcome> prepareSessionOnLogin(
+            UUID uuid,
+            String username,
+            String ip,
+            boolean onlineMode,
+            boolean isFloodgatePlayer,
+            boolean isFloodgateId
+    ) {
+        if (lockdownMode) {
+            return CompletableFuture.completedFuture(LoginOutcome.deny(getServiceUnavailableMessage()));
+        }
+
+        String lockKey = buildLockKey(ip, username);
+        releaseLoginLock(lockKey);
+        PendingPreLogin pending = pendingPreLogins.remove(lockKey);
+
+        boolean floodgateEnabled = floodgateService.isFloodgateInstalled();
+        boolean hasPendingSjb = floodgateEnabled && bedrockSyncService != null && bedrockSyncService.hasPendingSession(uuid);
+        boolean isActualBedrock = FloodgateService.isVerifiedBedrockIdentity(floodgateEnabled, isFloodgatePlayer, isFloodgateId)
+                || (hasPendingSjb && isFloodgatePlayer);
+
+        // Session takeover / collision check (only after online-mode encryption has completed if Official)
+        Optional<PlatformPlayer> existingOpt = plugin.getPlayer(username);
+        if (existingOpt.isPresent() && existingOpt.get().isOnline()) {
+            PlatformPlayer existing = existingOpt.get();
+            boolean isExistingBedrock = bedrockSyncService != null
+                    && (bedrockSyncService.isActiveLinkedBedrock(existing.getUniqueId()) || floodgateService.isBedrockPlayer(existing.getUniqueId()));
+            if (isExistingBedrock && !isActualBedrock) {
+                existing.kickMiniMessage(
+                        "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                        "<gray>You were disconnected because your account logged in from another location.</gray>"
+                );
+                if (bedrockSyncService != null) {
+                    bedrockSyncService.removeActiveLinkedBedrock(existing.getUniqueId(), username);
+                }
+                plugin.getLogger().info("[SJB Guard] Java player " + username + " initiated session takeover. Disconnecting in-game Bedrock player.");
+            } else if (!isActualBedrock) {
+                return CompletableFuture.completedFuture(LoginOutcome.deny(
+                        "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                        "<red>An account with this username is already connected to the server.</red>"
+                ));
+            }
+        }
+
+        if (bedrockSyncService != null && bedrockSyncService.isBedrockLoginInProgress(username) && !hasPendingSjb) {
+            return CompletableFuture.completedFuture(LoginOutcome.deny(
+                    "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                    "<yellow>Your account is currently logging in from Bedrock Edition.</yellow><newline>" +
+                    "<gray>Please wait a few moments for the Bedrock session to finish connecting.</gray>"
+            ));
+        }
+
+        // Checkpoint 2 & 4 for linked Bedrock connections
+        Optional<BedrockLink> optLink = bedrockSyncService != null ? bedrockSyncService.getCachedLinkByJavaUuid(uuid) : Optional.empty();
+        if (isActualBedrock && (hasPendingSjb || optLink.isPresent())) {
+            if (hasPendingSjb && !bedrockSyncService.validatePendingHandshake(uuid, username)) {
+                bedrockSyncService.cancelPendingHandshake(uuid);
+                return CompletableFuture.completedFuture(LoginOutcome.deny(
+                        "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                        "<red>Fatal Security Error: Linked identity verification failed during login!</red>"
+                ));
+            }
+            if (optLink.isEmpty() || !isFloodgatePlayer) {
+                if (bedrockSyncService != null) bedrockSyncService.cancelPendingHandshake(uuid);
+                return CompletableFuture.completedFuture(LoginOutcome.deny(
+                        "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                        "<red>Fatal Security Error: SJB link or Floodgate identity mismatch!</red>"
+                ));
+            }
+            BedrockLink link = optLink.get();
+            if (!uuid.equals(link.javaUuid()) || !username.equalsIgnoreCase(link.javaUsername())) {
+                bedrockSyncService.cancelPendingHandshake(uuid);
+                return CompletableFuture.completedFuture(LoginOutcome.deny(
+                        "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                        "<red>Fatal Security Error: Player UUID or username does not match linked Java identity!</red>"
+                ));
+            }
+
+            bedrockSyncService.markActiveLinkedBedrock(uuid, username);
+            return authRepository.findByUuid(link.javaUuid()).thenApply(optJava -> {
+                boolean isOfficial = optJava.isPresent() && optJava.get().getAccountType() == AccountType.OFFICIAL;
+                boolean isRegistered = optJava.isPresent() && optJava.get().isRegistered();
+                boolean hasActiveSession = optJava.isPresent() && optJava.get().isSessionActive(ip);
+                boolean authenticated = isOfficial || hasActiveSession;
+                AccountType accountType = isOfficial ? AccountType.OFFICIAL : AccountType.CRACK;
+
+                ProxyAuthSession session = new ProxyAuthSession(
+                        uuid, username, ip, accountType, authenticated, isRegistered,
+                        false, true, link.javaUsername(), link.bedrockName()
+                );
+                sessions.put(uuid, session);
+                return LoginOutcome.allow(session);
+            });
+        }
+
+        if (isActualBedrock) {
+            String xuid = pending != null && pending.bedrockXuid() != null ? pending.bedrockXuid() : floodgateService.getBedrockXuid(uuid);
+            Timestamp now = new Timestamp(System.currentTimeMillis());
+            AuthPlayer bedrockPlayer = new AuthPlayer(uuid, username, AccountType.BEDROCK, null, false, xuid, null, now, now, ip);
+            authRepository.saveOrUpdate(bedrockPlayer);
+
+            ProxyAuthSession session = new ProxyAuthSession(
+                    uuid, username, ip, AccountType.BEDROCK, true, false, false, false, null, username
+            );
+            sessions.put(uuid, session);
+            return CompletableFuture.completedFuture(LoginOutcome.allow(session));
+        }
+
+        if (bedrockSyncService != null) {
+            bedrockSyncService.removeActiveLinkedBedrock(uuid);
+        }
+
+        boolean isOfficial = onlineMode
+                || (pending != null && pending.accountType() == AccountType.OFFICIAL)
+                || uuid.version() == 4;
+        if (isOfficial) {
+            Timestamp now = new Timestamp(System.currentTimeMillis());
+            AuthPlayer officialPlayer = new AuthPlayer(uuid, username, AccountType.OFFICIAL, null, true, null, null, now, now, ip);
+            authRepository.saveOrUpdate(officialPlayer);
+
+            ProxyAuthSession session = new ProxyAuthSession(
+                    uuid, username, ip, AccountType.OFFICIAL, true, true, false, false, null, null
+            );
+            sessions.put(uuid, session);
+            return CompletableFuture.completedFuture(LoginOutcome.allow(session));
+        }
+
+        boolean flaggedOfficial = pending != null && pending.flaggedOfficial();
+        return authRepository.findByUuid(uuid).thenApply(optDb -> {
+            boolean isRegistered = optDb.isPresent() && optDb.get().isRegistered();
+            boolean hasActiveSession = optDb.isPresent() && optDb.get().isSessionActive(ip);
+            ProxyAuthSession session = new ProxyAuthSession(
+                    uuid, username, ip, AccountType.CRACK, hasActiveSession, isRegistered,
+                    flaggedOfficial, false, null, null
+            );
+            sessions.put(uuid, session);
+            return LoginOutcome.allow(session);
+        });
+    }
+
+    public void activateSessionOnPostLogin(PlatformPlayer player) {
+        ProxyAuthSession session = sessions.get(player.getUniqueId());
+        if (session == null) {
+            player.kickMiniMessage(getServiceUnavailableMessage());
+            return;
+        }
+
+        if (altDetectionService != null) {
+            if (session.isAuthenticated()) {
+                altDetectionService.trackJoin(player, session.getIp());
+            } else {
+                altDetectionService.trackLimboPreAuth(player, session.getIp());
+            }
+        }
+
+        if (!session.isAuthenticated()) {
+            scheduleLimboTimers(player, session);
+            if (!isBridgeEnabled()) {
+                sendLimboPrompt(player, session.isRegistered());
+            }
+        } else if (!isBridgeEnabled()) {
+            sendStandaloneWelcomeSummary(player, session);
+        }
+    }
+
+    public void onServerPostConnect(PlatformPlayer player) {
+        ProxyAuthSession session = sessions.get(player.getUniqueId());
+        if (session == null) {
+            return;
+        }
+        sendAuthStateToBackend(session);
+    }
+
+    public void sendAuthStateToBackend(ProxyAuthSession session) {
+        if (!isBridgeEnabled() || session == null) {
+            return;
+        }
+        byte[] payload = bridgeCodec.encodeAuthState(session.toBridgeAuthState());
+        messenger.sendToCurrentBackend(session.getPlayerUuid(), payload);
+    }
+
+    public void dispatchHandoffKick(UUID playerUuid, String miniMessageReason) {
+        if (!isBridgeEnabled()) {
+            return;
+        }
+        byte[] payload = bridgeCodec.encodeDetail(BridgeMessageType.HANDOFF_KICK, playerUuid, miniMessageReason);
+        messenger.sendToCurrentBackend(playerUuid, payload);
+    }
+
+    public void handleBackendBridgeMessage(UUID carrierUuid, byte[] rawPayload) {
+        if (!isBridgeEnabled() || rawPayload == null) {
+            return;
+        }
+        try {
+            BridgeCodec.DecodedBridgeMessage decoded = bridgeCodec.decode(rawPayload);
+            if (decoded.type() == BridgeMessageType.TOS_ACCEPTED && decoded.targetUuid() != null) {
+                authRepository.setTosAccepted(decoded.targetUuid(), true);
+                plugin.debug("Bridge", "Recorded TOS_ACCEPTED via signed bridge for " + decoded.targetUuid());
+            }
+        } catch (SecurityException se) {
+            plugin.getLogger().warning("[Bridge Security] Rejected invalid backend bridge message (carrier " + carrierUuid + "): " + se.getMessage());
+        } catch (Exception e) {
+            plugin.getLogger().log(Level.SEVERE, "[Bridge] Error decoding backend bridge message", e);
+        }
+    }
+
+    public void handleDisconnect(UUID uuid, String ip, String username) {
+        ProxyAuthSession removed = sessions.remove(uuid);
+        if (removed != null) {
+            removed.cancelTasks();
+        }
+        releaseLoginLock(buildLockKey(ip, username));
+        pendingPreLogins.remove(buildLockKey(ip, username));
+        if (altDetectionService != null) {
+            altDetectionService.trackQuit(uuid);
+        }
+        if (bedrockSyncService != null) {
+            bedrockSyncService.removeActiveLinkedBedrock(uuid, username);
+        }
+    }
+
+    private void scheduleLimboTimers(PlatformPlayer player, ProxyAuthSession session) {
+        UUID uuid = player.getUniqueId();
+        int timeoutSeconds = Math.max(10, plugin.getConfig().getInt("settings.cracked.timeout-seconds", 60));
+
+        CancellableTask reminderTask = null;
+        if (!isBridgeEnabled()) {
+            reminderTask = plugin.runAsyncTimer(() -> {
+                if (isUnauthenticated(uuid) && player.isOnline()) {
+                    if (session.isRegistered()) {
+                        ChatUI.sendWarning(player, "Please log in using: <yellow><b>/login <password></b></yellow>");
+                    } else {
+                        ChatUI.sendWarning(player, "Please register using: <yellow><b>/register <password> <confirmPassword></b></yellow>");
+                    }
+                }
+            }, 10L, 10L);
+        }
+
+        final long deadlineMillis = System.currentTimeMillis() + (timeoutSeconds * 1000L);
+        final String timeoutKickMsg = plugin.getConfig().getString("messages.timeout-kick",
+                "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                "<gray>Authentication timed out (" + timeoutSeconds + " seconds).</gray><newline>" +
+                "<white>Please reconnect and log in promptly.</white>");
+
+        CancellableTask timeoutTask = plugin.runAsyncTimer(() -> {
+            if (!isUnauthenticated(uuid) || !player.isOnline()) {
+                session.cancelTasks();
+                return;
+            }
+            if (System.currentTimeMillis() >= deadlineMillis) {
+                session.cancelTasks();
+                if (isBridgeEnabled()) {
+                    dispatchHandoffKick(uuid, timeoutKickMsg);
+                }
+                messenger.disconnectPlayer(uuid, timeoutKickMsg);
+            }
+        }, 1L, 1L);
+
+        session.setLimboTasks(timeoutTask, reminderTask);
+    }
+
+    private void sendLimboPrompt(PlatformPlayer player, boolean registered) {
+        if (registered) {
+            ChatUI.sendHeader(player, "MAPPLEAUTH", "ACCOUNT AUTHENTICATION");
+            ChatUI.sendItem(player, "Status", "<yellow>CRACK (Registered)</yellow>");
+            ChatUI.sendItem(player, "Instructions", "<white>Type <yellow><b>/login <password></b></yellow> to play.</white>");
+            ChatUI.sendFooter(player);
+        } else {
+            ChatUI.sendHeader(player, "MAPPLEAUTH", "NEW REGISTRATION");
+            ChatUI.sendItem(player, "Status", "<yellow>CRACK (New Player)</yellow>");
+            ChatUI.sendItem(player, "Instructions", "<white>Type <yellow><b>/register <password> <confirmPassword></b></yellow> to register.</white>");
+            ChatUI.sendFooter(player);
+        }
+    }
+
+    private void sendStandaloneWelcomeSummary(PlatformPlayer player, ProxyAuthSession session) {
+        if (session.isSjbLinked() && session.getLinkedJavaName() != null) {
+            ChatUI.sendHeader(player, "MAPPLEAUTH", "SYNCHRONIZED IDENTITY");
+            ChatUI.sendItem(player, "Bedrock Gamertag", "<green>" + (session.getBedrockGamertag() != null ? session.getBedrockGamertag() : player.getName()) + "</green>");
+            ChatUI.sendItem(player, "Linked Java Profile", "<yellow><b>" + session.getLinkedJavaName() + "</b></yellow>");
+            ChatUI.sendItem(player, "Java UUID", "<gray>" + player.getUniqueId() + "</gray>");
+            ChatUI.sendFooter(player);
+        } else if (session.getAccountType() == AccountType.BEDROCK) {
+            ChatUI.sendHeader(player, "MAPPLEAUTH", "AUTHENTICATION SUCCESSFUL");
+            ChatUI.sendItem(player, "Account Type", "<green><b>BEDROCK EDITION</b></green>");
+            ChatUI.sendItem(player, "Authentication", "<white>Xbox Live (Auto-Login)</white>");
+            ChatUI.sendFooter(player);
+        } else if (session.getAccountType() == AccountType.OFFICIAL) {
+            ChatUI.sendHeader(player, "MAPPLEAUTH", "OFFICIAL AUTHENTICATION");
+            ChatUI.sendItem(player, "Account Type", "<gold><b>OFFICIAL (Microsoft Account)</b></gold>");
+            ChatUI.sendItem(player, "Authentication", "<green>Verified by Mojang / Microsoft</green>");
+            ChatUI.sendFooter(player);
+        } else {
+            ChatUI.sendHeader(player, "MAPPLEAUTH", "AUTO-LOGIN SESSION");
+            ChatUI.sendItem(player, "Status", "<green>Automatic Login Successful</green>");
+            ChatUI.sendItem(player, "Security", "<gray>Type <yellow><b>/logout</b></yellow> to end your session when finished playing.</gray>");
+            ChatUI.sendFooter(player);
+        }
+    }
+
+    public String getServiceUnavailableMessage() {
+        return plugin.getConfig().getString("messages.service-unavailable",
+                "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                "<gray>The authentication service is temporarily unavailable.</gray><newline>" +
+                "<white>Please wait a moment and try reconnecting.</white>");
+    }
+
+    public String getThrottledMessage() {
+        return plugin.getConfig().getString("messages.connection-throttled", DEFAULT_THROTTLED_MESSAGE);
+    }
+
+    private String getOfficialSpoofKickMessage() {
+        return plugin.getConfig().getString("settings.official-spoof-kick-message",
+                "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                "<gray>The account <b><yellow>{player}</yellow></b> is verified as an <gold><b>Official Microsoft Account</b></gold>.</gray><newline>" +
+                "<white>Please use the official Minecraft launcher to log in.</white>");
+    }
+
+    private static String buildLockKey(String ip, String username) {
+        String cleanIp = (ip != null && !ip.isEmpty()) ? ip : "unknown";
+        String cleanUser = username != null ? username.toLowerCase(Locale.ROOT) : "";
+        return cleanIp + "|" + cleanUser;
+    }
+
+    private boolean tryAcquireLoginLock(String lockKey, long now) {
+        if (activeLoginLocks.size() >= MAX_PENDING && !activeLoginLocks.containsKey(lockKey)) {
+            activeLoginLocks.entrySet().removeIf(entry -> (now - entry.getValue()) > LOGIN_LOCK_TTL_MILLIS);
+        }
+        final boolean[] acquired = {false};
+        activeLoginLocks.compute(lockKey, (key, existingTimestamp) -> {
+            if (existingTimestamp == null || (now - existingTimestamp) > LOGIN_LOCK_TTL_MILLIS) {
+                acquired[0] = true;
+                return now;
+            }
+            return existingTimestamp;
+        });
+        return acquired[0];
+    }
+
+    private void releaseLoginLock(String lockKey) {
+        if (lockKey != null) {
+            activeLoginLocks.remove(lockKey);
+        }
+    }
+
+    private void putPendingPreLogin(String key, PendingPreLogin entry) {
+        if (pendingPreLogins.size() >= MAX_PENDING) {
+            long now = System.currentTimeMillis();
+            pendingPreLogins.entrySet().removeIf(e -> e.getValue().isExpired(now));
+        }
+        pendingPreLogins.put(key, entry);
+    }
+}

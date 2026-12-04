@@ -3,7 +3,7 @@ package net.mappleproject.mappleauth.util;
 import net.kyori.adventure.audience.Audience;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
-import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
+import net.mappleproject.mappleauth.common.platform.PlatformCommandSender;
 
 /**
  * Utilitas format teks chat resmi MappleAuth sesuai pedoman CHAT_OUTPUT_AND_DIALOG_STANDARDS.md
@@ -46,27 +46,27 @@ public final class ChatUI {
         sender.sendMessage(MM.deserialize(DIVIDER));
     }
 
-    public static void sendHeader(PlatformPlayer player, String title, String subtitle) {
-        player.sendMiniMessage("");
-        player.sendMiniMessage(DIVIDER);
-        player.sendMiniMessage(formatHeaderTitle(title, subtitle));
-        player.sendMiniMessage(DIVIDER);
+    public static void sendHeader(PlatformCommandSender sender, String title, String subtitle) {
+        sender.sendMiniMessage("");
+        sender.sendMiniMessage(DIVIDER);
+        sender.sendMiniMessage(formatHeaderTitle(title, subtitle));
+        sender.sendMiniMessage(DIVIDER);
     }
 
     public static void sendItem(Audience sender, String label, String value) {
         sender.sendMessage(MM.deserialize(formatItem(label, value)));
     }
 
-    public static void sendItem(PlatformPlayer player, String label, String value) {
-        player.sendMiniMessage(formatItem(label, value));
+    public static void sendItem(PlatformCommandSender sender, String label, String value) {
+        sender.sendMiniMessage(formatItem(label, value));
     }
 
     public static void sendRawLine(Audience sender, String line) {
         sender.sendMessage(MM.deserialize("  " + line));
     }
 
-    public static void sendRawLine(PlatformPlayer player, String line) {
-        player.sendMiniMessage("  " + line);
+    public static void sendRawLine(PlatformCommandSender sender, String line) {
+        sender.sendMiniMessage("  " + line);
     }
 
     public static void sendFooter(Audience sender) {
@@ -74,40 +74,40 @@ public final class ChatUI {
         sender.sendMessage(Component.empty());
     }
 
-    public static void sendFooter(PlatformPlayer player) {
-        player.sendMiniMessage(DIVIDER);
-        player.sendMiniMessage("");
+    public static void sendFooter(PlatformCommandSender sender) {
+        sender.sendMiniMessage(DIVIDER);
+        sender.sendMiniMessage("");
     }
 
     public static void sendSuccess(Audience sender, String message) {
         sender.sendMessage(MM.deserialize(formatSuccess(message)));
     }
 
-    public static void sendSuccess(PlatformPlayer player, String message) {
-        player.sendMiniMessage(formatSuccess(message));
+    public static void sendSuccess(PlatformCommandSender sender, String message) {
+        sender.sendMiniMessage(formatSuccess(message));
     }
 
     public static void sendError(Audience sender, String message) {
         sender.sendMessage(MM.deserialize(formatError(message)));
     }
 
-    public static void sendError(PlatformPlayer player, String message) {
-        player.sendMiniMessage(formatError(message));
+    public static void sendError(PlatformCommandSender sender, String message) {
+        sender.sendMiniMessage(formatError(message));
     }
 
     public static void sendWarning(Audience sender, String message) {
         sender.sendMessage(MM.deserialize(formatWarning(message)));
     }
 
-    public static void sendWarning(PlatformPlayer player, String message) {
-        player.sendMiniMessage(formatWarning(message));
+    public static void sendWarning(PlatformCommandSender sender, String message) {
+        sender.sendMiniMessage(formatWarning(message));
     }
 
     public static void sendInfo(Audience sender, String message) {
         sender.sendMessage(MM.deserialize(formatInfo(message)));
     }
 
-    public static void sendInfo(PlatformPlayer player, String message) {
-        player.sendMiniMessage(formatInfo(message));
+    public static void sendInfo(PlatformCommandSender sender, String message) {
+        sender.sendMiniMessage(formatInfo(message));
     }
 }
