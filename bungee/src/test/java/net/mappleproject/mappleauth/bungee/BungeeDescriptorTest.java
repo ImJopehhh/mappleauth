@@ -18,7 +18,7 @@ class BungeeDescriptorTest {
             Map<String, Object> yaml = new Yaml().load(in);
             assertEquals("MappleAuth", yaml.get("name"));
             assertEquals("net.mappleproject.mappleauth.bungee.BungeeMappleAuth", yaml.get("main"));
-            assertEquals("1.1.0", String.valueOf(yaml.get("version")));
+            assertEquals("1.1.1", String.valueOf(yaml.get("version")));
             Object soft = yaml.get("softDepends");
             assertInstanceOf(List.class, soft);
             assertTrue(((List<?>) soft).contains("floodgate"));

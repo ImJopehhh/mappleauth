@@ -163,7 +163,7 @@ public class BungeeMappleAuth extends Plugin {
         proxy.getPluginManager().registerListener(this, new BungeeServerGuard(platformAdapter, proxy, sessionManager));
         BungeeCommands.registerAll(this, platformAdapter, commandProcessor);
 
-        logger.info("MappleAuth Proxy v1.1.0 initialized (BungeeCord, Floodgate=" + floodgateService.isFloodgateInstalled() + ", Bridge=" + sessionManager.isBridgeEnabled() + ")");
+        logger.info("MappleAuth Proxy v1.1.1 initialized (BungeeCord, Floodgate=" + floodgateService.isFloodgateInstalled() + ", Bridge=" + sessionManager.isBridgeEnabled() + ")");
     }
 
     @Override

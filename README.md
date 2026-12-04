@@ -18,7 +18,7 @@
 
 ## 📖 Documentation
 
-**MappleAuth** is a high-performance hybrid authentication plugin packaged as a **Single Universal JAR** (`MappleAuth-1.1.0.jar`) for **Velocity**, **BungeeCord**, and **PaperMC / Purpur / Folia (`1.21.6 - 26.3+`)**. It unifies **Official** (Microsoft/Mojang verified), **Crack** (Offline Mode), and **Bedrock** (Xbox Live via Geyser/Floodgate) players cleanly across both single-server and multi-server proxy networks.
+**MappleAuth** is a high-performance hybrid authentication plugin packaged as a **Single Universal JAR** (`MappleAuth-1.1.1.jar`) for **Velocity**, **BungeeCord**, and **PaperMC / Purpur / Folia (`1.21.6 - 26.3+`)**. It unifies **Official** (Microsoft/Mojang verified), **Crack** (Offline Mode), and **Bedrock** (Xbox Live via Geyser/Floodgate) players cleanly across both single-server and multi-server proxy networks.
 
 > [!IMPORTANT]
 > MappleAuth strictly uses the **Official** and **Crack** classification—there is no "Premium" terminology. Official and Bedrock accounts enjoy frictionless auto-login, while Crack accounts are secured in a protected Virtual Limbo.
@@ -56,12 +56,12 @@
 | **Floodgate** | `2.2.5+` | ⚪ Optional | Installed once at Proxy (or Standalone Paper) for Bedrock/SJB |
 | **SQLite / MySQL** | Built-in / `8.x` | ✅ Required | Centralized on Proxy (or Standalone Paper); Auth backends need 0 DB |
 
-### Installation Topologies (Single Universal JAR: `MappleAuth-1.1.0.jar`)
+### Installation Topologies (Single Universal JAR: `MappleAuth-1.1.1.jar`)
 
 #### Topology A — Proxy Network (Velocity or BungeeCord + Auth/Lobby Paper) *(Recommended)*
-1. Drop `MappleAuth-1.1.0.jar` into your **Proxy** `plugins/` folder (alongside **Geyser + Floodgate** on the Proxy if supporting Bedrock — backend servers do **not** need Floodgate!).
+1. Drop `MappleAuth-1.1.1.jar` into your **Proxy** `plugins/` folder (alongside **Geyser + Floodgate** on the Proxy if supporting Bedrock — backend servers do **not** need Floodgate!).
 2. Start the Proxy once to generate `config-proxy.yml` as `plugins/MappleAuth/config.yml` along with an automatic 48-character `proxy.bridge.shared-secret` and centralized DB (SQLite works out of the box across multi-server networks!).
-3. Drop the **same** `MappleAuth-1.1.0.jar` into your **Auth/Lobby Paper** `plugins/` folder (ProtocolLib is **not** required on backend Paper). MappleAuth auto-detects Paper proxy forwarding (`paper-global.yml` / `spigot.yml`), installs the minimal `config-paper-bridge.yml` (`proxy.bridge.enabled: true`), and enters HMAC-SHA256 bridge mode for Virtual Limbo & ToS Dialogs.
+3. Drop the **same** `MappleAuth-1.1.1.jar` into your **Auth/Lobby Paper** `plugins/` folder (ProtocolLib is **not** required on backend Paper). MappleAuth auto-detects Paper proxy forwarding (`paper-global.yml` / `spigot.yml`), installs the minimal `config-paper-bridge.yml` (`proxy.bridge.enabled: true`), and enters HMAC-SHA256 bridge mode for Virtual Limbo & ToS Dialogs.
 4. Copy `proxy.bridge.shared-secret` from the Proxy's `config.yml` into your Auth/Lobby Paper `config.yml`, then configure `proxy.routing.auth-servers` (`["auth", "lobby"]`) on the Proxy. Gameplay servers (`Survival`, `Skyblock`, etc.) need **no MappleAuth plugin**.
 
 > [!TIP]
@@ -69,7 +69,7 @@
 
 #### Topology B — Standalone PaperMC / Purpur / Folia Server
 1. Place **ProtocolLib** (plus **Geyser** & **Floodgate** if supporting Bedrock) inside `plugins/`.
-2. Drop `MappleAuth-1.1.0.jar` into `plugins/`.
+2. Drop `MappleAuth-1.1.1.jar` into `plugins/`.
 3. Start the server once to generate `config-standalone.yml` as `plugins/MappleAuth/config.yml` (defaults to `SQLITE` in `plugins/MappleAuth/database.db`).
 
 ### Building from Source
@@ -86,7 +86,7 @@ mvn clean verify
 The compiled Universal shaded JAR will be located at:
 
 ```text
-target/MappleAuth-1.1.0.jar
+target/MappleAuth-1.1.1.jar
 ```
 
 > [!TIP]
