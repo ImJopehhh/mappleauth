@@ -1,24 +1,25 @@
 package net.mappleproject.mappleauth.command;
 
+import io.papermc.paper.command.brigadier.BasicCommand;
+import io.papermc.paper.command.brigadier.CommandSourceStack;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
-import org.bukkit.command.Command;
-import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
-import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
+import org.jetbrains.annotations.NotNull;
 import org.mindrot.jbcrypt.BCrypt;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
-public class AdminAuthCommand implements CommandExecutor, TabCompleter {
+public class AdminAuthCommand implements BasicCommand {
 
     private final MappleAuth plugin;
 
@@ -34,26 +35,34 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
     }
 
     @Override
-    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+    public boolean canUse(@NotNull CommandSender sender) {
+        return sender.hasPermission("mappleauth.admin.*")
+                || sender.hasPermission("mappleauth.admin.reload")
+                || sender.isOp();
+    }
+
+    @Override
+    public void execute(@NotNull CommandSourceStack source, @NotNull String[] args) {
+        CommandSender sender = source.getSender();
         if (args.length == 0) {
             if (!sender.hasPermission("mappleauth.admin.*") && !sender.isOp()) {
                 ChatUI.sendError(sender, "You do not have permission to use this administrator command!");
-                return true;
+                return;
             }
             sendAdminHelp(sender);
-            return true;
+            return;
         }
 
         String sub = args[0].toLowerCase();
         if (plugin.isDatabaseLockdown() && !sub.equals("reload")) {
             ChatUI.sendError(sender, "Authentication database is currently in lockdown. Fix config.yml and restart the server (or check console logs).");
-            return true;
+            return;
         }
         switch (sub) {
             case "reload" -> {
                 if (!hasPermission(sender, "mappleauth.admin.reload")) {
                     ChatUI.sendError(sender, "You do not have permission to reload configuration!");
-                    return true;
+                    return;
                 }
                 plugin.reloadConfig();
                 if (plugin.getAltDetectionService() != null) {
@@ -67,66 +76,66 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
             case "info", "profile" -> {
                 if (!hasPermission(sender, "mappleauth.admin.info") && !hasPermission(sender, "mappleauth.admin.profile")) {
                     ChatUI.sendError(sender, "You do not have permission to view account profile information!");
-                    return true;
+                    return;
                 }
                 if (args.length < 2) {
                     ChatUI.sendError(sender, "Usage: /mauthadmin " + sub + " <username|UUID>");
-                    return true;
+                    return;
                 }
                 handleInfo(sender, args[1]);
             }
             case "setpassword" -> {
                 if (!hasPermission(sender, "mappleauth.admin.setpassword")) {
                     ChatUI.sendError(sender, "You do not have permission to change account passwords!");
-                    return true;
+                    return;
                 }
                 if (args.length < 3) {
                     ChatUI.sendError(sender, "Usage: /mauthadmin setpassword <player> <newPassword>");
-                    return true;
+                    return;
                 }
                 handleSetPassword(sender, args[1], args[2]);
             }
             case "unregister" -> {
                 if (!hasPermission(sender, "mappleauth.admin.unregister")) {
                     ChatUI.sendError(sender, "You do not have permission to delete accounts!");
-                    return true;
+                    return;
                 }
                 if (args.length < 2) {
                     ChatUI.sendError(sender, "Usage: /mauthadmin unregister <player>");
-                    return true;
+                    return;
                 }
                 handleUnregister(sender, args[1]);
             }
             case "lock" -> {
                 if (!hasPermission(sender, "mappleauth.admin.lock")) {
                     ChatUI.sendError(sender, "You do not have permission to modify official account status!");
-                    return true;
+                    return;
                 }
                 if (args.length < 2) {
                     ChatUI.sendError(sender, "Usage: /mauthadmin lock <player>");
-                    return true;
+                    return;
                 }
                 handleLock(sender, args[1], true);
             }
             case "unlock" -> {
                 if (!hasPermission(sender, "mappleauth.admin.unlock")) {
                     ChatUI.sendError(sender, "You do not have permission to modify official account status!");
-                    return true;
+                    return;
                 }
                 if (args.length < 2) {
                     ChatUI.sendError(sender, "Usage: /mauthadmin unlock <player>");
-                    return true;
+                    return;
                 }
                 handleLock(sender, args[1], false);
             }
             case "forcelink" -> {
                 if (!hasPermission(sender, "mappleauth.admin.forcelink")) {
                     ChatUI.sendError(sender, "You do not have permission to force link Bedrock accounts!");
-                    return true;
+                    return;
                 }
                 if (args.length < 3) {
                     ChatUI.sendError(sender, "Usage: /mauthadmin forcelink <javaPlayer> <bedrockXuid> [gamertag]");
-                    return true;
+                    return;
                 }
                 String tag = args.length >= 4 ? args[3] : "Bedrock_" + args[2];
                 handleForceLink(sender, args[1], args[2], tag);
@@ -134,51 +143,49 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
             case "unlink" -> {
                 if (!hasPermission(sender, "mappleauth.admin.unlink")) {
                     ChatUI.sendError(sender, "You do not have permission to unlink accounts!");
-                    return true;
+                    return;
                 }
                 if (args.length < 2) {
                     ChatUI.sendError(sender, "Usage: /mauthadmin unlink <javaPlayer>");
-                    return true;
+                    return;
                 }
                 handleAdminUnlink(sender, args[1]);
             }
             case "alts" -> {
                 if (!hasPermission(sender, "mappleauth.admin.alts")) {
                     ChatUI.sendError(sender, "You do not have permission to inspect alt accounts!");
-                    return true;
+                    return;
                 }
                 if (args.length < 2) {
                     ChatUI.sendError(sender, "Usage: /mauthadmin alts <player|uuid>");
-                    return true;
+                    return;
                 }
                 handleAlts(sender, args[1]);
             }
             case "checkip" -> {
                 if (!hasPermission(sender, "mappleauth.admin.checkip")) {
                     ChatUI.sendError(sender, "You do not have permission to check IP addresses!");
-                    return true;
+                    return;
                 }
                 if (args.length < 2) {
                     ChatUI.sendError(sender, "Usage: /mauthadmin checkip <ipAddress>");
-                    return true;
+                    return;
                 }
                 handleCheckIp(sender, args[1]);
             }
             case "exemptalt" -> {
                 if (!hasPermission(sender, "mappleauth.admin.exemptalt")) {
                     ChatUI.sendError(sender, "You do not have permission to manage alt exemptions!");
-                    return true;
+                    return;
                 }
                 if (args.length < 2) {
                     ChatUI.sendError(sender, "Usage: /mauthadmin exemptalt <add|remove|list> [target] [reason]");
-                    return true;
+                    return;
                 }
                 handleExemptAlt(sender, args);
             }
             default -> sendAdminHelp(sender);
         }
-
-        return true;
     }
 
     private void handleInfo(CommandSender sender, String target) {
@@ -464,11 +471,12 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
     }
 
     @Override
-    public List<String> onTabComplete(CommandSender sender, Command command, String label, String[] args) {
+    public @NotNull Collection<String> suggest(@NotNull CommandSourceStack source, @NotNull String[] args) {
+        CommandSender sender = source.getSender();
         List<String> completions = new ArrayList<>();
-        if (!sender.hasPermission("mappleauth.admin.*") && !sender.isOp()) return completions;
+        if (!canUse(sender)) return completions;
 
-        if (args.length == 1) {
+        if (args.length <= 1) {
             completions.add("info");
             completions.add("profile");
             completions.add("alts");

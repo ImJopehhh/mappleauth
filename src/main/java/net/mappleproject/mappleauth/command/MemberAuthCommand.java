@@ -1,19 +1,20 @@
 package net.mappleproject.mappleauth.command;
 
+import io.papermc.paper.command.brigadier.BasicCommand;
+import io.papermc.paper.command.brigadier.CommandSourceStack;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
-import org.bukkit.command.Command;
-import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
-import org.bukkit.command.TabCompleter;
 import org.bukkit.entity.Player;
+import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
-public class MemberAuthCommand implements CommandExecutor, TabCompleter {
+public class MemberAuthCommand {
 
     private final MappleAuth plugin;
 
@@ -21,90 +22,102 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
         this.plugin = plugin;
     }
 
+    public BasicCommand forCommand(String commandName) {
+        String normalized = commandName.toLowerCase();
+        return new BasicCommand() {
+            @Override
+            public void execute(@NotNull CommandSourceStack source, @NotNull String[] args) {
+                handleExecute(source.getSender(), normalized, args);
+            }
+
+            @Override
+            public @NotNull Collection<String> suggest(@NotNull CommandSourceStack source, @NotNull String[] args) {
+                return handleSuggest(normalized, args);
+            }
+        };
+    }
+
     private boolean hasPermission(Player player, String subPerm) {
         return player.hasPermission("mappleauth.player.*") || player.hasPermission(subPerm) || player.isOp();
     }
 
-    @Override
-    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
+    private void handleExecute(CommandSender sender, String cmdName, String[] args) {
         if (!(sender instanceof Player player)) {
             sender.sendMessage("This command can only be executed by players in-game!");
-            return true;
+            return;
         }
 
         if (plugin.isDatabaseLockdown()) {
             ChatUI.sendError(player, "The authentication service is temporarily unavailable. Please contact an administrator.");
-            return true;
+            return;
         }
-
-        String cmdName = command.getName().toLowerCase();
 
         // 1. Direct Shortcuts (/login, /l)
         if (cmdName.equals("login") || cmdName.equals("l")) {
             if (!hasPermission(player, "mappleauth.player.login")) {
                 ChatUI.sendError(player, "You do not have permission to use this command!");
-                return true;
+                return;
             }
             if (args.length < 1) {
                 ChatUI.sendError(player, "Usage: /login <password>");
-                return true;
+                return;
             }
             plugin.getAuthService().login(player, args[0]);
-            return true;
+            return;
         }
 
         // 2. Direct Shortcuts (/register, /reg)
         if (cmdName.equals("register") || cmdName.equals("reg")) {
             if (!hasPermission(player, "mappleauth.player.register")) {
                 ChatUI.sendError(player, "You do not have permission to use this command!");
-                return true;
+                return;
             }
             if (args.length < 2) {
                 ChatUI.sendError(player, "Usage: /register <password> <confirmPassword>");
-                return true;
+                return;
             }
             plugin.getAuthService().register(player, args[0], args[1]);
-            return true;
+            return;
         }
 
         // 3. Direct Shortcuts (/logout)
         if (cmdName.equals("logout")) {
             if (!hasPermission(player, "mappleauth.player.logout")) {
                 ChatUI.sendError(player, "You do not have permission to use this command!");
-                return true;
+                return;
             }
             plugin.getAuthService().logout(player);
-            return true;
+            return;
         }
 
         // 4. Direct Shortcuts (/changepassword, /changepw)
         if (cmdName.equals("changepassword") || cmdName.equals("changepw")) {
             if (!hasPermission(player, "mappleauth.player.changepassword")) {
                 ChatUI.sendError(player, "You do not have permission to use this command!");
-                return true;
+                return;
             }
             if (args.length < 2) {
                 ChatUI.sendError(player, "Usage: /changepassword <oldPassword> <newPassword>");
-                return true;
+                return;
             }
             plugin.getAuthService().changePassword(player, args[0], args[1]);
-            return true;
+            return;
         }
 
         // 5. Direct Shortcuts (/sync)
         if (cmdName.equals("sync")) {
             if (!hasPermission(player, "mappleauth.player.sync")) {
                 ChatUI.sendError(player, "You do not have permission to use this command!");
-                return true;
+                return;
             }
             handleSync(player, args);
-            return true;
+            return;
         }
 
         // 6. Main Member Command: /mappleauth, /mauth
         if (args.length == 0) {
             sendMemberHelp(player);
-            return true;
+            return;
         }
 
         String sub = args[0].toLowerCase();
@@ -112,62 +125,60 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
             case "login" -> {
                 if (!hasPermission(player, "mappleauth.player.login")) {
                     ChatUI.sendError(player, "You do not have permission to use this command!");
-                    return true;
+                    return;
                 }
                 if (args.length < 2) {
                     ChatUI.sendError(player, "Usage: /mauth login <password>");
-                    return true;
+                    return;
                 }
                 plugin.getAuthService().login(player, args[1]);
             }
             case "register" -> {
                 if (!hasPermission(player, "mappleauth.player.register")) {
                     ChatUI.sendError(player, "You do not have permission to use this command!");
-                    return true;
+                    return;
                 }
                 if (args.length < 3) {
                     ChatUI.sendError(player, "Usage: /mauth register <password> <confirmPassword>");
-                    return true;
+                    return;
                 }
                 plugin.getAuthService().register(player, args[1], args[2]);
             }
             case "logout" -> {
                 if (!hasPermission(player, "mappleauth.player.logout")) {
                     ChatUI.sendError(player, "You do not have permission to use this command!");
-                    return true;
+                    return;
                 }
                 plugin.getAuthService().logout(player);
             }
             case "changepassword", "changepw" -> {
                 if (!hasPermission(player, "mappleauth.player.changepassword")) {
                     ChatUI.sendError(player, "You do not have permission to use this command!");
-                    return true;
+                    return;
                 }
                 if (args.length < 3) {
                     ChatUI.sendError(player, "Usage: /mauth changepassword <oldPassword> <newPassword>");
-                    return true;
+                    return;
                 }
                 plugin.getAuthService().changePassword(player, args[1], args[2]);
             }
             case "profile" -> {
                 if (!hasPermission(player, "mappleauth.player.profile")) {
                     ChatUI.sendError(player, "You do not have permission to use this command!");
-                    return true;
+                    return;
                 }
                 handleProfile(player);
             }
             case "sync" -> {
                 if (!hasPermission(player, "mappleauth.player.sync")) {
                     ChatUI.sendError(player, "You do not have permission to use this command!");
-                    return true;
+                    return;
                 }
                 String[] syncArgs = args.length > 1 ? java.util.Arrays.copyOfRange(args, 1, args.length) : new String[0];
                 handleSync(player, syncArgs);
             }
             default -> sendMemberHelp(player);
         }
-
-        return true;
     }
 
     private void handleSync(Player player, String[] args) {
@@ -251,13 +262,10 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
         ChatUI.sendFooter(player);
     }
 
-    @Override
-    public List<String> onTabComplete(CommandSender sender, Command command, String label, String[] args) {
+    private List<String> handleSuggest(String cmdName, String[] args) {
         List<String> completions = new ArrayList<>();
-        String cmdName = command.getName().toLowerCase();
-
         if (cmdName.equals("mappleauth") || cmdName.equals("mauth")) {
-            if (args.length == 1) {
+            if (args.length <= 1) {
                 completions.add("login");
                 completions.add("register");
                 completions.add("logout");
@@ -266,11 +274,10 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
                 completions.add("sync");
             }
         } else if (cmdName.equals("sync")) {
-            if (args.length == 1) {
+            if (args.length <= 1) {
                 completions.add("unlink");
             }
         }
-
         return completions;
     }
 }

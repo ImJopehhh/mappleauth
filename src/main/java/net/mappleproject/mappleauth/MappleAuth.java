@@ -1,6 +1,8 @@
 package net.mappleproject.mappleauth;
 
 import com.comphenix.protocol.ProtocolLibrary;
+import io.papermc.paper.command.brigadier.Commands;
+import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import net.mappleproject.mappleauth.command.AdminAuthCommand;
 import net.mappleproject.mappleauth.command.MemberAuthCommand;
 import net.mappleproject.mappleauth.compat.ServerCompatibilityChecker;
@@ -20,9 +22,9 @@ import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
-import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.util.List;
 import java.util.logging.Level;
 
 public final class MappleAuth extends JavaPlugin {
@@ -89,14 +91,7 @@ public final class MappleAuth extends JavaPlugin {
                     .start();
             getServer().getPluginManager().registerEvents(new PlayerJoinListener(this), this);
 
-            MemberAuthCommand memberHandler = new MemberAuthCommand(this);
-            registerCommand("mappleauth", memberHandler);
-            registerCommand("login", memberHandler);
-            registerCommand("register", memberHandler);
-            registerCommand("logout", memberHandler);
-            registerCommand("changepassword", memberHandler);
-            registerCommand("sync", memberHandler);
-            registerCommand("mappleauthadmin", new AdminAuthCommand(this));
+            registerLifecycleCommands();
 
             schedulePostStartupLockdownBanner();
             return;
@@ -133,18 +128,8 @@ public final class MappleAuth extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new PlayerJoinListener(this), this);
         getServer().getPluginManager().registerEvents(new AuthLimboListener(this, limboManager), this);
 
-        // 6. Registrasi Perintah Member (/mappleauth, /login, /register, /logout, /changepw, /sync)
-        MemberAuthCommand memberHandler = new MemberAuthCommand(this);
-        registerCommand("mappleauth", memberHandler);
-        registerCommand("login", memberHandler);
-        registerCommand("register", memberHandler);
-        registerCommand("logout", memberHandler);
-        registerCommand("changepassword", memberHandler);
-        registerCommand("sync", memberHandler);
-
-        // 7. Registrasi Perintah Admin (/mappleauthadmin)
-        AdminAuthCommand adminHandler = new AdminAuthCommand(this);
-        registerCommand("mappleauthadmin", adminHandler);
+        // 6. Registrasi Perintah Paper Lifecycle (BasicCommand)
+        registerLifecycleCommands();
 
         if (floodgateService.isSjbAvailable()) {
             getLogger().info("MappleAuth successfully enabled! Ready for Official, Cracked, and Bedrock players.");
@@ -153,14 +138,20 @@ public final class MappleAuth extends JavaPlugin {
         }
     }
 
-    private void registerCommand(String name, org.bukkit.command.CommandExecutor executor) {
-        PluginCommand cmd = getCommand(name);
-        if (cmd != null) {
-            cmd.setExecutor(executor);
-            if (executor instanceof org.bukkit.command.TabCompleter completer) {
-                cmd.setTabCompleter(completer);
-            }
-        }
+    private void registerLifecycleCommands() {
+        MemberAuthCommand memberHandler = new MemberAuthCommand(this);
+        AdminAuthCommand adminHandler = new AdminAuthCommand(this);
+
+        getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
+            Commands commands = event.registrar();
+            commands.register("mappleauth", "MappleAuth player authentication commands", List.of("mauth"), memberHandler.forCommand("mappleauth"));
+            commands.register("login", "Log in to your MappleAuth account", List.of("l"), memberHandler.forCommand("login"));
+            commands.register("register", "Register a new MappleAuth account", List.of("reg"), memberHandler.forCommand("register"));
+            commands.register("logout", "Log out and terminate active auto-login session", List.of(), memberHandler.forCommand("logout"));
+            commands.register("changepassword", "Change account password", List.of("changepw"), memberHandler.forCommand("changepassword"));
+            commands.register("sync", "Synchronize Bedrock and Java accounts", List.of(), memberHandler.forCommand("sync"));
+            commands.register("mappleauthadmin", "MappleAuth administrator management commands", List.of("mauthadmin", "authadmin"), adminHandler);
+        });
     }
 
     @Override

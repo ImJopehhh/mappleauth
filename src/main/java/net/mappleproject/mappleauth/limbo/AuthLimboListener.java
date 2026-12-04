@@ -21,8 +21,31 @@ import java.util.Set;
 public class AuthLimboListener implements Listener {
 
     private static final Set<String> ALLOWED_COMMANDS = Set.of(
-        "/login", "/l", "/register", "/reg", "/mappleauth", "/mauth", "/help"
+        "login", "l", "register", "reg", "mappleauth", "mauth", "help"
     );
+
+    public static boolean isAllowedLimboCommand(String rawMessage) {
+        if (rawMessage == null || rawMessage.isBlank()) {
+            return false;
+        }
+        String firstToken = rawMessage.trim().toLowerCase().split(" ")[0];
+        if (!firstToken.startsWith("/")) {
+            return false;
+        }
+        String cmd = firstToken.substring(1);
+        int colonIdx = cmd.indexOf(':');
+        if (colonIdx >= 0) {
+            String namespace = cmd.substring(0, colonIdx);
+            if (!namespace.equals("mappleauth") && !namespace.equals("minecraft")) {
+                return false;
+            }
+            cmd = cmd.substring(colonIdx + 1);
+            if (namespace.equals("minecraft") && !cmd.equals("help")) {
+                return false;
+            }
+        }
+        return ALLOWED_COMMANDS.contains(cmd);
+    }
 
     private final MappleAuth plugin;
     private final AuthLimboManager limboManager;
@@ -126,9 +149,7 @@ public class AuthLimboListener implements Listener {
     public void onCommand(PlayerCommandPreprocessEvent event) {
         Player player = event.getPlayer();
         if (limboManager.isUnauthenticated(player.getUniqueId())) {
-            String message = event.getMessage().trim().toLowerCase();
-            String commandName = message.split(" ")[0];
-            if (!ALLOWED_COMMANDS.contains(commandName)) {
+            if (!isAllowedLimboCommand(event.getMessage())) {
                 event.setCancelled(true);
                 ChatUI.sendError(player, "You must log in before using this command!");
             }

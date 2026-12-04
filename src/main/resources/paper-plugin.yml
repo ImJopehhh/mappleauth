@@ -1,0 +1,90 @@
+name: MappleAuth
+version: '${project.version}'
+main: net.mappleproject.mappleauth.MappleAuth
+bootstrapper: net.mappleproject.mappleauth.bootstrap.MappleAuthBootstrap
+api-version: '1.21.6'
+folia-supported: true
+author: MappleAuth Team
+description: Hybrid Authentication Engine (Crack, Official & Bedrock) for Paper, Purpur & Folia 1.21.6+
+
+dependencies:
+  server:
+    ProtocolLib:
+      load: BEFORE
+      required: true
+      join-classpath: true
+    floodgate:
+      load: BEFORE
+      required: false
+      join-classpath: true
+
+permissions:
+  mappleauth.player.*:
+    description: Grants access to all MappleAuth player commands
+    default: true
+    children:
+      mappleauth.player.login: true
+      mappleauth.player.register: true
+      mappleauth.player.logout: true
+      mappleauth.player.changepassword: true
+      mappleauth.player.profile: true
+      mappleauth.player.sync: true
+
+  mappleauth.player.login:
+    description: Permission to log in
+    default: true
+  mappleauth.player.register:
+    description: Permission to register an account
+    default: true
+  mappleauth.player.logout:
+    description: Permission to log out from the server
+    default: true
+  mappleauth.player.changepassword:
+    description: Permission to change account password
+    default: true
+  mappleauth.player.profile:
+    description: Permission to view own account profile
+    default: true
+  mappleauth.player.sync:
+    description: Permission to synchronize Bedrock and Java accounts
+    default: true
+
+  mappleauth.admin.*:
+    description: Grants access to MappleAuth administrator commands (excluding reload)
+    default: op
+    children:
+      mappleauth.admin.info: true
+      mappleauth.admin.profile: true
+      mappleauth.admin.alts: true
+      mappleauth.admin.checkip: true
+      mappleauth.admin.exemptalt: true
+      mappleauth.admin.notify: true
+      mappleauth.admin.setpassword: true
+      mappleauth.admin.unregister: true
+      mappleauth.admin.lock: true
+      mappleauth.admin.unlock: true
+      mappleauth.admin.forcelink: true
+      mappleauth.admin.unlink: true
+      mappleauth.admin.stats: true
+
+  mappleauth.admin.alts:
+    description: Permission to scan alt accounts of a player
+    default: op
+  mappleauth.admin.checkip:
+    description: Permission to audit accounts registered on an IP address
+    default: op
+  mappleauth.admin.exemptalt:
+    description: Permission to manage alt account exemptions
+    default: op
+  mappleauth.admin.notify:
+    description: Permission to receive alt detection alerts when players join
+    default: op
+  mappleauth.admin.forcelink:
+    description: Permission to force link accounts
+    default: op
+  mappleauth.admin.unlink:
+    description: Permission to unlink accounts
+    default: op
+  mappleauth.admin.reload:
+    description: Permission to reload MappleAuth configuration
+    default: op
