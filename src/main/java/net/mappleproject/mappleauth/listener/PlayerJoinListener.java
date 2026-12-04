@@ -109,13 +109,13 @@ public class PlayerJoinListener implements Listener {
         LoginSession session = (address != null && plugin.getProtocolListener() != null)
                 ? plugin.getProtocolListener().getSession(address) : null;
 
-        // Deteksi koneksi Bedrock secara deterministik (Network Layer, Floodgate API & Session Aware)
-        boolean isBedrockSession = (session != null && session.getAccountType() == AccountType.BEDROCK);
-        boolean isFloodgateNetty = (plugin.getProtocolListener() != null && plugin.getProtocolListener().isFloodgateChannel(player));
-        boolean isFloodgatePlayer = plugin.getFloodgateService().isBedrockPlayer(uuid);
-        boolean hasPendingSjb = plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().hasPendingSession(uuid);
-        boolean isActualBedrock = isBedrockSession || isFloodgatePlayer || hasPendingSjb || isFloodgateNetty 
-                || plugin.getFloodgateService().isFloodgateId(uuid) || plugin.getFloodgateService().isBedrockUsername(username);
+        boolean floodgateEnabled = plugin.getFloodgateService().isFloodgateInstalled();
+        boolean isFloodgatePlayer = floodgateEnabled && plugin.getFloodgateService().isBedrockPlayer(uuid);
+        boolean isFloodgateId = floodgateEnabled && plugin.getFloodgateService().isFloodgateId(uuid);
+        boolean hasPendingSjb = floodgateEnabled && plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().hasPendingSession(uuid);
+        boolean isActualBedrock = net.mappleproject.mappleauth.floodgate.FloodgateService.isVerifiedBedrockIdentity(
+                floodgateEnabled, isFloodgatePlayer, isFloodgateId
+        ) || (hasPendingSjb && isFloodgatePlayer);
 
         // 0. CHECKPOINT 4: Guarded SJB Linked Bedrock Verification
         Optional<BedrockLink> optLink = plugin.getBedrockSyncService() != null ? plugin.getBedrockSyncService().getCachedLinkByJavaUuid(uuid) : Optional.empty();

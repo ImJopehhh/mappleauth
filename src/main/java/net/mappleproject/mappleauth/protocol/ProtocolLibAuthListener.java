@@ -108,12 +108,12 @@ public class ProtocolLibAuthListener extends PacketAdapter {
         InetSocketAddress address = player.getAddress();
         UUID clientUuid = packet.getUUIDs().readSafely(0);
 
-        // Bedrock detection: STRICTLY connection & Floodgate aware!
-        // MUST NEVER match pure Java usernames to prevent false-positives for incoming Java clients.
-        boolean isBedrock = plugin.getFloodgateService().isBedrockUsername(username)
-                || plugin.getFloodgateService().isFloodgateId(clientUuid)
+        boolean floodgateEnabled = plugin.getFloodgateService().isFloodgateInstalled();
+        boolean isBedrock = floodgateEnabled && (
+                plugin.getFloodgateService().isFloodgateId(clientUuid)
                 || isFloodgateChannel(player)
-                || (plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().isPendingBedrockLogin(clientUuid, username));
+                || (plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().isPendingBedrockLogin(clientUuid, username))
+        );
 
         if (isBedrock) {
             java.util.Optional<net.mappleproject.mappleauth.service.BedrockSyncService.PendingSjbSession> optPending =
@@ -580,6 +580,9 @@ public class ProtocolLibAuthListener extends PacketAdapter {
     }
 
     public boolean isFloodgateChannel(Player player) {
+        if (!plugin.getFloodgateService().isFloodgateInstalled()) {
+            return false;
+        }
         Object networkManager = getNetworkManager(player);
         if (networkManager == null) return false;
         try {
@@ -600,8 +603,7 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                 io.netty.channel.Channel ch = (io.netty.channel.Channel) channelField.get(networkManager);
                 if (ch != null) {
                     for (String name : ch.pipeline().names()) {
-                        String lower = name.toLowerCase();
-                        if (lower.contains("floodgate") || lower.contains("geyser")) {
+                        if (name.toLowerCase().contains("floodgate")) {
                             return true;
                         }
                     }

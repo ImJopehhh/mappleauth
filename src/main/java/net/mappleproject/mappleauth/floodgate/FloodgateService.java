@@ -62,11 +62,18 @@ public class FloodgateService {
     }
 
     public boolean isBedrockUsername(String username) {
-        if (username == null || username.isEmpty()) {
+        return isBedrockUsername(floodgateInstalled, getPlayerPrefix(), username);
+    }
+
+    public static boolean isBedrockUsername(boolean floodgateInstalled, String prefix, String username) {
+        if (!floodgateInstalled || prefix == null || prefix.isEmpty() || username == null || username.isEmpty()) {
             return false;
         }
-        String prefix = getPlayerPrefix();
         return username.startsWith(prefix);
+    }
+
+    public static boolean isVerifiedBedrockIdentity(boolean floodgateInstalled, boolean floodgateApiPlayer, boolean floodgateUuid) {
+        return floodgateInstalled && (floodgateApiPlayer || floodgateUuid);
     }
 
     public String getBedrockXuid(UUID uuid) {
