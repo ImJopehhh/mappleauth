@@ -28,84 +28,84 @@ database:
       idle-timeout-ms: 600000
       max-lifetime-ms: 1800000
 
-  # Pengaturan SQLite (digunakan jika type: SQLITE)
+  # SQLite settings (used when database.type is SQLITE)
   sqlite:
     file: database.db
 
 settings:
-  # Mode Debug: Jika true, log detail internal proses (seperti inject START packet, negosiasi enkripsi, dll) akan ditampilkan.
-  # Jika false, hanya pemberitahuan penting, bridge status, dan peringatan keamanan yang muncul.
+  # Debug mode: When true, internal debug logs (START packet injection, encryption negotiation, etc.) are shown.
+  # When false, only important notices, bridge status, and security warnings are logged.
   debug: false
 
-  # Berapa jam hasil pengecekan Mojang API disimpan di database lokal (L2 Cache)
+  # How many hours Mojang API lookup results are stored in the local database (L2 Cache)
   mojang-cache-hours: 24
 
-  # Berapa lama Title autentikasi ditampilkan ke player saat masuk (dalam detik)
+  # How long the authentication title is displayed when joining (in seconds)
   title-duration-seconds: 5
 
   # ========================================================
-  # Pengaturan Bedrock & Floodgate
+  # Bedrock & Floodgate Settings
   # ========================================================
   bedrock:
-    # Prefix default username Bedrock dari Floodgate (contoh: .Budi)
+    # Default Bedrock username prefix from Floodgate (example: .Steve)
     prefix: "."
 
-    # Mode penautan akun SJB (Seamless Java-Bedrock Bridge):
-    # - OFFICIAL : Hanya akun Java Official (Microsoft) yang diizinkan untuk di-link ke Bedrock.
-    #              (Aman & terverifikasi kepemilikan akun resminya).
-    # - BOTH     : Semua akun Java (Official maupun Cracked) diizinkan untuk di-link.
-    #              (Jika bernilai BOTH, sistem melewati pengecekan database demi efisiensi I/O).
+    # SJB (Synchronization Java-Bedrock) linking mode:
+    # - OFFICIAL : Only Official (Microsoft) Java accounts can link with Bedrock.
+    #              (Secure and verified ownership).
+    # - BOTH     : Both Official and Cracked Java accounts can link.
+    #              (Skips extra database checks for lower I/O overhead).
     sjb-mode: OFFICIAL
 
   # ========================================================
-  # Pengaturan Pendeteksian Akun Ganda (Alt Detection)
+  # Alt Account Detection Settings
   # ========================================================
   alts:
-    # Aktifkan pelacakan dan deteksi akun ganda
+    # Enable alt account tracking and detection
     enabled: true
 
-    # Mode Ketat: Jika true, pendaftaran baru atau login yang melebihi batas akan ditolak.
-    # Jika false (Audit Mode), sistem hanya mencatat dan memberi peringatan kepada admin.
+    # Strict Mode: When true, registrations or logins exceeding the limits below are kicked.
+    # When false (Audit Mode), the system only logs and notifies staff.
     strict-mode: false
 
-    # Batas maksimal akun yang boleh terdaftar pada 1 alamat IP yang sama (0 = tidak terbatas)
+    # Maximum registered accounts allowed per IP address (0 = unlimited)
     max-accounts-per-ip: 3
 
-    # Batas maksimal akun yang boleh online bersamaan pada 1 alamat IP yang sama (0 = tidak terbatas)
+    # Maximum simultaneous online accounts allowed per IP address (0 = unlimited)
     max-concurrent-per-ip: 2
 
-    # Beri tahu admin/staff saat ada pemain yang masuk membawa alt accounts
+    # Notify staff with mappleauth.admin.notify when a player joins with alt accounts
     alert-staff-on-join: true
 
-    # Minimal jumlah akun alt pada IP yang sama untuk memicu alert ke staff
+    # Minimum number of associated alts on an IP required to trigger a staff alert
     alert-threshold: 2
 
-    # Kecualikan akun resmi (Official Microsoft) dari batasan registrasi per-IP
+    # Exempt Official (Microsoft) accounts from per-IP registration limits
     exempt-official-accounts: true
 
-    # Pesan kick saat batas akun bersamaan terlampaui (hanya jika strict-mode: true)
+    # Kick message when the concurrent IP limit is exceeded (only when strict-mode: true)
     concurrent-kick-message: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><red>Maximum simultaneous accounts limit reached from your network ({limit} max).</red>"
 
-    # Pesan kick saat batas maksimal akun per-IP terlampaui (hanya jika strict-mode: true)
+    # Kick message when the registered accounts per-IP limit is exceeded (only when strict-mode: true)
     limit-kick-message: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><red>Maximum registered accounts limit reached from your IP ({limit} max).</red>"
 
   # ========================================================
-  # Pengaturan Autentikasi Cracked (Offline)
+  # Cracked (Offline) Authentication Settings
   # ========================================================
   cracked:
-    # Durasi sesi auto-login (maksimal jam pada IP yang persis sama)
+    # Auto-login session duration in hours for the exact same IP
     session-duration-hours: 3
 
-    # Batas maksimal percobaan password salah sebelum IP dikunci 5 menit
+    # Maximum failed password attempts before the IP is suspended for 5 minutes
     max-failed-attempts: 5
 
-    # Batas waktu maksimal (detik) bagi pemain di limbo sebelum di-kick
+    # Maximum time (seconds) a player can stay in Limbo before being kicked
     timeout-seconds: 60
 
-    # Tolak password yang sama persis dengan username pemain saat /register atau /changepassword
+    # Reject passwords matching the player's username on /register or /changepassword
     block-username-as-password: true
 
-    # Daftar password umum/lemah yang dilarang saat /register atau /changepassword (case-insensitive)
+    # Common/weak passwords blocked on /register or /changepassword (case-insensitive)
     blocked-passwords:
       - "123456"
       - "1234567"
@@ -140,25 +140,25 @@ settings:
       - "sandi123"
 
   security:
-    # Rate limiter koneksi login sebelum query database / Mojang API (anti bot flood)
+    # Pre-login connection rate limiter before DB / Mojang API queries (anti-bot flood protection)
     rate-limit:
       enabled: true
       max-per-ip-per-window: 8
       per-ip-window-seconds: 10
       max-global-per-second: 120
 
-    # Circuit breaker saat api.mojang.com / fallback mengalami error atau HTTP 429 beruntun
+    # Circuit breaker when api.mojang.com / fallback encounters consecutive errors or HTTP 429
     mojang-circuit-breaker:
       failure-threshold: 5
       cooldown-seconds: 30
 
   # ========================================================
-  # Kebijakan Akun Crack yang Menggunakan Username Official Mojang
+  # Policy for Cracked Players Using Official Mojang Usernames
   # ========================================================
   # allow-cracked-on-official-name:
-  #   - true  : Pemain crack diizinkan masuk sebagai CRACKED (Offline Mode).
-  #             Jika enable-tos-dialog aktif, mereka akan melihat Dialog ToS peringatan resiko data.
-  #   - false : Pemain crack yang memakai nama official akan langsung ditolak/ditendang (Strict Mode).
+  #   - true  : Cracked players are allowed to join as CRACKED (Offline Mode).
+  #             If enable-tos-dialog is enabled, they are shown a ToS data-risk dialog.
+  #   - false : Cracked launchers using an Official username are immediately kicked (Strict Mode).
   allow-cracked-on-official-name: true
 
   # Show Paper Dialog API ToS agreement popup for cracked players using an official username
