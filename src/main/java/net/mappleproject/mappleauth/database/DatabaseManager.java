@@ -66,12 +66,9 @@ public class DatabaseManager {
                 hikariConfig.addDataSourceProperty("useServerPrepStmts", "true");
             }
             case SQLITE -> {
-                if (!plugin.getDataFolder().exists()) {
-                    plugin.getDataFolder().mkdirs();
-                }
-
                 String fileName = config.getString("database.sqlite.file", "database.db");
-                File dbFile = new File(plugin.getDataFolder(), fileName);
+                File dbFile = resolveSqliteFile(plugin.getDataFolder(), fileName);
+                plugin.getLogger().info("SQLite database file: " + dbFile.getAbsolutePath());
 
                 hikariConfig.setDriverClassName("org.sqlite.JDBC");
                 hikariConfig.setJdbcUrl("jdbc:sqlite:" + dbFile.getAbsolutePath());
@@ -83,6 +80,17 @@ public class DatabaseManager {
 
         this.dataSource = new HikariDataSource(hikariConfig);
         createTables();
+    }
+
+    public static File resolveSqliteFile(File dataFolder, String fileName) {
+        if (!dataFolder.exists()) {
+            dataFolder.mkdirs();
+        }
+        String sanitized = (fileName == null || fileName.isBlank()) ? "database.db" : new File(fileName.trim()).getName();
+        if (sanitized.isEmpty() || ".".equals(sanitized) || "..".equals(sanitized)) {
+            sanitized = "database.db";
+        }
+        return new File(dataFolder, sanitized);
     }
 
     private void createTables() {

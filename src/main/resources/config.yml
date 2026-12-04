@@ -4,8 +4,8 @@
 # ========================================================
 
 database:
-  # Pilihan tipe database: SQLITE atau MYSQL
-  type: MYSQL
+  # Database type: SQLITE or MYSQL
+  type: SQLITE
 
   # Pengaturan koneksi MySQL (digunakan jika type: MYSQL)
   mysql:
