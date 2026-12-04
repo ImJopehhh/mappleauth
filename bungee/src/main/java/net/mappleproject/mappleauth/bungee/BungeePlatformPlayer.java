@@ -67,4 +67,20 @@ public class BungeePlatformPlayer implements PlatformPlayer {
     public void kickMiniMessage(String miniMessage) {
         player.disconnect(BungeeMiniMessage.toComponents(miniMessage));
     }
+
+    @Override
+    public void showTitleMiniMessage(String title, String subtitle, int fadeInMillis, int stayMillis, int fadeOutMillis) {
+        ProxyServer.getInstance().createTitle()
+                .title(BungeeMiniMessage.toComponents(title != null ? title : ""))
+                .subTitle(BungeeMiniMessage.toComponents(subtitle != null ? subtitle : ""))
+                .fadeIn(Math.max(0, fadeInMillis / 50))
+                .stay(Math.max(0, stayMillis / 50))
+                .fadeOut(Math.max(0, fadeOutMillis / 50))
+                .send(player);
+    }
+
+    @Override
+    public void clearTitle() {
+        ProxyServer.getInstance().createTitle().clear().send(player);
+    }
 }

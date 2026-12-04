@@ -61,7 +61,38 @@ public class ProxyCommandProcessor {
         this.onReloadCallback = onReloadCallback;
     }
 
+    private static final java.util.Set<String> ADMIN_SUBCOMMANDS = java.util.Set.of(
+            "reload", "info", "setpassword", "unregister", "lock", "unlock",
+            "forcelink", "unlink", "alts", "checkip", "exemptalt"
+    );
+
     public void executeMemberCommand(PlatformCommandSender sender, String rawCmdName, String[] args) {
+        String cmdName = rawCmdName.toLowerCase(Locale.ROOT);
+        boolean isRootMauth = cmdName.equals("mappleauth") || cmdName.equals("mauth");
+
+        if (isRootMauth) {
+            if (!(sender instanceof PlatformPlayer)) {
+                if (args.length == 0 || args[0].equalsIgnoreCase("help")) {
+                    executeAdminCommand(sender, new String[0]);
+                    return;
+                }
+                String sub = args[0].toLowerCase(Locale.ROOT);
+                if (sub.equals("profile") || ADMIN_SUBCOMMANDS.contains(sub)) {
+                    executeAdminCommand(sender, args);
+                    return;
+                }
+                ChatUI.sendError(sender, "This command can only be executed by players in-game!");
+                return;
+            }
+            if (args.length >= 1) {
+                String sub = args[0].toLowerCase(Locale.ROOT);
+                if (ADMIN_SUBCOMMANDS.contains(sub) || (sub.equals("profile") && args.length >= 2)) {
+                    executeAdminCommand(sender, args);
+                    return;
+                }
+            }
+        }
+
         if (!(sender instanceof PlatformPlayer player)) {
             ChatUI.sendError(sender, "This command can only be executed by players in-game!");
             return;
@@ -70,8 +101,6 @@ public class ProxyCommandProcessor {
             ChatUI.sendError(player, "The authentication service is temporarily unavailable. Please contact an administrator.");
             return;
         }
-
-        String cmdName = rawCmdName.toLowerCase(Locale.ROOT);
         if (cmdName.equals("login") || cmdName.equals("l")) {
             if (!hasPlayerPerm(player, "mappleauth.player.login")) {
                 ChatUI.sendError(player, "You do not have permission to use this command!");

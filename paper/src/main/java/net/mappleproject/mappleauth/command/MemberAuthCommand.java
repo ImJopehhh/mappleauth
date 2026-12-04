@@ -41,7 +41,36 @@ public class MemberAuthCommand {
         return player.hasPermission("mappleauth.player.*") || player.hasPermission(subPerm) || player.isOp();
     }
 
+    private static final java.util.Set<String> ADMIN_SUBCOMMANDS = java.util.Set.of(
+            "reload", "info", "setpassword", "unregister", "lock", "unlock",
+            "forcelink", "unlink", "alts", "checkip", "exemptalt"
+    );
+
     private void handleExecute(CommandSender sender, String cmdName, String[] args) {
+        boolean isRootMauth = cmdName.equals("mappleauth") || cmdName.equals("mauth");
+        if (isRootMauth) {
+            if (!(sender instanceof Player)) {
+                if (args.length == 0 || args[0].equalsIgnoreCase("help")) {
+                    new AdminAuthCommand(plugin).executeFromSender(sender, new String[0]);
+                    return;
+                }
+                String sub = args[0].toLowerCase(java.util.Locale.ROOT);
+                if (sub.equals("profile") || ADMIN_SUBCOMMANDS.contains(sub)) {
+                    new AdminAuthCommand(plugin).executeFromSender(sender, args);
+                    return;
+                }
+                PaperChatUI.sendError(sender, "This command can only be executed by players in-game!");
+                return;
+            }
+            if (args.length >= 1) {
+                String sub = args[0].toLowerCase(java.util.Locale.ROOT);
+                if (ADMIN_SUBCOMMANDS.contains(sub) || (sub.equals("profile") && args.length >= 2)) {
+                    new AdminAuthCommand(plugin).executeFromSender(sender, args);
+                    return;
+                }
+            }
+        }
+
         if (!(sender instanceof Player player)) {
             sender.sendMessage("This command can only be executed by players in-game!");
             return;

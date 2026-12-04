@@ -14,4 +14,10 @@ public interface PlatformPlayer extends PlatformCommandSender {
     boolean isOnline();
 
     void kickMiniMessage(String miniMessage);
+
+    default void showTitleMiniMessage(String title, String subtitle, int fadeInMillis, int stayMillis, int fadeOutMillis) {
+    }
+
+    default void clearTitle() {
+    }
 }

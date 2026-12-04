@@ -90,7 +90,7 @@ public final class MappleAuth extends JavaPlugin {
         }
         if (!ServerCompatibilityChecker.isServerCompatible()) {
             getLogger().severe("Unsupported server software/version detected (" + getServer().getName() + " " + getServer().getVersion() + ").");
-            getLogger().severe("MappleAuth requires Paper, Purpur, or Folia 1.21.6+ (Paper Dialog & Region Scheduler APIs). Disabling...");
+            getLogger().severe("MappleAuth requires Paper, Purpur, or Folia 1.21.6+. Disabling...");
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
@@ -180,7 +180,7 @@ public final class MappleAuth extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new AuthLimboListener(this, limboManager), this);
         registerLifecycleCommands();
 
-        getLogger().info("MappleAuth initialized in Paper Proxy-Bridge mode (zero local DB/ProtocolLib/Floodgate required).");
+        getLogger().info("MappleAuth initialized in Paper Proxy-Bridge mode.");
     }
 
     private void initializeStandaloneMode() {
@@ -228,9 +228,9 @@ public final class MappleAuth extends JavaPlugin {
         registerLifecycleCommands();
 
         if (floodgateService.isSjbAvailable()) {
-            getLogger().info("MappleAuth successfully enabled! Ready for Official, Cracked, and Bedrock players.");
+            getLogger().info("MappleAuth enabled (Official, Cracked, Bedrock).");
         } else {
-            getLogger().info("MappleAuth successfully enabled! Ready for Official and Cracked players (Java-only mode).");
+            getLogger().info("MappleAuth enabled (Java-only).");
         }
     }
 
@@ -276,7 +276,7 @@ public final class MappleAuth extends JavaPlugin {
         }
 
         instance = null;
-        getLogger().info("MappleAuth disabled cleanly.");
+        getLogger().info("MappleAuth disabled.");
     }
 
     public boolean isProxyBridgeMode() {

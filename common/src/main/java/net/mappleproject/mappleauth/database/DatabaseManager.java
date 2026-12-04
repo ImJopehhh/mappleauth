@@ -421,7 +421,7 @@ public class DatabaseManager {
     public void close() {
         if (dataSource != null && !dataSource.isClosed()) {
             dataSource.close();
-            plugin.getLogger().info("Database connection closed cleanly.");
+            plugin.getLogger().info("Database connection closed.");
         }
     }
 }

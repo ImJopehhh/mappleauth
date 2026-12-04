@@ -44,7 +44,10 @@ public class AdminAuthCommand implements BasicCommand {
 
     @Override
     public void execute(@NotNull CommandSourceStack source, @NotNull String[] args) {
-        CommandSender sender = source.getSender();
+        executeFromSender(source.getSender(), args);
+    }
+
+    public void executeFromSender(CommandSender sender, String[] args) {
         if (args.length == 0) {
             if (!sender.hasPermission("mappleauth.admin.*") && !sender.isOp()) {
                 PaperChatUI.sendError(sender, "You do not have permission to use this administrator command!");
@@ -64,20 +67,7 @@ public class AdminAuthCommand implements BasicCommand {
             return;
         }
         switch (sub) {
-            case "reload" -> {
-                if (!hasPermission(sender, "mappleauth.admin.reload")) {
-                    PaperChatUI.sendError(sender, "You do not have permission to reload configuration!");
-                    return;
-                }
-                plugin.reloadConfig();
-                if (plugin.getAltDetectionService() != null) {
-                    plugin.getAltDetectionService().reload();
-                }
-                if (plugin.getBedrockSyncService() != null) {
-                    plugin.getBedrockSyncService().loadCache();
-                }
-                PaperChatUI.sendSuccess(sender, "MappleAuth configuration & caches successfully reloaded!");
-            }
+            case "reload" -> executeReload(sender);
             case "info", "profile" -> {
                 if (!hasPermission(sender, "mappleauth.admin.info") && !hasPermission(sender, "mappleauth.admin.profile")) {
                     PaperChatUI.sendError(sender, "You do not have permission to view account profile information!");
@@ -191,6 +181,21 @@ public class AdminAuthCommand implements BasicCommand {
             }
             default -> sendAdminHelp(sender);
         }
+    }
+
+    public void executeReload(CommandSender sender) {
+        if (!hasPermission(sender, "mappleauth.admin.reload")) {
+            PaperChatUI.sendError(sender, "You do not have permission to reload configuration!");
+            return;
+        }
+        plugin.reloadConfig();
+        if (plugin.getAltDetectionService() != null) {
+            plugin.getAltDetectionService().reload();
+        }
+        if (plugin.getBedrockSyncService() != null) {
+            plugin.getBedrockSyncService().loadCache();
+        }
+        PaperChatUI.sendSuccess(sender, "MappleAuth configuration & caches successfully reloaded!");
     }
 
     private void handleInfo(CommandSender sender, String target) {

@@ -275,6 +275,7 @@ public class ProxySessionManager implements AuthSessionGateway {
             );
             messenger.sendToCurrentBackend(uuid, payload);
         } else {
+            player.clearTitle();
             ChatUI.sendSuccess(player, registration
                     ? "Registration successful! Welcome to MappleAuth."
                     : "Login successful! Enjoy the game.");
@@ -728,6 +729,7 @@ public class ProxySessionManager implements AuthSessionGateway {
                     } else {
                         ChatUI.sendWarning(player, "Please register using: <yellow><b>/register <password> <confirmPassword></b></yellow>");
                     }
+                    sendLimboTitle(player, session.isRegistered());
                 }
             }, 10L, 10L);
         }
@@ -767,6 +769,17 @@ public class ProxySessionManager implements AuthSessionGateway {
             ChatUI.sendItem(player, "Instructions", "<white>Type <yellow><b>/register <password> <confirmPassword></b></yellow> to register.</white>");
             ChatUI.sendFooter(player);
         }
+        sendLimboTitle(player, registered);
+    }
+
+    private void sendLimboTitle(PlatformPlayer player, boolean registered) {
+        String title = registered
+                ? "<gradient:#f5af19:#e17055><b>LOGIN REQUIRED</b></gradient>"
+                : "<gradient:#f5af19:#e17055><b>REGISTER REQUIRED</b></gradient>";
+        String subtitle = registered
+                ? "<gray>Type <yellow><b>/login <password></b></yellow> to play</gray>"
+                : "<gray>Type <yellow><b>/register <password> <confirm></b></yellow> to play</gray>";
+        player.showTitleMiniMessage(title, subtitle, 300, 12_000, 500);
     }
 
     private void sendStandaloneWelcomeSummary(PlatformPlayer player, ProxyAuthSession session) {

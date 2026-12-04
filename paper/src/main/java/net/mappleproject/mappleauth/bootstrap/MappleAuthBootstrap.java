@@ -9,6 +9,6 @@ public final class MappleAuthBootstrap implements PluginBootstrap {
 
     @Override
     public void bootstrap(@NotNull BootstrapContext context) {
-        context.getLogger().info("Bootstrapping MappleAuth as a native Paper Plugin...");
+        context.getLogger().info("Bootstrapping MappleAuth...");
     }
 }

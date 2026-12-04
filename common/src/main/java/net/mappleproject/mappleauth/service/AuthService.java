@@ -31,8 +31,9 @@ public class AuthService {
         String username = player.getName();
         String ip = player.getIp();
 
-        if (password == null || password.length() < 6 || password.length() > 32) {
-            ChatUI.sendError(player, "Password length must be between 6 and 32 characters!");
+        var validationError = validateNewPassword(password, username);
+        if (validationError.isPresent()) {
+            ChatUI.sendError(player, validationError.get());
             return CompletableFuture.completedFuture(false);
         }
 
@@ -143,8 +144,9 @@ public class AuthService {
     public CompletableFuture<Boolean> changePassword(PlatformPlayer player, String oldPassword, String newPassword) {
         UUID uuid = player.getUniqueId();
 
-        if (newPassword == null || newPassword.length() < 6 || newPassword.length() > 32) {
-            ChatUI.sendError(player, "New password must be between 6 and 32 characters!");
+        var validationError = validateNewPassword(newPassword, player.getName());
+        if (validationError.isPresent()) {
+            ChatUI.sendError(player, validationError.get());
             return CompletableFuture.completedFuture(false);
         }
 
@@ -178,5 +180,11 @@ public class AuthService {
                 });
             });
         });
+    }
+
+    private java.util.Optional<String> validateNewPassword(String password, String username) {
+        boolean blockUsername = plugin.getConfig().getBoolean("settings.cracked.block-username-as-password", true);
+        java.util.List<String> blocked = plugin.getConfig().getStringList("settings.cracked.blocked-passwords");
+        return PasswordSecurityValidator.validate(password, username, blockUsername, blocked);
     }
 }

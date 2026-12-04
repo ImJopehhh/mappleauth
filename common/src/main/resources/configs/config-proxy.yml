@@ -76,6 +76,39 @@ settings:
     session-duration-hours: 3
     max-failed-attempts: 5
     timeout-seconds: 60
+    block-username-as-password: true
+    blocked-passwords:
+      - "123456"
+      - "1234567"
+      - "12345678"
+      - "123456789"
+      - "1234567890"
+      - "654321"
+      - "012345"
+      - "123123"
+      - "121212"
+      - "112233"
+      - "qwerty"
+      - "qwerty123"
+      - "qwertyuiop"
+      - "asdfgh"
+      - "zxcvbn"
+      - "abcdef"
+      - "abcdefg"
+      - "abcd1234"
+      - "password"
+      - "password1"
+      - "password123"
+      - "pass123"
+      - "admin123"
+      - "letmein"
+      - "welcome"
+      - "iloveyou"
+      - "minecraft"
+      - "mc1234"
+      - "player"
+      - "rahasia"
+      - "sandi123"
 
   security:
     rate-limit:

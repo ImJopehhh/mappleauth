@@ -2,10 +2,13 @@ package net.mappleproject.mappleauth.velocity;
 
 import com.velocitypowered.api.permission.Tristate;
 import com.velocitypowered.api.proxy.Player;
+import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.kyori.adventure.title.Title;
 import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
 
 import java.net.InetSocketAddress;
+import java.time.Duration;
 import java.util.UUID;
 
 public class VelocityPlatformPlayer implements PlatformPlayer {
@@ -63,5 +66,22 @@ public class VelocityPlatformPlayer implements PlatformPlayer {
     @Override
     public void kickMiniMessage(String miniMessage) {
         player.disconnect(MM.deserialize(miniMessage != null ? miniMessage : ""));
+    }
+
+    @Override
+    public void showTitleMiniMessage(String title, String subtitle, int fadeInMillis, int stayMillis, int fadeOutMillis) {
+        Component titleComp = title != null && !title.isEmpty() ? MM.deserialize(title) : Component.empty();
+        Component subComp = subtitle != null && !subtitle.isEmpty() ? MM.deserialize(subtitle) : Component.empty();
+        Title.Times times = Title.Times.times(
+                Duration.ofMillis(Math.max(0, fadeInMillis)),
+                Duration.ofMillis(Math.max(0, stayMillis)),
+                Duration.ofMillis(Math.max(0, fadeOutMillis))
+        );
+        player.showTitle(Title.title(titleComp, subComp, times));
+    }
+
+    @Override
+    public void clearTitle() {
+        player.clearTitle();
     }
 }

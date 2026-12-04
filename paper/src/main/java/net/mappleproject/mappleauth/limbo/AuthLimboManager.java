@@ -2,6 +2,7 @@ package net.mappleproject.mappleauth.limbo;
 
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.kyori.adventure.title.Title;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.util.PaperChatUI;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
@@ -9,6 +10,8 @@ import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
+
+import java.time.Duration;
 
 import java.util.Map;
 import java.util.Set;
@@ -70,7 +73,7 @@ public class AuthLimboManager {
         player.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, PotionEffect.INFINITE_DURATION, 0, false, false));
         player.addPotionEffect(new PotionEffect(PotionEffectType.SLOWNESS, PotionEffect.INFINITE_DURATION, 5, false, false));
 
-        // Initial limbo message
+        // Initial limbo message & Title/Subtitle
         if (isRegistered) {
             PaperChatUI.sendHeader(player, "MAPPLEAUTH", "ACCOUNT AUTHENTICATION");
             PaperChatUI.sendItem(player, "Status", "<yellow>CRACK (Registered)</yellow>");
@@ -82,6 +85,7 @@ public class AuthLimboManager {
             PaperChatUI.sendItem(player, "Instructions", "<white>Type <yellow><b>/register <password> <confirmPassword></b></yellow> to register.</white>");
             PaperChatUI.sendFooter(player);
         }
+        sendLimboTitle(player, isRegistered);
 
         // Timeout 60s timer (auto-kick)
         int timeoutSec = plugin.getConfig().getInt("settings.cracked.timeout-seconds", 60);
@@ -106,6 +110,7 @@ public class AuthLimboManager {
                 } else {
                     PaperChatUI.sendWarning(player, "Please register using: <yellow><b>/register <password> <confirmPassword></b></yellow>");
                 }
+                sendLimboTitle(player, isRegistered);
                 player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 1.0f);
             }
         }, 200L, 200L);
@@ -123,8 +128,20 @@ public class AuthLimboManager {
         SchedulerUtil.cancel(timeoutTasks.remove(uuid));
         SchedulerUtil.cancel(reminderTasks.remove(uuid));
 
+        player.clearTitle();
         player.removePotionEffect(PotionEffectType.BLINDNESS);
         player.removePotionEffect(PotionEffectType.SLOWNESS);
+    }
+
+    private void sendLimboTitle(Player player, boolean isRegistered) {
+        String title = isRegistered
+                ? "<gradient:#f5af19:#e17055><b>LOGIN REQUIRED</b></gradient>"
+                : "<gradient:#f5af19:#e17055><b>REGISTER REQUIRED</b></gradient>";
+        String subtitle = isRegistered
+                ? "<gray>Type <yellow><b>/login <password></b></yellow> to play</gray>"
+                : "<gray>Type <yellow><b>/register <password> <confirm></b></yellow> to play</gray>";
+        Title.Times times = Title.Times.times(Duration.ofMillis(300), Duration.ofSeconds(12), Duration.ofMillis(500));
+        player.showTitle(Title.title(MM.deserialize(title), MM.deserialize(subtitle), times));
     }
 
     public int recordFailedAttempt(Player player, String ip) {
