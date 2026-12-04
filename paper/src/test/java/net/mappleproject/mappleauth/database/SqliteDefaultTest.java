@@ -27,13 +27,38 @@ class SqliteDefaultTest {
     }
 
     @Test
-    void resolveSqliteFileCreatesPluginFolderAndReturnsFileInside(@TempDir Path tempDir) {
+    void resolveSqliteFileCreatesDataSubfolderAndReturnsFileInside(@TempDir Path tempDir) {
         File pluginFolder = tempDir.resolve("MappleAuth").toFile();
         assertFalse(pluginFolder.exists());
 
         File resolved = DatabaseManager.resolveSqliteFile(pluginFolder, "database.db");
 
-        assertTrue(pluginFolder.exists(), "Plugin data folder must be created so sqlite file is visible");
-        assertEquals(new File(pluginFolder, "database.db").getAbsolutePath(), resolved.getAbsolutePath());
+        File expectedDataDir = new File(pluginFolder, "data");
+        assertTrue(expectedDataDir.exists(), "Plugin data subfolder must be created for SQLite files");
+        assertEquals(new File(expectedDataDir, "database.db").getAbsolutePath(), resolved.getAbsolutePath());
+    }
+
+    @Test
+    void resolveSqliteFileMigratesLegacyRootFilesIntoDataSubfolder(@TempDir Path tempDir) throws Exception {
+        File pluginFolder = tempDir.resolve("MappleAuth").toFile();
+        assertTrue(pluginFolder.mkdirs());
+
+        File legacyDb = new File(pluginFolder, "database.db");
+        File legacyWal = new File(pluginFolder, "database.db-wal");
+        File legacyShm = new File(pluginFolder, "database.db-shm");
+        java.nio.file.Files.writeString(legacyDb.toPath(), "db-content");
+        java.nio.file.Files.writeString(legacyWal.toPath(), "wal-content");
+        java.nio.file.Files.writeString(legacyShm.toPath(), "shm-content");
+
+        File resolved = DatabaseManager.resolveSqliteFile(pluginFolder, "database.db");
+
+        File expectedDataDir = new File(pluginFolder, "data");
+        assertEquals(new File(expectedDataDir, "database.db").getAbsolutePath(), resolved.getAbsolutePath());
+        assertFalse(legacyDb.exists());
+        assertFalse(legacyWal.exists());
+        assertFalse(legacyShm.exists());
+        assertEquals("db-content", java.nio.file.Files.readString(resolved.toPath()));
+        assertEquals("wal-content", java.nio.file.Files.readString(new File(expectedDataDir, "database.db-wal").toPath()));
+        assertEquals("shm-content", java.nio.file.Files.readString(new File(expectedDataDir, "database.db-shm").toPath()));
     }
 }

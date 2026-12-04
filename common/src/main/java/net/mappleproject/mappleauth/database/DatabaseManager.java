@@ -6,6 +6,9 @@ import net.mappleproject.mappleauth.common.platform.PlatformAdapter;
 import net.mappleproject.mappleauth.common.platform.PluginConfig;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -128,11 +131,31 @@ public class DatabaseManager {
         if (!dataFolder.exists()) {
             dataFolder.mkdirs();
         }
+        File dataDir = new File(dataFolder, "data");
+        if (!dataDir.exists()) {
+            dataDir.mkdirs();
+        }
         String sanitized = (fileName == null || fileName.isBlank()) ? "database.db" : new File(fileName.trim()).getName();
         if (sanitized.isEmpty() || ".".equals(sanitized) || "..".equals(sanitized)) {
             sanitized = "database.db";
         }
-        return new File(dataFolder, sanitized);
+        File targetDb = new File(dataDir, sanitized);
+        File legacyDb = new File(dataFolder, sanitized);
+        if (legacyDb.isFile() && !targetDb.exists()) {
+            try {
+                Files.move(legacyDb.toPath(), targetDb.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                for (String sidecarSuffix : new String[]{"-wal", "-shm"}) {
+                    File legacySidecar = new File(dataFolder, sanitized + sidecarSuffix);
+                    File targetSidecar = new File(dataDir, sanitized + sidecarSuffix);
+                    if (legacySidecar.isFile() && !targetSidecar.exists()) {
+                        Files.move(legacySidecar.toPath(), targetSidecar.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    }
+                }
+            } catch (IOException e) {
+                return legacyDb;
+            }
+        }
+        return targetDb;
     }
 
     private void createTables() {

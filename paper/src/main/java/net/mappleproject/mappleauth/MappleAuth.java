@@ -100,6 +100,10 @@ public final class MappleAuth extends JavaPlugin {
         installConfigIfMissing(detectedProfile);
         reloadConfig();
 
+        if (detectedProfile == EnvironmentProfile.PAPER_BRIDGE && !getConfig().isConfigurationSection("proxy.bridge")) {
+            migrateLegacyStandaloneConfigToBridge();
+        }
+
         int configuredBcrypt = getConfig().getInt("settings.performance.bcrypt-threads", 0);
         this.executors = new PluginExecutors(false, configuredBcrypt);
         this.platformAdapter = new PaperPlatformAdapter(this);
@@ -134,6 +138,22 @@ public final class MappleAuth extends JavaPlugin {
             ConfigTemplateInstaller.installIfMissing(getDataFolder().toPath(), detectedProfile, getClassLoader());
         } catch (Exception e) {
             getLogger().log(Level.SEVERE, "Failed installing default configuration template for profile " + detectedProfile, e);
+        }
+    }
+
+    private void migrateLegacyStandaloneConfigToBridge() {
+        try {
+            Path backupPath = ConfigTemplateInstaller.backupAndReplaceWithProfile(
+                    getDataFolder().toPath(),
+                    EnvironmentProfile.PAPER_BRIDGE,
+                    "config.standalone.bak.yml",
+                    getClassLoader()
+            );
+            reloadConfig();
+            getLogger().warning("[Bridge] Proxy forwarding is enabled, and existing config.yml was a legacy Standalone config without 'proxy.bridge'.");
+            getLogger().warning("[Bridge] Backed up old config.yml to " + backupPath.getFileName() + " and installed config-paper-bridge.yml.");
+        } catch (Exception e) {
+            getLogger().log(Level.SEVERE, "[Bridge] Failed migrating legacy Standalone config.yml to Proxy Bridge template", e);
         }
     }
 
