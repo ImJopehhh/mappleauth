@@ -71,6 +71,9 @@ public class AuthService {
                 );
 
                 return plugin.getAuthRepository().saveOrUpdate(newPlayer).thenApply(v -> {
+                    if (plugin.getAltDetectionService() != null) {
+                        plugin.getAltDetectionService().trackJoin(player, ip);
+                    }
                     SchedulerUtil.runEntity(plugin, player, () -> {
                         limboManager.releaseFromLimbo(player);
                         ChatUI.sendSuccess(player, "Registration successful! Welcome to MappleAuth.");
@@ -136,6 +139,9 @@ public class AuthService {
                 Timestamp sessionExpiry = new Timestamp(System.currentTimeMillis() + (sessionHours * 3600 * 1000L));
 
                 return plugin.getAuthRepository().updateSessionExpiry(uuid, ip, sessionExpiry).thenApply(v -> {
+                    if (plugin.getAltDetectionService() != null) {
+                        plugin.getAltDetectionService().trackJoin(player, ip);
+                    }
                     SchedulerUtil.runEntity(plugin, player, () -> {
                         limboManager.releaseFromLimbo(player);
                         ChatUI.sendSuccess(player, "Login successful! Enjoy the game.");

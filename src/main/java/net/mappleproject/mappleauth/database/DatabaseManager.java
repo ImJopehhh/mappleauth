@@ -245,9 +245,10 @@ public class DatabaseManager {
 
     private void createSQLiteTables() {
         try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
-            // Enable WAL mode & normal synchronous for high-concurrency non-blocking reads/writes
+            // Enable WAL mode, normal synchronous, and busy timeout for high-concurrency SQLite access
             executeIgnore(stmt, "PRAGMA journal_mode = WAL;");
             executeIgnore(stmt, "PRAGMA synchronous = NORMAL;");
+            executeIgnore(stmt, "PRAGMA busy_timeout = 5000;");
 
             // Auto-migration from legacy table names if present
             executeIgnore(stmt, "ALTER TABLE auth_users RENAME TO mappleauth_users;");

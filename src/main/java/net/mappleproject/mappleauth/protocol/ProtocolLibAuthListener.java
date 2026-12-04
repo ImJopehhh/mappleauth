@@ -14,6 +14,7 @@ import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.mojang.EncryptionUtil;
+import net.mappleproject.mappleauth.mojang.MojangService;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.entity.Player;
 
@@ -22,6 +23,8 @@ import javax.crypto.spec.SecretKeySpec;
 import java.net.InetSocketAddress;
 import java.sql.Timestamp;
 import java.util.Arrays;
+import java.util.Iterator;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -33,9 +36,19 @@ import static com.comphenix.protocol.PacketType.Login.Server.DISCONNECT;
 
 public class ProtocolLibAuthListener extends PacketAdapter {
 
+    private static final int MAX_SESSIONS = 10_000;
+    private static final int MAX_ACTIVE_LOGIN_LOCKS = 10_000;
+    private static final long SESSION_MAX_AGE_MILLIS = 2 * 60 * 1000L;
+    private static final long LOGIN_LOCK_TTL_MILLIS = 5_000L;
+    private static final String DEFAULT_THROTTLED_MESSAGE =
+            "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+            "<yellow>Connection throttled.</yellow><newline>" +
+            "<gray>Please wait a few moments before reconnecting.</gray>";
+
     private final MappleAuth plugin;
     private final Map<InetSocketAddress, LoginSession> sessions = new ConcurrentHashMap<>();
     private final Map<String, Long> activeLoginLocks = new ConcurrentHashMap<>();
+    private final PreLoginRateLimiter rateLimiter;
     private final ScheduledTask cleanupTask;
 
     public ProtocolLibAuthListener(MappleAuth plugin) {
@@ -45,13 +58,21 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                 .optionAsync());
         this.plugin = plugin;
 
-        this.cleanupTask = SchedulerUtil.runAsyncTimer(plugin, () -> {
-            long maxAge = 5 * 60 * 1000L;
-            sessions.entrySet().removeIf(entry -> entry.getValue().isExpired(maxAge));
+        boolean rateLimitEnabled = plugin.getConfig().getBoolean("settings.security.rate-limit.enabled", true);
+        if (rateLimitEnabled) {
+            int maxPerIp = plugin.getConfig().getInt("settings.security.rate-limit.max-per-ip-per-window", 8);
+            long windowSeconds = plugin.getConfig().getLong("settings.security.rate-limit.per-ip-window-seconds", 10L);
+            int maxGlobal = plugin.getConfig().getInt("settings.security.rate-limit.max-global-per-second", 120);
+            this.rateLimiter = new PreLoginRateLimiter(maxPerIp, windowSeconds * 1000L, maxGlobal, 1000L);
+        } else {
+            this.rateLimiter = null;
+        }
 
-            long lockMaxAge = 15 * 1000L;
+        this.cleanupTask = SchedulerUtil.runAsyncTimer(plugin, () -> {
+            sessions.entrySet().removeIf(entry -> entry.getValue().isExpired(SESSION_MAX_AGE_MILLIS));
+
             long now = System.currentTimeMillis();
-            activeLoginLocks.entrySet().removeIf(entry -> (now - entry.getValue()) > lockMaxAge);
+            activeLoginLocks.entrySet().removeIf(entry -> (now - entry.getValue()) > LOGIN_LOCK_TTL_MILLIS);
         }, 60L, 60L);
     }
 
@@ -59,10 +80,60 @@ public class ProtocolLibAuthListener extends PacketAdapter {
         SchedulerUtil.cancel(cleanupTask);
     }
 
-    public void releaseLoginLock(String username) {
+    public void releaseLoginLock(String ip, String username) {
         if (username != null) {
-            activeLoginLocks.remove(username.toLowerCase());
+            activeLoginLocks.remove(buildLockKey(ip, username));
         }
+    }
+
+    static String buildLockKey(String ip, String username) {
+        String cleanIp = (ip != null && !ip.isEmpty()) ? ip : "unknown";
+        String cleanUser = username != null ? username.toLowerCase(Locale.ROOT) : "";
+        return cleanIp + "|" + cleanUser;
+    }
+
+    private boolean tryAcquireLoginLock(String lockKey, long now) {
+        if (activeLoginLocks.size() >= MAX_ACTIVE_LOGIN_LOCKS && !activeLoginLocks.containsKey(lockKey)) {
+            activeLoginLocks.entrySet().removeIf(entry -> (now - entry.getValue()) > LOGIN_LOCK_TTL_MILLIS);
+            trimMapIfFull(activeLoginLocks, MAX_ACTIVE_LOGIN_LOCKS);
+        }
+        final boolean[] acquired = {false};
+        activeLoginLocks.compute(lockKey, (k, prev) -> {
+            if (prev != null && (now - prev) < LOGIN_LOCK_TTL_MILLIS) {
+                return prev;
+            }
+            acquired[0] = true;
+            return now;
+        });
+        return acquired[0];
+    }
+
+    private void putSession(InetSocketAddress address, LoginSession session) {
+        if (address == null) {
+            return;
+        }
+        if (sessions.size() >= MAX_SESSIONS && !sessions.containsKey(address)) {
+            sessions.entrySet().removeIf(entry -> entry.getValue().isExpired(SESSION_MAX_AGE_MILLIS));
+            trimMapIfFull(sessions, MAX_SESSIONS);
+        }
+        sessions.put(address, session);
+    }
+
+    private static <K, V> void trimMapIfFull(Map<K, V> map, int maxCapacity) {
+        if (map.size() < maxCapacity) {
+            return;
+        }
+        int toRemove = Math.max(1, maxCapacity / 4);
+        Iterator<K> it = map.keySet().iterator();
+        while (it.hasNext() && toRemove > 0) {
+            it.next();
+            it.remove();
+            toRemove--;
+        }
+    }
+
+    private String getConnectionThrottledMessage() {
+        return plugin.getConfig().getString("messages.connection-throttled", DEFAULT_THROTTLED_MESSAGE);
     }
 
     @Override
@@ -95,6 +166,8 @@ public class ProtocolLibAuthListener extends PacketAdapter {
         }
 
         InetSocketAddress address = player.getAddress();
+        String ip = (address != null && address.getAddress() != null)
+                ? address.getAddress().getHostAddress() : "";
         UUID clientUuid = packet.getUUIDs().readSafely(0);
 
         boolean floodgateEnabled = plugin.getFloodgateService().isFloodgateInstalled();
@@ -126,17 +199,27 @@ public class ProtocolLibAuthListener extends PacketAdapter {
             LoginSession session = new LoginSession(finalUsername);
             session.setAccountType(AccountType.BEDROCK);
             session.setAuthenticated(true);
-            sessions.put(address, session);
+            putSession(address, session);
             return;
         }
 
-        LoginSession existingSession = sessions.get(address);
+        LoginSession existingSession = address != null ? sessions.get(address) : null;
         if (existingSession != null && existingSession.isAuthenticated()) {
             plugin.debug("Passing verified START packet for " + username + " to Paper server.");
             return;
         }
 
-        sessions.remove(address);
+        if (address != null) {
+            sessions.remove(address);
+        }
+
+        boolean isExempt = plugin.getAltDetectionService() != null
+                && plugin.getAltDetectionService().isExemptCached(clientUuid, username, ip);
+        if (!isExempt && rateLimiter != null && !rateLimiter.allow(ip)) {
+            kickPlayer(player, getConnectionThrottledMessage());
+            packetEvent.setCancelled(true);
+            return;
+        }
 
         // PRIORITY CHECK 1: Guard against Java collision when Bedrock is in-transit (passing checkpoints)!
         if (plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().isBedrockLoginInProgress(username)) {
@@ -144,24 +227,21 @@ public class ProtocolLibAuthListener extends PacketAdapter {
             String kickMsg = "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
                     "<yellow>Your account is currently logging in from Bedrock Edition.</yellow><newline>" +
                     "<gray>Please wait a few moments for the Bedrock session to finish connecting.</gray>";
-            releaseLoginLock(username);
+            releaseLoginLock(ip, username);
             kickPlayer(player, kickMsg);
             packetEvent.setCancelled(true);
             return;
         }
 
-        // PRIORITY CHECK 2: Rapid Concurrent Login Mutex per Username
-        long now = System.currentTimeMillis();
-        Long prevLock = activeLoginLocks.putIfAbsent(username.toLowerCase(), now);
-        if (prevLock != null && (now - prevLock) < 10000L) {
-            plugin.debug("Concurrently blocked rapid login attempt for " + username);
+        // PRIORITY CHECK 2: Rapid Concurrent Login Mutex per (IP, Username) so external attackers cannot DoS real users
+        if (!tryAcquireLoginLock(buildLockKey(ip, username), System.currentTimeMillis())) {
+            plugin.debug("Concurrently blocked rapid login attempt for " + username + " from " + ip);
             kickPlayer(player, "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
                     "<yellow>A login attempt for this account is already in progress.</yellow><newline>" +
                     "<gray>Please wait a few seconds before trying again.</gray>");
             packetEvent.setCancelled(true);
             return;
         }
-        activeLoginLocks.put(username.toLowerCase(), now);
 
         // Tahan paket di processing pipeline ProtocolLib
         packetEvent.getAsyncMarker().incrementProcessingDelay();
@@ -190,64 +270,27 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                     }
 
                     // FAST-PATH: Akun resmi terdaftar, langsung kirim Encryption Request
-                    byte[] verifyToken = EncryptionUtil.generateVerifyToken();
-                    LoginSession session = new LoginSession(username);
-                    session.setVerifyToken(verifyToken);
-                    session.setOfficialCandidate(true);
-                    sessions.put(address, session);
-
-                    PacketContainer encRequest = new PacketContainer(PacketType.Login.Server.ENCRYPTION_BEGIN);
-                    encRequest.getStrings().write(0, "");
-                    encRequest.getByteArrays().write(0, EncryptionUtil.getPublicKey().getEncoded());
-                    encRequest.getByteArrays().write(1, verifyToken);
-                    encRequest.getBooleans().writeSafely(0, true);
-
-                    ProtocolLibrary.getProtocolManager().sendServerPacket(player, encRequest);
-                    plugin.debug("Fast-path encryption sent for locked official player: " + username);
-
-                    synchronized (packetEvent.getAsyncMarker().getProcessingLock()) {
-                        packetEvent.setCancelled(true);
-                    }
+                    startOnlineEncryptionChallenge(packetEvent, player, address, username,
+                            "Fast-path encryption sent for locked official player: " + username);
                     ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
                     return;
                 }
 
-                // Query non-blocking Mojang API jika belum di-lock
-                plugin.getMojangService().getOfficialUuid(username).thenAcceptAsync(optMojangUuid -> {
+                // Query non-blocking Mojang API (3-state: OFFICIAL / NOT_FOUND / UNAVAILABLE)
+                plugin.getMojangService().lookupOfficialProfile(username).thenAcceptAsync(lookupResult -> {
                     try {
-                        if (optMojangUuid.isPresent()) {
-                            UUID mojangUuid = optMojangUuid.get();
-                            boolean isClientClaimingOnline = (clientUuid != null && (clientUuid.equals(mojangUuid) || clientUuid.version() == 4));
+                        boolean allowCracked = plugin.getConfig().getBoolean("settings.allow-cracked-on-official-name",
+                                plugin.getConfig().getBoolean("settings.allow-cracked-on-premium-name", true));
 
-                            if (isClientClaimingOnline) {
-                                byte[] verifyToken = EncryptionUtil.generateVerifyToken();
-                                LoginSession session = new LoginSession(username);
-                                session.setVerifyToken(verifyToken);
-                                session.setOfficialCandidate(true);
-                                sessions.put(address, session);
-
-                                PacketContainer encRequest = new PacketContainer(PacketType.Login.Server.ENCRYPTION_BEGIN);
-                                encRequest.getStrings().write(0, "");
-                                encRequest.getByteArrays().write(0, EncryptionUtil.getPublicKey().getEncoded());
-                                encRequest.getByteArrays().write(1, verifyToken);
-                                encRequest.getBooleans().writeSafely(0, true);
-
-                                ProtocolLibrary.getProtocolManager().sendServerPacket(player, encRequest);
-                                plugin.debug(username + " (Official Launcher) is OFFICIAL candidate. Sent Mojang Encryption Request.");
-
-                                synchronized (packetEvent.getAsyncMarker().getProcessingLock()) {
-                                    packetEvent.setCancelled(true);
-                                }
-                            } else {
-                                boolean allowCracked = plugin.getConfig().getBoolean("settings.allow-cracked-on-official-name",
-                                        plugin.getConfig().getBoolean("settings.allow-cracked-on-premium-name", true));
-                                if (allowCracked) {
-                                    LoginSession session = new LoginSession(username);
-                                    session.setAccountType(AccountType.CRACK);
-                                    session.setAuthenticated(true);
-                                    session.setFlaggedCrackedUsingOfficial(true);
-                                    sessions.put(address, session);
-
+                        switch (lookupResult.status()) {
+                            case OFFICIAL -> {
+                                UUID mojangUuid = lookupResult.uuid();
+                                boolean isClientClaimingOnline = (clientUuid != null && (clientUuid.equals(mojangUuid) || clientUuid.version() == 4));
+                                if (isClientClaimingOnline) {
+                                    startOnlineEncryptionChallenge(packetEvent, player, address, username,
+                                            username + " (Official Launcher) is OFFICIAL candidate. Sent Mojang Encryption Request.");
+                                } else if (allowCracked) {
+                                    startCrackedSession(address, username, true);
                                     plugin.getLogger().warning(username + " detected as CRACK launcher using an OFFICIAL username! Proceeding with offline login + ToS Dialog.");
                                 } else {
                                     plugin.getLogger().warning(username + " blocked: strict anti-spoofing enabled in config.yml.");
@@ -262,17 +305,33 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                                     }
                                 }
                             }
-                        } else {
-                            LoginSession session = new LoginSession(username);
-                            session.setAccountType(AccountType.CRACK);
-                            session.setAuthenticated(true);
-                            session.setFlaggedCrackedUsingOfficial(false);
-                            sessions.put(address, session);
-
-                            plugin.debug(username + " is OFFLINE account. Proceeding with cracked login.");
+                            case UNAVAILABLE -> {
+                                boolean isClientClaimingOnline = (clientUuid != null && clientUuid.version() == 4);
+                                if (isClientClaimingOnline) {
+                                    // Never route v4 Official claims to Crack during API outage; verify via hasJoined instead
+                                    startOnlineEncryptionChallenge(packetEvent, player, address, username,
+                                            username + " routed to Mojang sessionserver verification while profile API is unavailable.");
+                                } else if (allowCracked) {
+                                    startCrackedSession(address, username, false);
+                                    plugin.debug(username + " entered cracked login while Mojang profile API is unavailable.");
+                                } else {
+                                    kickPlayer(player, getConnectionThrottledMessage());
+                                    synchronized (packetEvent.getAsyncMarker().getProcessingLock()) {
+                                        packetEvent.setCancelled(true);
+                                    }
+                                }
+                            }
+                            case NOT_FOUND -> {
+                                startCrackedSession(address, username, false);
+                                plugin.debug(username + " is OFFLINE account. Proceeding with cracked login.");
+                            }
                         }
                     } catch (Exception e) {
                         plugin.getLogger().log(Level.SEVERE, "Error checking Mojang UUID for " + username, e);
+                        kickPlayer(player, getConnectionThrottledMessage());
+                        synchronized (packetEvent.getAsyncMarker().getProcessingLock()) {
+                            packetEvent.setCancelled(true);
+                        }
                     } finally {
                         ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
                     }
@@ -282,6 +341,35 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                 ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
             }
         });
+    }
+
+    private void startOnlineEncryptionChallenge(PacketEvent packetEvent, Player player, InetSocketAddress address, String username, String debugLog) {
+        byte[] verifyToken = EncryptionUtil.generateVerifyToken();
+        LoginSession session = new LoginSession(username);
+        session.setVerifyToken(verifyToken);
+        session.setOfficialCandidate(true);
+        putSession(address, session);
+
+        PacketContainer encRequest = new PacketContainer(PacketType.Login.Server.ENCRYPTION_BEGIN);
+        encRequest.getStrings().write(0, "");
+        encRequest.getByteArrays().write(0, EncryptionUtil.getPublicKey().getEncoded());
+        encRequest.getByteArrays().write(1, verifyToken);
+        encRequest.getBooleans().writeSafely(0, true);
+
+        ProtocolLibrary.getProtocolManager().sendServerPacket(player, encRequest);
+        plugin.debug(debugLog);
+
+        synchronized (packetEvent.getAsyncMarker().getProcessingLock()) {
+            packetEvent.setCancelled(true);
+        }
+    }
+
+    private void startCrackedSession(InetSocketAddress address, String username, boolean flaggedOfficial) {
+        LoginSession session = new LoginSession(username);
+        session.setAccountType(AccountType.CRACK);
+        session.setAuthenticated(true);
+        session.setFlaggedCrackedUsingOfficial(flaggedOfficial);
+        putSession(address, session);
     }
 
     private void onEncryptionBegin(PacketEvent packetEvent, Player player) {

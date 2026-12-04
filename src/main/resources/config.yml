@@ -102,6 +102,19 @@ settings:
     # Batas waktu maksimal (detik) bagi pemain di limbo sebelum di-kick
     timeout-seconds: 60
 
+  security:
+    # Rate limiter koneksi login sebelum query database / Mojang API (anti bot flood)
+    rate-limit:
+      enabled: true
+      max-per-ip-per-window: 8
+      per-ip-window-seconds: 10
+      max-global-per-second: 120
+
+    # Circuit breaker saat api.mojang.com / fallback mengalami error atau HTTP 429 beruntun
+    mojang-circuit-breaker:
+      failure-threshold: 5
+      cooldown-seconds: 30
+
   # ========================================================
   # Kebijakan Akun Crack yang Menggunakan Username Official Mojang
   # ========================================================
@@ -119,6 +132,7 @@ settings:
 
 messages:
   service-unavailable: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><gray>The authentication service is temporarily unavailable.</gray><newline><white>Please wait a moment and try reconnecting.</white>"
+  connection-throttled: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><yellow>Connection throttled.</yellow><newline><gray>Please wait a few moments before reconnecting.</gray>"
   logout-kick: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><green>You have successfully logged out from the server.</green><newline><gray>Your auto-login session has been terminated.<newline><white>Please reconnect to log in again.</white>"
   timeout-kick: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><gray>Authentication timed out (60 seconds).</gray><newline><white>Please reconnect and log in promptly.</white>"
 

@@ -106,12 +106,8 @@ public class PlayerJoinListener implements Listener {
         String username = player.getName();
         String ip = getPlayerIp(player);
 
-        if (plugin.getAltDetectionService() != null) {
-            plugin.getAltDetectionService().trackJoin(player, ip);
-        }
-
         if (plugin.getProtocolListener() != null) {
-            plugin.getProtocolListener().releaseLoginLock(username);
+            plugin.getProtocolListener().releaseLoginLock(ip, username);
         }
 
         InetSocketAddress address = player.getAddress();
@@ -209,6 +205,7 @@ public class PlayerJoinListener implements Listener {
     }
 
     private void handleBedrockJoin(Player player, String ip) {
+        trackPostAuthAltJoin(player, ip);
         String xuid = plugin.getFloodgateService().getBedrockXuid(player.getUniqueId());
         Timestamp now = new Timestamp(System.currentTimeMillis());
 
@@ -232,6 +229,7 @@ public class PlayerJoinListener implements Listener {
     }
 
     private void handleOfficialJoin(Player player, String ip) {
+        trackPostAuthAltJoin(player, ip);
         Timestamp now = new Timestamp(System.currentTimeMillis());
         AuthPlayer authPlayer = new AuthPlayer(
             player.getUniqueId(),
@@ -265,6 +263,12 @@ public class PlayerJoinListener implements Listener {
                 SchedulerUtil.runEntity(plugin, player, () -> {
                     plugin.getDialogRenderer().showTosWarningDialog(player);
                 });
+            }
+
+            if (hasActiveSession) {
+                trackPostAuthAltJoin(player, ip);
+            } else {
+                trackPreAuthAltLimbo(player, ip);
             }
 
             SchedulerUtil.runEntity(plugin, player, () -> {
@@ -360,6 +364,12 @@ public class PlayerJoinListener implements Listener {
             boolean isRegistered = optJavaUser.isPresent() && optJavaUser.get().isRegistered();
             boolean hasActiveSession = optJavaUser.isPresent() && optJavaUser.get().isSessionActive(ip);
 
+            if (isOfficial || hasActiveSession) {
+                trackPostAuthAltJoin(player, ip);
+            } else {
+                trackPreAuthAltLimbo(player, ip);
+            }
+
             SchedulerUtil.runEntity(plugin, player, () -> {
                 if (isOfficial) {
                     // Java account is Official: Bedrock player is authenticated via Xbox Live and linked by the owner
@@ -404,10 +414,22 @@ public class PlayerJoinListener implements Listener {
             plugin.getBedrockSyncService().removeActiveLinkedBedrock(player.getUniqueId(), player.getName());
         }
         if (plugin.getProtocolListener() != null) {
-            plugin.getProtocolListener().releaseLoginLock(player.getName());
+            plugin.getProtocolListener().releaseLoginLock(getPlayerIp(player), player.getName());
             if (player.getAddress() != null) {
                 plugin.getProtocolListener().removeSession(player.getAddress());
             }
+        }
+    }
+
+    private void trackPostAuthAltJoin(Player player, String ip) {
+        if (plugin.getAltDetectionService() != null) {
+            plugin.getAltDetectionService().trackJoin(player, ip);
+        }
+    }
+
+    private void trackPreAuthAltLimbo(Player player, String ip) {
+        if (plugin.getAltDetectionService() != null) {
+            plugin.getAltDetectionService().trackLimboPreAuth(player, ip);
         }
     }
 

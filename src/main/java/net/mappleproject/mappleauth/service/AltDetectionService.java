@@ -111,6 +111,28 @@ public class AltDetectionService {
         loadExemptions();
     }
 
+    /**
+     * Lightweight pre-auth limbo tracking: enforces strict concurrent IP limits in memory only
+     * without writing unauthenticated bot UUIDs to alt history or running expensive SQL alt scans.
+     */
+    public void trackLimboPreAuth(Player player, String ip) {
+        if (!isEnabled() || player == null || ip == null || ip.trim().isEmpty()) return;
+        String cleanIp = ip.trim();
+        UUID uuid = player.getUniqueId();
+
+        onlineIpMap.computeIfAbsent(cleanIp, k -> Collections.newSetFromMap(new ConcurrentHashMap<>())).add(uuid);
+
+        if (exemptionsLoaded) {
+            if (isExemptCached(uuid, player.getName(), cleanIp)) return;
+            checkConcurrentLimit(player, cleanIp);
+        } else {
+            altRepository.isExempt(uuid, player.getName(), cleanIp).thenAccept(isExempt -> {
+                if (isExempt) return;
+                checkConcurrentLimit(player, cleanIp);
+            });
+        }
+    }
+
     public void trackJoin(Player player, String ip) {
         if (!isEnabled() || player == null || ip == null || ip.trim().isEmpty()) return;
         String cleanIp = ip.trim();
@@ -134,11 +156,10 @@ public class AltDetectionService {
         }
     }
 
-    private void processAltChecks(Player player, UUID uuid, String cleanIp) {
+    private boolean checkConcurrentLimit(Player player, String cleanIp) {
         boolean strictMode = plugin.getConfig().getBoolean("settings.alts.strict-mode", false);
         int maxConcurrent = plugin.getConfig().getInt("settings.alts.max-concurrent-per-ip", 2);
 
-        // Check concurrent limit if strict
         if (strictMode && maxConcurrent > 0) {
             Set<UUID> currentOnline = onlineIpMap.get(cleanIp);
             if (currentOnline != null && currentOnline.size() > maxConcurrent) {
@@ -148,9 +169,17 @@ public class AltDetectionService {
                             .replace("{limit}", String.valueOf(maxConcurrent));
                     player.kick(MiniMessage.miniMessage().deserialize(msg));
                 });
-                return;
+                return true;
             }
         }
+        return false;
+    }
+
+    private void processAltChecks(Player player, UUID uuid, String cleanIp) {
+        if (checkConcurrentLimit(player, cleanIp)) {
+            return;
+        }
+        boolean strictMode = plugin.getConfig().getBoolean("settings.alts.strict-mode", false);
 
         // Check max registered limit if strict
         int maxAccounts = plugin.getConfig().getInt("settings.alts.max-accounts-per-ip", 3);
