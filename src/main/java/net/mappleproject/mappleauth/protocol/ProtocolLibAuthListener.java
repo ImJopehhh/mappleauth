@@ -5,12 +5,6 @@ import com.comphenix.protocol.ProtocolLibrary;
 import com.comphenix.protocol.events.PacketAdapter;
 import com.comphenix.protocol.events.PacketContainer;
 import com.comphenix.protocol.events.PacketEvent;
-import com.comphenix.protocol.injector.netty.channel.NettyChannelInjector;
-import com.comphenix.protocol.injector.temporary.TemporaryPlayerFactory;
-import com.comphenix.protocol.reflect.FuzzyReflection;
-import com.comphenix.protocol.reflect.accessors.Accessors;
-import com.comphenix.protocol.reflect.accessors.FieldAccessor;
-import com.comphenix.protocol.reflect.accessors.MethodAccessor;
 import com.comphenix.protocol.wrappers.WrappedChatComponent;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import net.kyori.adventure.text.Component;
@@ -23,12 +17,8 @@ import net.mappleproject.mappleauth.mojang.EncryptionUtil;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.entity.Player;
 
-import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
-import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.sql.Timestamp;
 import java.util.Arrays;
@@ -47,18 +37,6 @@ public class ProtocolLibAuthListener extends PacketAdapter {
     private final Map<InetSocketAddress, LoginSession> sessions = new ConcurrentHashMap<>();
     private final Map<String, Long> activeLoginLocks = new ConcurrentHashMap<>();
     private final ScheduledTask cleanupTask;
-
-    // Cached Reflection Objects
-    private static MethodAccessor INJECTOR_METHOD_ACCESSOR;
-    private static FieldAccessor NETWORK_MANAGER_FIELD_ACCESSOR;
-    private static volatile Field CACHED_CHANNEL_FIELD;
-    private static volatile Method CACHED_CIPHER_METHOD;
-    private static volatile Method CACHED_SECRET_KEY_METHOD;
-    private static volatile Field CACHED_SPOOFED_UUID_FIELD;
-    private static volatile Field CACHED_SPOOFED_PROFILE_FIELD;
-    private static volatile Class<?> CACHED_PROPERTY_CLASS;
-    private static volatile java.lang.reflect.Constructor<?> CACHED_PROP_CONST_3;
-    private static volatile java.lang.reflect.Constructor<?> CACHED_PROP_CONST_2;
 
     public ProtocolLibAuthListener(MappleAuth plugin) {
         super(params()
@@ -349,9 +327,9 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                 SecretKey loginKey = new SecretKeySpec(sharedSecret, "AES");
 
                 // 3. Aktifkan enkripsi AES/CFB8 di socket Netty Paper
-                Object networkManager = getNetworkManager(player);
+                Object networkManager = ConnectionReflectionAdapter.getNetworkManager(player);
                 if (networkManager != null) {
-                    boolean encOk = enableEncryption(networkManager, loginKey);
+                    boolean encOk = ConnectionReflectionAdapter.enableEncryption(networkManager, loginKey, plugin);
                     if (!encOk) {
                         kickPlayer(player, "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><red>Failed to enable Minecraft network encryption.</red>");
                         ProtocolLibrary.getProtocolManager().getAsynchronousManager().signalPacketTransmission(packetEvent);
@@ -375,7 +353,7 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                             plugin.debug(session.getUsername() + " SUCCESS Mojang verification! Assigning Online UUID: " + result.onlineUuid());
 
                             if (networkManager != null) {
-                                setSpoofedData(networkManager, result.onlineUuid(), result.texturesValue(), result.texturesSignature());
+                                ConnectionReflectionAdapter.setSpoofedData(networkManager, result.onlineUuid(), result.texturesValue(), result.texturesSignature(), plugin);
                             }
 
                             plugin.getAuthRepository().saveOrUpdate(new AuthPlayer(
@@ -419,169 +397,18 @@ public class ProtocolLibAuthListener extends PacketAdapter {
     }
 
     private void kickPlayer(Player player, String reason) {
+        Component component = MiniMessage.miniMessage().deserialize(reason);
         try {
-            Component component = MiniMessage.miniMessage().deserialize(reason);
             String json = GsonComponentSerializer.gson().serialize(component);
             PacketContainer kickPacket = new PacketContainer(DISCONNECT);
             kickPacket.getChatComponents().write(0, WrappedChatComponent.fromJson(json));
             ProtocolLibrary.getProtocolManager().sendServerPacket(player, kickPacket);
         } catch (Exception ignored) {
         } finally {
-            try {
-                player.kick(MiniMessage.miniMessage().deserialize(reason));
-            } catch (Throwable t) {
-                player.kickPlayer(reason);
-            }
-        }
-    }
-
-    private Object getNetworkManager(Player player) {
-        if (player == null) return null;
-        try {
-            if (player.getClass().getName().contains("TemporaryPlayer")) {
-                if (INJECTOR_METHOD_ACCESSOR == null) {
-                    INJECTOR_METHOD_ACCESSOR = Accessors.getMethodAccessorOrNull(
-                            TemporaryPlayerFactory.class, "getInjectorFromPlayer", Player.class
-                    );
-                }
-                if (NETWORK_MANAGER_FIELD_ACCESSOR == null) {
-                    NETWORK_MANAGER_FIELD_ACCESSOR = Accessors.getFieldAccessorOrNull(
-                            NettyChannelInjector.class, "networkManager", Object.class
-                    );
-                }
-                if (INJECTOR_METHOD_ACCESSOR != null && NETWORK_MANAGER_FIELD_ACCESSOR != null) {
-                    Object injector = INJECTOR_METHOD_ACCESSOR.invoke(null, player);
-                    if (injector != null) {
-                        return NETWORK_MANAGER_FIELD_ACCESSOR.get(injector);
-                    }
-                }
-            } else {
-                // Bukkit CraftPlayer (in-game)
-                Method getHandleMethod = player.getClass().getMethod("getHandle");
-                Object serverPlayer = getHandleMethod.invoke(player);
-                Field connectionField = serverPlayer.getClass().getField("connection");
-                Object playerConnection = connectionField.get(serverPlayer);
-                if (playerConnection != null) {
-                    for (Field f : playerConnection.getClass().getDeclaredFields()) {
-                        String typeName = f.getType().getSimpleName();
-                        if (typeName.equals("Connection") || typeName.equals("NetworkManager")) {
-                            f.setAccessible(true);
-                            return f.get(playerConnection);
-                        }
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-            // Silently handle if not obtainable
-        }
-        return null;
-    }
-
-    private boolean enableEncryption(Object networkManager, SecretKey loginKey) {
-        try {
-            Method cipherMethod = CACHED_CIPHER_METHOD;
-            Method secretKeyMethod = CACHED_SECRET_KEY_METHOD;
-
-            if (cipherMethod == null && secretKeyMethod == null) {
-                Class<?> current = networkManager.getClass();
-                while (current != null && cipherMethod == null && secretKeyMethod == null) {
-                    for (Method m : current.getDeclaredMethods()) {
-                        Class<?>[] params = m.getParameterTypes();
-                        if (params.length == 2 && params[0] == Cipher.class && params[1] == Cipher.class) {
-                            cipherMethod = m;
-                            cipherMethod.setAccessible(true);
-                            CACHED_CIPHER_METHOD = cipherMethod;
-                            break;
-                        } else if (params.length == 1 && params[0] == SecretKey.class) {
-                            secretKeyMethod = m;
-                            secretKeyMethod.setAccessible(true);
-                            CACHED_SECRET_KEY_METHOD = secretKeyMethod;
-                        }
-                    }
-                    current = current.getSuperclass();
-                }
-            }
-
-            if (cipherMethod != null) {
-                Cipher decryptCipher = Cipher.getInstance("AES/CFB8/NoPadding");
-                decryptCipher.init(Cipher.DECRYPT_MODE, loginKey, new IvParameterSpec(loginKey.getEncoded()));
-
-                Cipher encryptCipher = Cipher.getInstance("AES/CFB8/NoPadding");
-                encryptCipher.init(Cipher.ENCRYPT_MODE, loginKey, new IvParameterSpec(loginKey.getEncoded()));
-
-                cipherMethod.invoke(networkManager, decryptCipher, encryptCipher);
-                plugin.debug("Successfully enabled AES/CFB8 encryption on connection (" + cipherMethod.getName() + ").");
-                return true;
-            } else if (secretKeyMethod != null) {
-                secretKeyMethod.invoke(networkManager, loginKey);
-                plugin.debug("Successfully enabled encryption via SecretKey method: " + secretKeyMethod.getName());
-                return true;
-            } else {
-                plugin.getLogger().severe("Could not find any encryption method on " + networkManager.getClass().getName());
-                return false;
-            }
-        } catch (Exception e) {
-            plugin.getLogger().log(Level.SEVERE, "Failed to enable AES/CFB8 encryption on networkManager", e);
-            return false;
-        }
-    }
-
-    private void setSpoofedData(Object networkManager, UUID officialUuid, String textureValue, String textureSignature) {
-        if (networkManager == null || officialUuid == null) return;
-        try {
-            Field uuidField = CACHED_SPOOFED_UUID_FIELD;
-            if (uuidField == null) {
-                Class<?> clazz = networkManager.getClass();
-                while (clazz != null && uuidField == null) {
-                    try {
-                        uuidField = clazz.getDeclaredField("spoofedUUID");
-                        uuidField.setAccessible(true);
-                        CACHED_SPOOFED_UUID_FIELD = uuidField;
-                    } catch (NoSuchFieldException ignored) {
-                        clazz = clazz.getSuperclass();
-                    }
-                }
-            }
-            if (uuidField != null) {
-                uuidField.set(networkManager, officialUuid);
-                plugin.debug("Successfully set spoofedUUID: " + officialUuid);
-            }
-        } catch (Exception e) {
-            plugin.getLogger().log(Level.WARNING, "Failed to set spoofedUUID on networkManager", e);
-        }
-
-        if (textureValue != null) {
-            try {
-                Field profileField = CACHED_SPOOFED_PROFILE_FIELD;
-                if (profileField == null) {
-                    Class<?> clazz = networkManager.getClass();
-                    while (clazz != null && profileField == null) {
-                        try {
-                            profileField = clazz.getDeclaredField("spoofedProfile");
-                            profileField.setAccessible(true);
-                            CACHED_SPOOFED_PROFILE_FIELD = profileField;
-                        } catch (NoSuchFieldException ignored) {
-                            clazz = clazz.getSuperclass();
-                        }
-                    }
-                }
-                if (profileField != null) {
-                    if (CACHED_PROPERTY_CLASS == null) {
-                        CACHED_PROPERTY_CLASS = Class.forName("com.mojang.authlib.properties.Property");
-                        CACHED_PROP_CONST_3 = CACHED_PROPERTY_CLASS.getConstructor(String.class, String.class, String.class);
-                        CACHED_PROP_CONST_2 = CACHED_PROPERTY_CLASS.getConstructor(String.class, String.class);
-                    }
-                    Object prop = (textureSignature != null)
-                            ? CACHED_PROP_CONST_3.newInstance("textures", textureValue, textureSignature)
-                            : CACHED_PROP_CONST_2.newInstance("textures", textureValue);
-
-                    Object array = java.lang.reflect.Array.newInstance(CACHED_PROPERTY_CLASS, 1);
-                    java.lang.reflect.Array.set(array, 0, prop);
-                    profileField.set(networkManager, array);
-                    plugin.debug("Successfully set spoofedProfile skin textures for " + officialUuid);
-                }
-            } catch (Exception e) {
-                plugin.getLogger().log(Level.WARNING, "Failed to set spoofedProfile on networkManager", e);
+            if (!player.getClass().getName().contains("TemporaryPlayer")) {
+                try {
+                    player.kick(component);
+                } catch (Throwable ignored) {}
             }
         }
     }
@@ -600,34 +427,7 @@ public class ProtocolLibAuthListener extends PacketAdapter {
         if (!plugin.getFloodgateService().isFloodgateInstalled()) {
             return false;
         }
-        Object networkManager = getNetworkManager(player);
-        if (networkManager == null) return false;
-        try {
-            Field channelField = CACHED_CHANNEL_FIELD;
-            if (channelField == null) {
-                Class<?> clazz = networkManager.getClass();
-                while (clazz != null && channelField == null) {
-                    try {
-                        channelField = clazz.getDeclaredField("channel");
-                        channelField.setAccessible(true);
-                        CACHED_CHANNEL_FIELD = channelField;
-                    } catch (NoSuchFieldException ignored) {
-                        clazz = clazz.getSuperclass();
-                    }
-                }
-            }
-            if (channelField != null) {
-                io.netty.channel.Channel ch = (io.netty.channel.Channel) channelField.get(networkManager);
-                if (ch != null) {
-                    for (String name : ch.pipeline().names()) {
-                        if (name.toLowerCase().contains("floodgate")) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        } catch (Throwable ignored) {}
-        return false;
+        return ConnectionReflectionAdapter.isFloodgateChannel(player);
     }
 }
 

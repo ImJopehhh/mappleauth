@@ -155,11 +155,7 @@ public class AuthService {
                         "<green>You have successfully logged out from the server.</green><newline>" +
                         "<gray>Your auto-login session has been terminated.<newline>" +
                         "<white>Please reconnect to log in again.</white>");
-                try {
-                    player.kick(MiniMessage.miniMessage().deserialize(kickMsg));
-                } catch (Throwable t) {
-                    player.kickPlayer("You have successfully logged out from the server.");
-                }
+                player.kick(MiniMessage.miniMessage().deserialize(kickMsg));
             });
             return true;
         });
