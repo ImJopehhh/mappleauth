@@ -11,6 +11,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickCallback;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.mappleproject.mappleauth.MappleAuth;
+import net.mappleproject.mappleauth.util.ChatUI;
 import org.bukkit.Bukkit;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
@@ -88,10 +89,10 @@ public class AuthDialogRenderer {
                             pendingTosPlayers.remove(player.getUniqueId());
                             plugin.getAuthRepository().setTosAccepted(player.getUniqueId(), true);
                             player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
-                            player.sendMessage(MM.deserialize("<dark_gray>[<gradient:#f5af19:#e17055><bold>MappleAuth</bold></gradient>]</dark_gray> <gold>ToS agreement accepted. Welcome to MappleAuth!</gold>"));
+                            ChatUI.sendSuccess(player, "ToS agreement accepted. Welcome to MappleAuth!");
                         } else {
                             player.playSound(player.getLocation(), Sound.ENTITY_VILLAGER_NO, 1.0f, 1.0f);
-                            player.sendMessage(MM.deserialize("<dark_gray>[<gradient:#f5af19:#e17055><bold>MappleAuth</bold></gradient>]</dark_gray> <red><b>[!] WARNING:</b> You must check the <b>'I understand & accept the risk'</b> box to proceed!</red>"));
+                            ChatUI.sendWarning(player, "You must check the <b>'I understand & accept the risk'</b> box to proceed!");
                             showTosWarningDialog(player);
                         }
                     });
