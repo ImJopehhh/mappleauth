@@ -19,6 +19,7 @@ import net.mappleproject.mappleauth.protocol.ProtocolLibAuthListener;
 import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
+import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.command.PluginCommand;
 import org.bukkit.plugin.java.JavaPlugin;
 
@@ -166,6 +167,10 @@ public final class MappleAuth extends JavaPlugin {
     public void onDisable() {
         getLogger().info("Disabling MappleAuth...");
 
+        if (protocolListener != null) {
+            protocolListener.shutdown();
+        }
+
         if (bedrockSyncService != null) {
             bedrockSyncService.unregisterFloodgateHook();
         }
@@ -191,7 +196,7 @@ public final class MappleAuth extends JavaPlugin {
 
     private void schedulePostStartupLockdownBanner() {
         boolean unconfigured = databaseManager != null && databaseManager.isLockdownUnconfigured();
-        getServer().getGlobalRegionScheduler().runDelayed(this, task -> {
+        SchedulerUtil.runGlobalDelayed(this, () -> {
             if (unconfigured) {
                 getLogger().severe("MySQL database is enabled in config.yml, but connection settings are empty/default.");
                 getLogger().severe("Misconfigured? Check our official wiki for MySQL setup, or switch database.type to SQLITE in config.yml.");

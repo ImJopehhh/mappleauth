@@ -3,6 +3,7 @@ package net.mappleproject.mappleauth.command;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -213,7 +214,7 @@ public class MemberAuthCommand implements CommandExecutor, TabCompleter {
             java.util.Optional<net.mappleproject.mappleauth.database.BedrockSyncRepository.BedrockLink> optLink =
                     plugin.getBedrockSyncService() != null ? plugin.getBedrockSyncService().getCachedLinkByJavaUuid(player.getUniqueId()) : java.util.Optional.empty();
 
-            plugin.getServer().getScheduler().runTask(plugin, () -> {
+            SchedulerUtil.runEntity(plugin, player, () -> {
                 ChatUI.sendHeader(player, "MAPPLEAUTH", "YOUR ACCOUNT PROFILE");
                 ChatUI.sendItem(player, "Account Name", "<yellow>" + authPlayer.getUsername() + "</yellow>");
                 ChatUI.sendItem(player, "UUID", "<gray>" + authPlayer.getUuid() + "</gray>");

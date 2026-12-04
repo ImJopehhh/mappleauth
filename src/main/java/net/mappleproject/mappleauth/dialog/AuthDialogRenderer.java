@@ -12,7 +12,7 @@ import net.kyori.adventure.text.event.ClickCallback;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.util.ChatUI;
-import org.bukkit.Bukkit;
+import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 
@@ -84,7 +84,7 @@ public class AuthDialogRenderer {
                 .width(buttonWidth)
                 .action(DialogAction.customClick((view, audience) -> {
                     Boolean agreed = view.getBoolean("tos_agreement");
-                    Bukkit.getScheduler().runTask(plugin, () -> {
+                    SchedulerUtil.runEntity(plugin, player, () -> {
                         if (Boolean.TRUE.equals(agreed)) {
                             pendingTosPlayers.remove(player.getUniqueId());
                             plugin.getAuthRepository().setTosAccepted(player.getUniqueId(), true);
@@ -105,7 +105,7 @@ public class AuthDialogRenderer {
                 .tooltip(MM.deserialize("<gray>Disconnect from the server to change your username in your launcher</gray>"))
                 .width(buttonWidth)
                 .action(DialogAction.customClick((view, audience) -> {
-                    Bukkit.getScheduler().runTask(plugin, () -> {
+                    SchedulerUtil.runEntity(plugin, player, () -> {
                         pendingTosPlayers.remove(player.getUniqueId());
                         player.kick(MM.deserialize(
                                 "<red><b>You chose to disconnect from the server.</b><newline><newline>" +

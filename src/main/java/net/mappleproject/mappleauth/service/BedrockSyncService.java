@@ -1,5 +1,6 @@
 package net.mappleproject.mappleauth.service;
 
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository;
@@ -8,6 +9,7 @@ import net.mappleproject.mappleauth.database.BedrockSyncRepository.SyncToken;
 import net.mappleproject.mappleauth.floodgate.BedrockHandshakeHandler;
 import net.mappleproject.mappleauth.floodgate.FloodgateService;
 import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.entity.Player;
 import org.geysermc.floodgate.api.InstanceHolder;
 import org.geysermc.floodgate.api.handshake.HandshakeHandlers;
@@ -46,20 +48,17 @@ public class BedrockSyncService {
     private final Set<String> activeLinkedBedrockUsernames = ConcurrentHashMap.newKeySet();
 
     private int handshakeHandlerId = -1;
+    private final ScheduledTask cleanupTask;
 
     public BedrockSyncService(MappleAuth plugin, BedrockSyncRepository repository, FloodgateService floodgateService) {
         this.plugin = plugin;
         this.repository = repository;
         this.floodgateService = floodgateService;
 
-        // 1. Muat seluruh cache tautan dari database ke memori
         loadCache();
-
-        // 2. Hubungkan HandshakeHandler ke engine Floodgate resmi
         registerFloodgateHook();
 
-        // 3. Task berkala membersihkan token & sesi pengawalan kadaluarsa
-        plugin.getServer().getScheduler().runTaskTimerAsynchronously(plugin, () -> {
+        this.cleanupTask = SchedulerUtil.runAsyncTimer(plugin, () -> {
             repository.cleanExpiredTokens();
             pendingSessions.entrySet().removeIf(entry -> {
                 boolean expired = entry.getValue().isExpired();
@@ -74,7 +73,7 @@ public class BedrockSyncService {
                 }
                 return expired;
             });
-        }, 1200L, 1200L); // Setiap 60 detik
+        }, 60L, 60L);
     }
 
     public void loadCache() {
@@ -113,6 +112,7 @@ public class BedrockSyncService {
     }
 
     public void unregisterFloodgateHook() {
+        SchedulerUtil.cancel(cleanupTask);
         if (handshakeHandlerId != -1) {
             try {
                 HandshakeHandlers handlers = InstanceHolder.getHandshakeHandlers();
@@ -304,7 +304,7 @@ public class BedrockSyncService {
             String cleanBedrockName = bedrockPlayer.getName().replace(".", "");
 
             repository.saveToken(token, xuid, cleanBedrockName, target.getUsername(), expiresAt).thenRun(() -> {
-                plugin.getServer().getScheduler().runTask(plugin, () -> {
+                SchedulerUtil.runEntity(plugin, bedrockPlayer, () -> {
                     ChatUI.sendHeader(bedrockPlayer, "MAPPLEAUTH", "LINKING INITIATED");
                     ChatUI.sendItem(bedrockPlayer, "Target Java", "<yellow>" + target.getUsername() + "</yellow>");
                     ChatUI.sendItem(bedrockPlayer, "Link Code", "<gold><b>" + token + "</b></gold>");
@@ -362,7 +362,7 @@ public class BedrockSyncService {
                 linksByJavaUuid.put(javaUuid, newLink);
                 repository.deleteToken(token);
 
-                plugin.getServer().getScheduler().runTask(plugin, () -> {
+                SchedulerUtil.runEntity(plugin, javaPlayer, () -> {
                     ChatUI.sendHeader(javaPlayer, "MAPPLEAUTH", "ACCOUNT LINKED SUCCESSFULLY");
                     ChatUI.sendItem(javaPlayer, "Bedrock Gamertag", "<green><b>" + bedrockName + "</b></green>");
                     ChatUI.sendItem(javaPlayer, "Xbox Live XUID", "<gray>" + bedrockXuid + "</gray>");
@@ -371,11 +371,11 @@ public class BedrockSyncService {
 
                     for (Player online : plugin.getServer().getOnlinePlayers()) {
                         if (online.getName().equalsIgnoreCase(bedrockName) || online.getName().equalsIgnoreCase("." + bedrockName)) {
-                            online.kick(MiniMessage.miniMessage().deserialize(
+                            SchedulerUtil.runEntity(plugin, online, () -> online.kick(MiniMessage.miniMessage().deserialize(
                                     "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
                                     "<green>Your Bedrock account has been linked to Java account <b>" + javaName + "</b>!</green><newline>" +
                                     "<gray>Please reconnect from Bedrock Edition to join with your Java profile.</gray>"
-                            ));
+                            )));
                             break;
                         }
                     }
@@ -412,7 +412,7 @@ public class BedrockSyncService {
         String cleanTarget = targetBedrockGamertag != null ? targetBedrockGamertag.replace(".", "").trim() : "";
 
         repository.saveToken(token, "PENDING", cleanTarget, javaPlayer.getName(), expiresAt).thenRun(() -> {
-            plugin.getServer().getScheduler().runTask(plugin, () -> {
+            SchedulerUtil.runEntity(plugin, javaPlayer, () -> {
                 ChatUI.sendHeader(javaPlayer, "MAPPLEAUTH", "LINKING INITIATED");
                 ChatUI.sendItem(javaPlayer, "Java Profile", "<yellow>" + javaPlayer.getName() + "</yellow>");
                 ChatUI.sendItem(javaPlayer, "Link Code", "<gold><b>" + token + "</b></gold>");
@@ -482,7 +482,7 @@ public class BedrockSyncService {
                     linksByJavaUuid.put(javaUuid, newLink);
                     repository.deleteToken(token);
 
-                    plugin.getServer().getScheduler().runTask(plugin, () -> {
+                    SchedulerUtil.runEntity(plugin, bedrockPlayer, () -> {
                         ChatUI.sendHeader(bedrockPlayer, "MAPPLEAUTH", "ACCOUNT LINKED SUCCESSFULLY");
                         ChatUI.sendItem(bedrockPlayer, "Bedrock Gamertag", "<green><b>" + cleanBedrockName + "</b></green>");
                         ChatUI.sendItem(bedrockPlayer, "Xbox Live XUID", "<gray>" + xuid + "</gray>");
@@ -515,7 +515,7 @@ public class BedrockSyncService {
                 linksByJavaUuid.remove(uuid);
                 activeLinkedBedrockPlayers.remove(uuid);
 
-                plugin.getServer().getScheduler().runTask(plugin, () -> {
+                SchedulerUtil.runEntity(plugin, player, () -> {
                     ChatUI.sendSuccess(player, "Your Bedrock account link (<yellow>" + link.bedrockName() + "</yellow>) has been successfully removed!");
                 });
             } else {

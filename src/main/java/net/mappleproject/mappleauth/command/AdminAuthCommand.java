@@ -4,6 +4,7 @@ import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
@@ -293,7 +294,7 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
                 ChatUI.sendSuccess(sender, "Account <yellow>" + target + "</yellow> was successfully removed from the database.");
                 Player online = plugin.getServer().getPlayerExact(target);
                 if (online != null && online.isOnline()) {
-                    plugin.getServer().getScheduler().runTask(plugin, () -> {
+                    SchedulerUtil.runEntity(plugin, online, () -> {
                         plugin.getLimboManager().putInLimbo(online, false);
                         ChatUI.sendWarning(online, "Your account has been unregistered by an administrator.");
                     });
@@ -342,7 +343,7 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
 
             AuthPlayer player = optPlayer.get();
             plugin.getAltDetectionService().scanAlts(player.getUuid(), player.getUsername(), player.getLastIp()).thenAccept(report -> {
-                plugin.getServer().getScheduler().runTask(plugin, () -> {
+                SchedulerUtil.runSender(plugin, sender, () -> {
                     ChatUI.sendHeader(sender, "MAPPLEAUTH", "ALT ACCOUNTS: " + player.getUsername());
                     ChatUI.sendItem(sender, "Target Player", "<yellow>" + player.getUsername() + "</yellow> (" + formatAccountType(player.getAccountType()) + ")");
                     ChatUI.sendItem(sender, "Last Recorded IP", "<white>" + (player.getLastIp() != null ? player.getLastIp() : "Unknown") + "</white>");
@@ -372,7 +373,7 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
         String cleanIp = ip.trim();
         plugin.getAltDetectionService().scanAltsByIp(cleanIp).thenAccept(entries -> {
             int onlineCount = plugin.getAltDetectionService().getOnlineCountOnIp(cleanIp);
-            plugin.getServer().getScheduler().runTask(plugin, () -> {
+            SchedulerUtil.runSender(plugin, sender, () -> {
                 ChatUI.sendHeader(sender, "MAPPLEAUTH", "IP AUDIT: " + cleanIp);
                 ChatUI.sendItem(sender, "IP Address", "<white>" + cleanIp + "</white>");
                 ChatUI.sendItem(sender, "Currently Online", "<green><b>" + onlineCount + "</b> player(s)</green>");
@@ -429,7 +430,7 @@ public class AdminAuthCommand implements CommandExecutor, TabCompleter {
             }
             case "list" -> {
                 plugin.getAltRepository().getExemptions().thenAccept(list -> {
-                    plugin.getServer().getScheduler().runTask(plugin, () -> {
+                    SchedulerUtil.runSender(plugin, sender, () -> {
                         ChatUI.sendHeader(sender, "MAPPLEAUTH", "ALT EXEMPTIONS LIST");
                         if (list.isEmpty()) {
                             ChatUI.sendInfo(sender, "No active alt exemptions found.");

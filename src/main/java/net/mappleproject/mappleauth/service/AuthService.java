@@ -6,6 +6,7 @@ import net.mappleproject.mappleauth.limbo.AuthLimboManager;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.mindrot.jbcrypt.BCrypt;
@@ -69,7 +70,7 @@ public class AuthService {
             );
 
             return plugin.getAuthRepository().saveOrUpdate(newPlayer).thenApply(v -> {
-                plugin.getServer().getScheduler().runTask(plugin, () -> {
+                SchedulerUtil.runEntity(plugin, player, () -> {
                     limboManager.releaseFromLimbo(player);
                     ChatUI.sendSuccess(player, "Registration successful! Welcome to MappleAuth.");
                     ChatUI.sendInfo(player, "Auto-login session is now active.");
@@ -120,8 +121,10 @@ public class AuthService {
                 int attempts = limboManager.recordFailedAttempt(player, ip);
                 int maxAttempts = plugin.getConfig().getInt("settings.cracked.max-failed-attempts", 5);
                 if (attempts < maxAttempts) {
-                    ChatUI.sendError(player, "Incorrect password! Attempts: " + attempts + "/" + maxAttempts + ".");
-                    player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1.0f, 0.8f);
+                    SchedulerUtil.runEntity(plugin, player, () -> {
+                        ChatUI.sendError(player, "Incorrect password! Attempts: " + attempts + "/" + maxAttempts + ".");
+                        player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1.0f, 0.8f);
+                    });
                 }
                 return CompletableFuture.completedFuture(false);
             }
@@ -131,7 +134,7 @@ public class AuthService {
             Timestamp sessionExpiry = new Timestamp(System.currentTimeMillis() + (sessionHours * 3600 * 1000L));
 
             return plugin.getAuthRepository().updateSessionExpiry(uuid, ip, sessionExpiry).thenApply(v -> {
-                plugin.getServer().getScheduler().runTask(plugin, () -> {
+                SchedulerUtil.runEntity(plugin, player, () -> {
                     limboManager.releaseFromLimbo(player);
                     ChatUI.sendSuccess(player, "Login successful! Enjoy the game.");
                     ChatUI.sendInfo(player, "Auto-login session is now active.");
@@ -145,7 +148,7 @@ public class AuthService {
     public CompletableFuture<Boolean> logout(Player player) {
         UUID uuid = player.getUniqueId();
         return plugin.getAuthRepository().clearSession(uuid).thenApply(v -> {
-            plugin.getServer().getScheduler().runTask(plugin, () -> {
+            SchedulerUtil.runEntity(plugin, player, () -> {
                 limboManager.cleanup(uuid);
                 String kickMsg = plugin.getConfig().getString("messages.logout-kick",
                         "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
@@ -190,8 +193,10 @@ public class AuthService {
 
             String newHash = BCrypt.hashpw(newPassword, BCrypt.gensalt(10));
             return plugin.getAuthRepository().updatePassword(uuid, newHash).thenApply(v -> {
-                ChatUI.sendSuccess(player, "Password updated successfully!");
-                player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.5f);
+                SchedulerUtil.runEntity(plugin, player, () -> {
+                    ChatUI.sendSuccess(player, "Password updated successfully!");
+                    player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.5f);
+                });
                 return true;
             });
         });

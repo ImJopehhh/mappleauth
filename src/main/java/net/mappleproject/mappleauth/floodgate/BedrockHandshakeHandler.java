@@ -4,6 +4,7 @@ import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository.BedrockLink;
 import net.mappleproject.mappleauth.model.AuthPlayer;
+import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.entity.Player;
 import org.geysermc.floodgate.api.handshake.HandshakeData;
 import org.geysermc.floodgate.api.handshake.HandshakeHandler;
@@ -52,7 +53,7 @@ public class BedrockHandshakeHandler implements HandshakeHandler {
         Player onlineJava = plugin.getServer().getPlayer(javaUuid);
         if (onlineJava != null && onlineJava.isOnline()) {
             plugin.getLogger().info("[SJB Guard] Java account " + javaUsername + " is already online. Disconnecting existing Java session for Bedrock login.");
-            plugin.getServer().getScheduler().runTask(plugin, () -> {
+            SchedulerUtil.runEntity(plugin, onlineJava, () -> {
                 onlineJava.kick(MiniMessage.miniMessage().deserialize(
                         "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
                         "<gray>You were disconnected because your account logged in from Bedrock Edition.</gray>"

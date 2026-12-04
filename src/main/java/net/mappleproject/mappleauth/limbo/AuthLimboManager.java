@@ -1,13 +1,14 @@
 package net.mappleproject.mappleauth.limbo;
 
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
-import org.bukkit.scheduler.BukkitTask;
 
 import java.util.Map;
 import java.util.Set;
@@ -20,8 +21,8 @@ public class AuthLimboManager {
 
     private final MappleAuth plugin;
     private final Set<UUID> unauthenticatedPlayers = ConcurrentHashMap.newKeySet();
-    private final Map<UUID, BukkitTask> timeoutTasks = new ConcurrentHashMap<>();
-    private final Map<UUID, BukkitTask> reminderTasks = new ConcurrentHashMap<>();
+    private final Map<UUID, ScheduledTask> timeoutTasks = new ConcurrentHashMap<>();
+    private final Map<UUID, ScheduledTask> reminderTasks = new ConcurrentHashMap<>();
     private final Map<UUID, Integer> failedAttempts = new ConcurrentHashMap<>();
     private final Map<String, Long> ipLockouts = new ConcurrentHashMap<>();
 
@@ -74,7 +75,7 @@ public class AuthLimboManager {
 
         // Timeout 60s timer (auto-kick)
         int timeoutSec = plugin.getConfig().getInt("settings.cracked.timeout-seconds", 60);
-        BukkitTask timeoutTask = plugin.getServer().getScheduler().runTaskLater(plugin, () -> {
+        ScheduledTask timeoutTask = SchedulerUtil.runEntityDelayed(plugin, player, () -> {
             if (isUnauthenticated(uuid) && player.isOnline()) {
                 String kickMsg = plugin.getConfig().getString("messages.timeout-kick",
                     "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
@@ -83,10 +84,12 @@ public class AuthLimboManager {
                 player.kick(MM.deserialize(kickMsg));
             }
         }, timeoutSec * 20L);
-        timeoutTasks.put(uuid, timeoutTask);
+        if (timeoutTask != null) {
+            timeoutTasks.put(uuid, timeoutTask);
+        }
 
         // Reminder timer repeating every 10s
-        BukkitTask reminderTask = plugin.getServer().getScheduler().runTaskTimer(plugin, () -> {
+        ScheduledTask reminderTask = SchedulerUtil.runEntityTimer(plugin, player, () -> {
             if (isUnauthenticated(uuid) && player.isOnline()) {
                 if (isRegistered) {
                     ChatUI.sendWarning(player, "Please log in using: <yellow><b>/login <password></b></yellow>");
@@ -96,7 +99,9 @@ public class AuthLimboManager {
                 player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 1.0f);
             }
         }, 200L, 200L);
-        reminderTasks.put(uuid, reminderTask);
+        if (reminderTask != null) {
+            reminderTasks.put(uuid, reminderTask);
+        }
     }
 
     public void releaseFromLimbo(Player player) {
@@ -104,11 +109,8 @@ public class AuthLimboManager {
         unauthenticatedPlayers.remove(uuid);
         failedAttempts.remove(uuid);
 
-        BukkitTask tTask = timeoutTasks.remove(uuid);
-        if (tTask != null) tTask.cancel();
-
-        BukkitTask rTask = reminderTasks.remove(uuid);
-        if (rTask != null) rTask.cancel();
+        SchedulerUtil.cancel(timeoutTasks.remove(uuid));
+        SchedulerUtil.cancel(reminderTasks.remove(uuid));
 
         player.removePotionEffect(PotionEffectType.BLINDNESS);
         player.removePotionEffect(PotionEffectType.SLOWNESS);
@@ -125,11 +127,11 @@ public class AuthLimboManager {
             if (ip != null) {
                 ipLockouts.put(ip, System.currentTimeMillis() + (5 * 60 * 1000L));
             }
-            player.kick(MM.deserialize(
+            SchedulerUtil.runEntity(plugin, player, () -> player.kick(MM.deserialize(
                 "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
                 "<red>Too many incorrect password attempts (" + attempts + "/" + maxAttempts + ").</red><newline>" +
                 "<gray>Your IP address is suspended for 5 minutes.</gray>"
-            ));
+            )));
         }
         return attempts;
     }
@@ -137,9 +139,7 @@ public class AuthLimboManager {
     public void cleanup(UUID uuid) {
         unauthenticatedPlayers.remove(uuid);
         failedAttempts.remove(uuid);
-        BukkitTask tTask = timeoutTasks.remove(uuid);
-        if (tTask != null) tTask.cancel();
-        BukkitTask rTask = reminderTasks.remove(uuid);
-        if (rTask != null) rTask.cancel();
+        SchedulerUtil.cancel(timeoutTasks.remove(uuid));
+        SchedulerUtil.cancel(reminderTasks.remove(uuid));
     }
 }

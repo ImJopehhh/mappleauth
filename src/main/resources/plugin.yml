@@ -2,6 +2,7 @@ name: MappleAuth
 version: '1.0.0'
 main: net.mappleproject.mappleauth.MappleAuth
 api-version: '1.21.6'
+folia-supported: true
 author: MappleAuth Team
 description: Hybrid Authentication Engine (Crack, Official & Bedrock) for Paper 1.21.6+
 depend: [ProtocolLib]

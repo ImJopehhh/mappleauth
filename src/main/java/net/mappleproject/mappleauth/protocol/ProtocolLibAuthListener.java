@@ -12,6 +12,7 @@ import com.comphenix.protocol.reflect.accessors.Accessors;
 import com.comphenix.protocol.reflect.accessors.FieldAccessor;
 import com.comphenix.protocol.reflect.accessors.MethodAccessor;
 import com.comphenix.protocol.wrappers.WrappedChatComponent;
+import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
@@ -19,7 +20,7 @@ import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.mojang.EncryptionUtil;
-import net.mappleproject.mappleauth.mojang.MojangService;
+import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.entity.Player;
 
 import javax.crypto.Cipher;
@@ -45,6 +46,7 @@ public class ProtocolLibAuthListener extends PacketAdapter {
     private final MappleAuth plugin;
     private final Map<InetSocketAddress, LoginSession> sessions = new ConcurrentHashMap<>();
     private final Map<String, Long> activeLoginLocks = new ConcurrentHashMap<>();
+    private final ScheduledTask cleanupTask;
 
     // Cached Reflection Objects
     private static MethodAccessor INJECTOR_METHOD_ACCESSOR;
@@ -65,15 +67,18 @@ public class ProtocolLibAuthListener extends PacketAdapter {
                 .optionAsync());
         this.plugin = plugin;
 
-        // Periodic TTL cleanup: buang sesi handshake basi (> 5 menit) untuk mencegah memory leak
-        plugin.getServer().getScheduler().runTaskTimerAsynchronously(plugin, () -> {
+        this.cleanupTask = SchedulerUtil.runAsyncTimer(plugin, () -> {
             long maxAge = 5 * 60 * 1000L;
             sessions.entrySet().removeIf(entry -> entry.getValue().isExpired(maxAge));
 
             long lockMaxAge = 15 * 1000L;
             long now = System.currentTimeMillis();
             activeLoginLocks.entrySet().removeIf(entry -> (now - entry.getValue()) > lockMaxAge);
-        }, 1200L, 1200L);
+        }, 60L, 60L);
+    }
+
+    public void shutdown() {
+        SchedulerUtil.cancel(cleanupTask);
     }
 
     public void releaseLoginLock(String username) {
@@ -324,7 +329,7 @@ public class ProtocolLibAuthListener extends PacketAdapter {
 
         packetEvent.getAsyncMarker().incrementProcessingDelay();
 
-        plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+        SchedulerUtil.runAsync(plugin, () -> {
             try {
                 PacketContainer packet = packetEvent.getPacket();
                 byte[] encryptedSecret = packet.getByteArrays().read(0);

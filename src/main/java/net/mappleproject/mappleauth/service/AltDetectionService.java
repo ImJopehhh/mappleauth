@@ -6,6 +6,7 @@ import net.mappleproject.mappleauth.database.AltRepository;
 import net.mappleproject.mappleauth.database.AltRepository.AltRecord;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository.BedrockLink;
 import net.mappleproject.mappleauth.model.AccountType;
+import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
@@ -141,7 +142,7 @@ public class AltDetectionService {
         if (strictMode && maxConcurrent > 0) {
             Set<UUID> currentOnline = onlineIpMap.get(cleanIp);
             if (currentOnline != null && currentOnline.size() > maxConcurrent) {
-                plugin.getServer().getScheduler().runTask(plugin, () -> {
+                SchedulerUtil.runEntity(plugin, player, () -> {
                     String msg = plugin.getConfig().getString("settings.alts.concurrent-kick-message",
                                     "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><red>Maximum simultaneous accounts limit reached from your network ({limit} max).</red>")
                             .replace("{limit}", String.valueOf(maxConcurrent));
@@ -160,7 +161,7 @@ public class AltDetectionService {
                     boolean isOfficial = (uuid.version() == 4);
                     if (exemptOfficial && isOfficial) return;
 
-                    plugin.getServer().getScheduler().runTask(plugin, () -> {
+                    SchedulerUtil.runEntity(plugin, player, () -> {
                         String msg = plugin.getConfig().getString("settings.alts.limit-kick-message",
                                         "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><red>Maximum registered accounts limit reached from your IP ({limit} max).</red>")
                                 .replace("{limit}", String.valueOf(maxAccounts));
@@ -270,9 +271,10 @@ public class AltDetectionService {
                 "<gold><b>[Alt Alert]</b></gold> <yellow>" + player.getName() + "</yellow> joined with <aqua>" +
                 altNames.size() + "+</aqua> associated accounts: " + String.join("<dark_gray>, </dark_gray>", altNames);
 
+        var alertComponent = MiniMessage.miniMessage().deserialize(alertMsg);
         for (Player staff : Bukkit.getOnlinePlayers()) {
             if (staff.hasPermission("mappleauth.admin.notify") || staff.isOp()) {
-                staff.sendMessage(MiniMessage.miniMessage().deserialize(alertMsg));
+                SchedulerUtil.runEntity(plugin, staff, () -> staff.sendMessage(alertComponent));
             }
         }
         plugin.getLogger().info("[Alt Alert] " + player.getName() + " joined with " + report.alts().size() + " associated accounts.");

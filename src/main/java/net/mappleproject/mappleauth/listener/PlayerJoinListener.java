@@ -10,6 +10,7 @@ import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.protocol.LoginSession;
 import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -52,7 +53,7 @@ public class PlayerJoinListener implements Listener {
             boolean isIncomingBedrock = sjbEnabled && plugin.getBedrockSyncService().hasPendingSession(uuid);
 
             if (isExistingBedrock && !isIncomingBedrock) {
-                plugin.getServer().getScheduler().runTask(plugin, () -> {
+                SchedulerUtil.runEntity(plugin, existing, () -> {
                     existing.kick(miniMessage.deserialize(
                             "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
                             "<gray>You were disconnected because your account logged in from another location.</gray>"
@@ -225,7 +226,7 @@ public class PlayerJoinListener implements Listener {
         );
         plugin.getAuthRepository().saveOrUpdate(authPlayer);
 
-        plugin.getServer().getScheduler().runTask(plugin, () -> {
+        SchedulerUtil.runEntity(plugin, player, () -> {
             showBedrockWelcome(player);
         });
     }
@@ -246,7 +247,7 @@ public class PlayerJoinListener implements Listener {
         );
         plugin.getAuthRepository().saveOrUpdate(authPlayer);
 
-        plugin.getServer().getScheduler().runTask(plugin, () -> {
+        SchedulerUtil.runEntity(plugin, player, () -> {
             showOfficialWelcome(player);
         });
     }
@@ -261,12 +262,12 @@ public class PlayerJoinListener implements Listener {
 
             // Tampilkan Dialog ToS HANYA jika akun belum pernah terdaftar di database DAN username terbukti official
             if (!isRegistered && isFlaggedCrackedUsingOfficial && plugin.getConfig().getBoolean("settings.enable-tos-dialog", true)) {
-                plugin.getServer().getScheduler().runTask(plugin, () -> {
+                SchedulerUtil.runEntity(plugin, player, () -> {
                     plugin.getDialogRenderer().showTosWarningDialog(player);
                 });
             }
 
-            plugin.getServer().getScheduler().runTask(plugin, () -> {
+            SchedulerUtil.runEntity(plugin, player, () -> {
                 if (hasActiveSession) {
                     // Auto-login aktif!
                     showSessionRestoredWelcome(player);
@@ -359,7 +360,7 @@ public class PlayerJoinListener implements Listener {
             boolean isRegistered = optJavaUser.isPresent() && optJavaUser.get().isRegistered();
             boolean hasActiveSession = optJavaUser.isPresent() && optJavaUser.get().isSessionActive(ip);
 
-            plugin.getServer().getScheduler().runTask(plugin, () -> {
+            SchedulerUtil.runEntity(plugin, player, () -> {
                 if (isOfficial) {
                     // Java account is Official: Bedrock player is authenticated via Xbox Live and linked by the owner
                     showLinkedBedrockWelcome(player, link, true);
