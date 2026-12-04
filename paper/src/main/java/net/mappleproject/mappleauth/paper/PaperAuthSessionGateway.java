@@ -5,7 +5,7 @@ import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.common.platform.AuthSessionGateway;
 import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
 import net.mappleproject.mappleauth.limbo.AuthLimboManager;
-import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.PaperChatUI;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.Sound;
@@ -69,8 +69,8 @@ public class PaperAuthSessionGateway implements AuthSessionGateway {
                 : "Login successful! Enjoy the game.";
         SchedulerUtil.runEntity(plugin, player, () -> {
             limboManager.releaseFromLimbo(player);
-            ChatUI.sendSuccess(player, successMsg);
-            ChatUI.sendInfo(player, "Auto-login session is now active.");
+            PaperChatUI.sendSuccess(player, successMsg);
+            PaperChatUI.sendInfo(player, "Auto-login session is now active.");
             player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
         });
     }

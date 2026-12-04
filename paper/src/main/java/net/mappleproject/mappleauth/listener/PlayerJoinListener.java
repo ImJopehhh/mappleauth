@@ -9,7 +9,7 @@ import net.mappleproject.mappleauth.database.BedrockSyncRepository.BedrockLink;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.protocol.LoginSession;
-import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.PaperChatUI;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
@@ -315,10 +315,10 @@ public class PlayerJoinListener implements Listener {
         player.showTitle(Title.title(title, sub, times));
         player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.2f);
 
-        ChatUI.sendHeader(player, "MAPPLEAUTH", "AUTHENTICATION SUCCESSFUL");
-        ChatUI.sendItem(player, "Account Type", "<green><b>BEDROCK EDITION</b></green>");
-        ChatUI.sendItem(player, "Authentication", "<white>Xbox Live (Auto-Login)</white>");
-        ChatUI.sendFooter(player);
+        PaperChatUI.sendHeader(player, "MAPPLEAUTH", "AUTHENTICATION SUCCESSFUL");
+        PaperChatUI.sendItem(player, "Account Type", "<green><b>BEDROCK EDITION</b></green>");
+        PaperChatUI.sendItem(player, "Authentication", "<white>Xbox Live (Auto-Login)</white>");
+        PaperChatUI.sendFooter(player);
     }
 
     private void showOfficialWelcome(Player player) {
@@ -328,11 +328,11 @@ public class PlayerJoinListener implements Listener {
         player.showTitle(Title.title(title, sub, times));
         player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.2f);
 
-        ChatUI.sendHeader(player, "MAPPLEAUTH", "OFFICIAL AUTHENTICATION");
-        ChatUI.sendItem(player, "Account Type", "<gold><b>OFFICIAL (Microsoft Account)</b></gold>");
-        ChatUI.sendItem(player, "Authentication", "<green>Verified by Mojang / Microsoft</green>");
-        ChatUI.sendItem(player, "UUID", "<yellow>" + player.getUniqueId() + "</yellow>");
-        ChatUI.sendFooter(player);
+        PaperChatUI.sendHeader(player, "MAPPLEAUTH", "OFFICIAL AUTHENTICATION");
+        PaperChatUI.sendItem(player, "Account Type", "<gold><b>OFFICIAL (Microsoft Account)</b></gold>");
+        PaperChatUI.sendItem(player, "Authentication", "<green>Verified by Mojang / Microsoft</green>");
+        PaperChatUI.sendItem(player, "UUID", "<yellow>" + player.getUniqueId() + "</yellow>");
+        PaperChatUI.sendFooter(player);
     }
 
     private void showSessionRestoredWelcome(Player player) {
@@ -342,11 +342,11 @@ public class PlayerJoinListener implements Listener {
         player.showTitle(Title.title(title, sub, times));
         player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
 
-        ChatUI.sendHeader(player, "MAPPLEAUTH", "AUTO-LOGIN SESSION");
-        ChatUI.sendItem(player, "Status", "<green>Automatic Login Successful</green>");
-        ChatUI.sendItem(player, "Session", "<green>Active</green>");
-        ChatUI.sendItem(player, "Security", "<gray>Type <yellow><b>/logout</b></yellow> to end your session when finished playing.</gray>");
-        ChatUI.sendFooter(player);
+        PaperChatUI.sendHeader(player, "MAPPLEAUTH", "AUTO-LOGIN SESSION");
+        PaperChatUI.sendItem(player, "Status", "<green>Automatic Login Successful</green>");
+        PaperChatUI.sendItem(player, "Session", "<green>Active</green>");
+        PaperChatUI.sendItem(player, "Security", "<gray>Type <yellow><b>/logout</b></yellow> to end your session when finished playing.</gray>");
+        PaperChatUI.sendFooter(player);
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
@@ -362,7 +362,7 @@ public class PlayerJoinListener implements Listener {
     public void onPlayerChat(AsyncChatEvent event) {
         if (plugin.getDialogRenderer() != null && plugin.getDialogRenderer().isPendingTos(event.getPlayer().getUniqueId())) {
             event.setCancelled(true);
-            ChatUI.sendError(event.getPlayer(), "Please complete the warning dialog before typing in chat!");
+            PaperChatUI.sendError(event.getPlayer(), "Please complete the warning dialog before typing in chat!");
         }
     }
 
@@ -370,7 +370,7 @@ public class PlayerJoinListener implements Listener {
     public void onPlayerCommand(PlayerCommandPreprocessEvent event) {
         if (plugin.getDialogRenderer() != null && plugin.getDialogRenderer().isPendingTos(event.getPlayer().getUniqueId())) {
             event.setCancelled(true);
-            ChatUI.sendError(event.getPlayer(), "Please complete the warning dialog before using commands!");
+            PaperChatUI.sendError(event.getPlayer(), "Please complete the warning dialog before using commands!");
         }
     }
 
@@ -419,12 +419,12 @@ public class PlayerJoinListener implements Listener {
         player.showTitle(Title.title(title, sub, times));
         player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.2f);
 
-        ChatUI.sendHeader(player, "MAPPLEAUTH", "SYNCHRONIZED IDENTITY");
-        ChatUI.sendItem(player, "Bedrock Gamertag", "<green>" + link.bedrockName() + "</green>");
-        ChatUI.sendItem(player, "Linked Java Profile", "<yellow><b>" + link.javaUsername() + "</b></yellow>");
-        ChatUI.sendItem(player, "Java UUID", "<gray>" + link.javaUuid() + "</gray>");
-        ChatUI.sendItem(player, "Platform Guard", "<white>Verified Floodgate Client</white>");
-        ChatUI.sendFooter(player);
+        PaperChatUI.sendHeader(player, "MAPPLEAUTH", "SYNCHRONIZED IDENTITY");
+        PaperChatUI.sendItem(player, "Bedrock Gamertag", "<green>" + link.bedrockName() + "</green>");
+        PaperChatUI.sendItem(player, "Linked Java Profile", "<yellow><b>" + link.javaUsername() + "</b></yellow>");
+        PaperChatUI.sendItem(player, "Java UUID", "<gray>" + link.javaUuid() + "</gray>");
+        PaperChatUI.sendItem(player, "Platform Guard", "<white>Verified Floodgate Client</white>");
+        PaperChatUI.sendFooter(player);
     }
 
     @EventHandler

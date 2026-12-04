@@ -4,7 +4,7 @@ import io.papermc.paper.command.brigadier.BasicCommand;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.model.AuthPlayer;
-import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.PaperChatUI;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
@@ -48,23 +48,23 @@ public class MemberAuthCommand {
         }
 
         if (plugin.isDatabaseLockdown()) {
-            ChatUI.sendError(player, "The authentication service is temporarily unavailable. Please contact an administrator.");
+            PaperChatUI.sendError(player, "The authentication service is temporarily unavailable. Please contact an administrator.");
             return;
         }
 
         if (plugin.isProxyBridgeMode()) {
-            ChatUI.sendInfo(player, "Authentication is managed by the Proxy. Use the standard command without a namespace prefix.");
+            PaperChatUI.sendInfo(player, "Authentication is managed by the Proxy. Use the standard command without a namespace prefix.");
             return;
         }
 
         // 1. Direct Shortcuts (/login, /l)
         if (cmdName.equals("login") || cmdName.equals("l")) {
             if (!hasPermission(player, "mappleauth.player.login")) {
-                ChatUI.sendError(player, "You do not have permission to use this command!");
+                PaperChatUI.sendError(player, "You do not have permission to use this command!");
                 return;
             }
             if (args.length < 1) {
-                ChatUI.sendError(player, "Usage: /login <password>");
+                PaperChatUI.sendError(player, "Usage: /login <password>");
                 return;
             }
             plugin.getAuthService().login(plugin.wrapPlayer(player), args[0]);
@@ -74,11 +74,11 @@ public class MemberAuthCommand {
         // 2. Direct Shortcuts (/register, /reg)
         if (cmdName.equals("register") || cmdName.equals("reg")) {
             if (!hasPermission(player, "mappleauth.player.register")) {
-                ChatUI.sendError(player, "You do not have permission to use this command!");
+                PaperChatUI.sendError(player, "You do not have permission to use this command!");
                 return;
             }
             if (args.length < 2) {
-                ChatUI.sendError(player, "Usage: /register <password> <confirmPassword>");
+                PaperChatUI.sendError(player, "Usage: /register <password> <confirmPassword>");
                 return;
             }
             plugin.getAuthService().register(plugin.wrapPlayer(player), args[0], args[1]);
@@ -88,7 +88,7 @@ public class MemberAuthCommand {
         // 3. Direct Shortcuts (/logout)
         if (cmdName.equals("logout")) {
             if (!hasPermission(player, "mappleauth.player.logout")) {
-                ChatUI.sendError(player, "You do not have permission to use this command!");
+                PaperChatUI.sendError(player, "You do not have permission to use this command!");
                 return;
             }
             plugin.getAuthService().logout(plugin.wrapPlayer(player));
@@ -98,11 +98,11 @@ public class MemberAuthCommand {
         // 4. Direct Shortcuts (/changepassword, /changepw)
         if (cmdName.equals("changepassword") || cmdName.equals("changepw")) {
             if (!hasPermission(player, "mappleauth.player.changepassword")) {
-                ChatUI.sendError(player, "You do not have permission to use this command!");
+                PaperChatUI.sendError(player, "You do not have permission to use this command!");
                 return;
             }
             if (args.length < 2) {
-                ChatUI.sendError(player, "Usage: /changepassword <oldPassword> <newPassword>");
+                PaperChatUI.sendError(player, "Usage: /changepassword <oldPassword> <newPassword>");
                 return;
             }
             plugin.getAuthService().changePassword(plugin.wrapPlayer(player), args[0], args[1]);
@@ -112,7 +112,7 @@ public class MemberAuthCommand {
         // 5. Direct Shortcuts (/sync)
         if (cmdName.equals("sync")) {
             if (!hasPermission(player, "mappleauth.player.sync")) {
-                ChatUI.sendError(player, "You do not have permission to use this command!");
+                PaperChatUI.sendError(player, "You do not have permission to use this command!");
                 return;
             }
             handleSync(player, args);
@@ -129,54 +129,54 @@ public class MemberAuthCommand {
         switch (sub) {
             case "login" -> {
                 if (!hasPermission(player, "mappleauth.player.login")) {
-                    ChatUI.sendError(player, "You do not have permission to use this command!");
+                    PaperChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
                 if (args.length < 2) {
-                    ChatUI.sendError(player, "Usage: /mauth login <password>");
+                    PaperChatUI.sendError(player, "Usage: /mauth login <password>");
                     return;
                 }
                 plugin.getAuthService().login(plugin.wrapPlayer(player), args[1]);
             }
             case "register" -> {
                 if (!hasPermission(player, "mappleauth.player.register")) {
-                    ChatUI.sendError(player, "You do not have permission to use this command!");
+                    PaperChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
                 if (args.length < 3) {
-                    ChatUI.sendError(player, "Usage: /mauth register <password> <confirmPassword>");
+                    PaperChatUI.sendError(player, "Usage: /mauth register <password> <confirmPassword>");
                     return;
                 }
                 plugin.getAuthService().register(plugin.wrapPlayer(player), args[1], args[2]);
             }
             case "logout" -> {
                 if (!hasPermission(player, "mappleauth.player.logout")) {
-                    ChatUI.sendError(player, "You do not have permission to use this command!");
+                    PaperChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
                 plugin.getAuthService().logout(plugin.wrapPlayer(player));
             }
             case "changepassword", "changepw" -> {
                 if (!hasPermission(player, "mappleauth.player.changepassword")) {
-                    ChatUI.sendError(player, "You do not have permission to use this command!");
+                    PaperChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
                 if (args.length < 3) {
-                    ChatUI.sendError(player, "Usage: /mauth changepassword <oldPassword> <newPassword>");
+                    PaperChatUI.sendError(player, "Usage: /mauth changepassword <oldPassword> <newPassword>");
                     return;
                 }
                 plugin.getAuthService().changePassword(plugin.wrapPlayer(player), args[1], args[2]);
             }
             case "profile" -> {
                 if (!hasPermission(player, "mappleauth.player.profile")) {
-                    ChatUI.sendError(player, "You do not have permission to use this command!");
+                    PaperChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
                 handleProfile(player);
             }
             case "sync" -> {
                 if (!hasPermission(player, "mappleauth.player.sync")) {
-                    ChatUI.sendError(player, "You do not have permission to use this command!");
+                    PaperChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
                 String[] syncArgs = args.length > 1 ? java.util.Arrays.copyOfRange(args, 1, args.length) : new String[0];
@@ -188,7 +188,7 @@ public class MemberAuthCommand {
 
     private void handleSync(Player player, String[] args) {
         if (plugin.getBedrockSyncService() == null) {
-            ChatUI.sendError(player, "Account synchronization is disabled because Floodgate is not active on this server.");
+            PaperChatUI.sendError(player, "Account synchronization is disabled because Floodgate is not active on this server.");
             return;
         }
 
@@ -223,7 +223,7 @@ public class MemberAuthCommand {
     private void handleProfile(Player player) {
         plugin.getAuthRepository().findByUuid(player.getUniqueId()).thenAccept(optPlayer -> {
             if (optPlayer.isEmpty()) {
-                ChatUI.sendError(player, "Profile data not found.");
+                PaperChatUI.sendError(player, "Profile data not found.");
                 return;
             }
 
@@ -232,40 +232,40 @@ public class MemberAuthCommand {
                     plugin.getBedrockSyncService() != null ? plugin.getBedrockSyncService().getCachedLinkByJavaUuid(player.getUniqueId()) : java.util.Optional.empty();
 
             SchedulerUtil.runEntity(plugin, player, () -> {
-                ChatUI.sendHeader(player, "MAPPLEAUTH", "YOUR ACCOUNT PROFILE");
-                ChatUI.sendItem(player, "Account Name", "<yellow>" + authPlayer.getUsername() + "</yellow>");
-                ChatUI.sendItem(player, "UUID", "<gray>" + authPlayer.getUuid() + "</gray>");
-                ChatUI.sendItem(player, "Account Type", authPlayer.isOfficial() ? "<gold>OFFICIAL (Microsoft)</gold>" : (authPlayer.isBedrock() ? "<green>BEDROCK</green>" : "<yellow>CRACK (Offline)</yellow>"));
-                ChatUI.sendItem(player, "Registration Status", authPlayer.isRegistered() ? "<green>Registered</green>" : "<red>Not Registered</red>");
+                PaperChatUI.sendHeader(player, "MAPPLEAUTH", "YOUR ACCOUNT PROFILE");
+                PaperChatUI.sendItem(player, "Account Name", "<yellow>" + authPlayer.getUsername() + "</yellow>");
+                PaperChatUI.sendItem(player, "UUID", "<gray>" + authPlayer.getUuid() + "</gray>");
+                PaperChatUI.sendItem(player, "Account Type", authPlayer.isOfficial() ? "<gold>OFFICIAL (Microsoft)</gold>" : (authPlayer.isBedrock() ? "<green>BEDROCK</green>" : "<yellow>CRACK (Offline)</yellow>"));
+                PaperChatUI.sendItem(player, "Registration Status", authPlayer.isRegistered() ? "<green>Registered</green>" : "<red>Not Registered</red>");
 
                 if (authPlayer.getSessionExpiry() != null && player.getAddress() != null && authPlayer.isSessionActive(player.getAddress().getAddress().getHostAddress())) {
-                    ChatUI.sendItem(player, "Auto-Login Session", "<green>Active</green>");
+                    PaperChatUI.sendItem(player, "Auto-Login Session", "<green>Active</green>");
                 } else {
-                    ChatUI.sendItem(player, "Auto-Login Session", "<gray>Inactive</gray>");
+                    PaperChatUI.sendItem(player, "Auto-Login Session", "<gray>Inactive</gray>");
                 }
 
                 if (optLink.isPresent()) {
                     net.mappleproject.mappleauth.database.BedrockSyncRepository.BedrockLink link = optLink.get();
-                    ChatUI.sendItem(player, "Bedrock Link", "<green>Linked to " + link.bedrockName() + "</green>");
+                    PaperChatUI.sendItem(player, "Bedrock Link", "<green>Linked to " + link.bedrockName() + "</green>");
                 } else {
-                    ChatUI.sendItem(player, "Bedrock Link", "<gray>Not Linked (/sync)</gray>");
+                    PaperChatUI.sendItem(player, "Bedrock Link", "<gray>Not Linked (/sync)</gray>");
                 }
 
-                ChatUI.sendItem(player, "Last Login", "<white>" + (authPlayer.getLastLogin() != null ? authPlayer.getLastLogin().toString() : "-") + "</white>");
-                ChatUI.sendFooter(player);
+                PaperChatUI.sendItem(player, "Last Login", "<white>" + (authPlayer.getLastLogin() != null ? authPlayer.getLastLogin().toString() : "-") + "</white>");
+                PaperChatUI.sendFooter(player);
             });
         });
     }
 
     private void sendMemberHelp(Player player) {
-        ChatUI.sendHeader(player, "MAPPLEAUTH", "PLAYER COMMANDS");
-        ChatUI.sendItem(player, "/login <password>", "<gray>Log in to your account</gray>");
-        ChatUI.sendItem(player, "/register <pw> <pw>", "<gray>Register a new account</gray>");
-        ChatUI.sendItem(player, "/logout", "<gray>Log out and end active session</gray>");
-        ChatUI.sendItem(player, "/changepassword <old> <new>", "<gray>Change your account password</gray>");
-        ChatUI.sendItem(player, "/sync [code|name|unlink]", "<gray>Synchronize Bedrock and Java accounts</gray>");
-        ChatUI.sendItem(player, "/mauth profile", "<gray>View your account profile</gray>");
-        ChatUI.sendFooter(player);
+        PaperChatUI.sendHeader(player, "MAPPLEAUTH", "PLAYER COMMANDS");
+        PaperChatUI.sendItem(player, "/login <password>", "<gray>Log in to your account</gray>");
+        PaperChatUI.sendItem(player, "/register <pw> <pw>", "<gray>Register a new account</gray>");
+        PaperChatUI.sendItem(player, "/logout", "<gray>Log out and end active session</gray>");
+        PaperChatUI.sendItem(player, "/changepassword <old> <new>", "<gray>Change your account password</gray>");
+        PaperChatUI.sendItem(player, "/sync [code|name|unlink]", "<gray>Synchronize Bedrock and Java accounts</gray>");
+        PaperChatUI.sendItem(player, "/mauth profile", "<gray>View your account profile</gray>");
+        PaperChatUI.sendFooter(player);
     }
 
     private List<String> handleSuggest(String cmdName, String[] args) {

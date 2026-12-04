@@ -2,7 +2,7 @@ package net.mappleproject.mappleauth.limbo;
 
 import io.papermc.paper.event.player.AsyncChatEvent;
 import net.mappleproject.mappleauth.MappleAuth;
-import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.PaperChatUI;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -141,7 +141,7 @@ public class AuthLimboListener implements Listener {
     public void onChat(AsyncChatEvent event) {
         if (limboManager.isUnauthenticated(event.getPlayer().getUniqueId())) {
             event.setCancelled(true);
-            ChatUI.sendError(event.getPlayer(), "You must log in before you can chat!");
+            PaperChatUI.sendError(event.getPlayer(), "You must log in before you can chat!");
         }
     }
 
@@ -151,7 +151,7 @@ public class AuthLimboListener implements Listener {
         if (limboManager.isUnauthenticated(player.getUniqueId())) {
             if (!isAllowedLimboCommand(event.getMessage())) {
                 event.setCancelled(true);
-                ChatUI.sendError(player, "You must log in before using this command!");
+                PaperChatUI.sendError(player, "You must log in before using this command!");
             }
         }
     }

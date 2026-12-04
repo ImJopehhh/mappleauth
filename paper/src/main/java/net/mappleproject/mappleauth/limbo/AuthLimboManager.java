@@ -3,7 +3,7 @@ package net.mappleproject.mappleauth.limbo;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.mappleproject.mappleauth.MappleAuth;
-import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.PaperChatUI;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.Sound;
 import org.bukkit.entity.Player;
@@ -72,15 +72,15 @@ public class AuthLimboManager {
 
         // Initial limbo message
         if (isRegistered) {
-            ChatUI.sendHeader(player, "MAPPLEAUTH", "ACCOUNT AUTHENTICATION");
-            ChatUI.sendItem(player, "Status", "<yellow>CRACK (Registered)</yellow>");
-            ChatUI.sendItem(player, "Instructions", "<white>Type <yellow><b>/login <password></b></yellow> to play.</white>");
-            ChatUI.sendFooter(player);
+            PaperChatUI.sendHeader(player, "MAPPLEAUTH", "ACCOUNT AUTHENTICATION");
+            PaperChatUI.sendItem(player, "Status", "<yellow>CRACK (Registered)</yellow>");
+            PaperChatUI.sendItem(player, "Instructions", "<white>Type <yellow><b>/login <password></b></yellow> to play.</white>");
+            PaperChatUI.sendFooter(player);
         } else {
-            ChatUI.sendHeader(player, "MAPPLEAUTH", "NEW REGISTRATION");
-            ChatUI.sendItem(player, "Status", "<yellow>CRACK (New Player)</yellow>");
-            ChatUI.sendItem(player, "Instructions", "<white>Type <yellow><b>/register <password> <confirmPassword></b></yellow> to register.</white>");
-            ChatUI.sendFooter(player);
+            PaperChatUI.sendHeader(player, "MAPPLEAUTH", "NEW REGISTRATION");
+            PaperChatUI.sendItem(player, "Status", "<yellow>CRACK (New Player)</yellow>");
+            PaperChatUI.sendItem(player, "Instructions", "<white>Type <yellow><b>/register <password> <confirmPassword></b></yellow> to register.</white>");
+            PaperChatUI.sendFooter(player);
         }
 
         // Timeout 60s timer (auto-kick)
@@ -102,9 +102,9 @@ public class AuthLimboManager {
         ScheduledTask reminderTask = SchedulerUtil.runEntityTimer(plugin, player, () -> {
             if (isUnauthenticated(uuid) && player.isOnline()) {
                 if (isRegistered) {
-                    ChatUI.sendWarning(player, "Please log in using: <yellow><b>/login <password></b></yellow>");
+                    PaperChatUI.sendWarning(player, "Please log in using: <yellow><b>/login <password></b></yellow>");
                 } else {
-                    ChatUI.sendWarning(player, "Please register using: <yellow><b>/register <password> <confirmPassword></b></yellow>");
+                    PaperChatUI.sendWarning(player, "Please register using: <yellow><b>/register <password> <confirmPassword></b></yellow>");
                 }
                 player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.8f, 1.0f);
             }

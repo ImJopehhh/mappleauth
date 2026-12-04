@@ -1,5 +1,6 @@
 package net.mappleproject.mappleauth.velocity;
 
+import com.velocitypowered.api.permission.Tristate;
 import com.velocitypowered.api.proxy.Player;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
@@ -47,7 +48,11 @@ public class VelocityPlatformPlayer implements PlatformPlayer {
 
     @Override
     public boolean hasPermission(String permission) {
-        return player.hasPermission(permission);
+        Tristate state = player.getPermissionValue(permission);
+        if (state != Tristate.UNDEFINED) {
+            return state == Tristate.TRUE;
+        }
+        return permission != null && permission.startsWith("mappleauth.player.");
     }
 
     @Override

@@ -1,0 +1,7 @@
+name: MappleAuth
+main: net.mappleproject.mappleauth.bungee.BungeeMappleAuth
+version: '${project.version}'
+author: MappleProject
+description: Modern Hybrid Authentication System for Velocity, BungeeCord, and Paper
+softDepends:
+  - floodgate

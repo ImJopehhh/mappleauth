@@ -26,9 +26,9 @@ class ChatUiFormatTest {
                 }
         );
 
-        ChatUI.sendItem(sender, "Account Type", "OFFICIAL");
-        ChatUI.sendSuccess(sender, "ToS agreement accepted.");
-        ChatUI.sendWarning(sender, "Please check the box.");
+        PaperChatUI.sendItem(sender, "Account Type", "OFFICIAL");
+        PaperChatUI.sendSuccess(sender, "ToS agreement accepted.");
+        PaperChatUI.sendWarning(sender, "Please check the box.");
 
         assertEquals("  » Account Type: OFFICIAL", captured.get(0));
         assertFalse(captured.get(0).contains(" : "), "Must obey Strict Colon Rule");

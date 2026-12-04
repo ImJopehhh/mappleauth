@@ -1,0 +1,70 @@
+package net.mappleproject.mappleauth.bungee;
+
+import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
+import net.md_5.bungee.api.ProxyServer;
+import net.md_5.bungee.api.connection.ProxiedPlayer;
+import net.md_5.bungee.api.event.PermissionCheckEvent;
+
+import java.net.InetSocketAddress;
+import java.net.SocketAddress;
+import java.util.UUID;
+
+public class BungeePlatformPlayer implements PlatformPlayer {
+
+    private final ProxiedPlayer player;
+
+    public BungeePlatformPlayer(ProxiedPlayer player) {
+        this.player = player;
+    }
+
+    public ProxiedPlayer getHandle() {
+        return player;
+    }
+
+    @Override
+    public UUID getUniqueId() {
+        return player.getUniqueId();
+    }
+
+    @Override
+    public String getName() {
+        return player.getName();
+    }
+
+    @Override
+    public String getIp() {
+        SocketAddress addr = player.getSocketAddress();
+        if (addr instanceof InetSocketAddress inet && inet.getAddress() != null) {
+            return inet.getAddress().getHostAddress();
+        }
+        return "127.0.0.1";
+    }
+
+    @Override
+    public boolean isOnline() {
+        return player.isConnected();
+    }
+
+    @Override
+    public boolean hasPermission(String permission) {
+        if (player.hasPermission(permission)) {
+            return true;
+        }
+        if (permission != null && permission.startsWith("mappleauth.player.")) {
+            PermissionCheckEvent event = new PermissionCheckEvent(player, permission, true);
+            ProxyServer.getInstance().getPluginManager().callEvent(event);
+            return event.hasPermission();
+        }
+        return false;
+    }
+
+    @Override
+    public void sendMiniMessage(String miniMessage) {
+        player.sendMessage(BungeeMiniMessage.toComponents(miniMessage));
+    }
+
+    @Override
+    public void kickMiniMessage(String miniMessage) {
+        player.disconnect(BungeeMiniMessage.toComponents(miniMessage));
+    }
+}
