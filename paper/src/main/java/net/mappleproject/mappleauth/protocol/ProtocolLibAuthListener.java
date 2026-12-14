@@ -34,7 +34,7 @@ import static com.comphenix.protocol.PacketType.Login.Client.ENCRYPTION_BEGIN;
 import static com.comphenix.protocol.PacketType.Login.Client.START;
 import static com.comphenix.protocol.PacketType.Login.Server.DISCONNECT;
 
-public class ProtocolLibAuthListener extends PacketAdapter {
+public class ProtocolLibAuthListener extends PacketAdapter implements ProtocolAuthHook {
 
     private static final int MAX_SESSIONS = 10_000;
     private static final int MAX_ACTIVE_LOGIN_LOCKS = 10_000;

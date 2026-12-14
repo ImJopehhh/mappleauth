@@ -69,4 +69,15 @@ class ConfigTemplateInstallerTest {
         assertEquals("first-backup", Files.readString(existingBackup, StandardCharsets.UTF_8));
         assertEquals("second-config", Files.readString(secondBackup, StandardCharsets.UTF_8));
     }
+
+    @Test
+    void standaloneTemplateIncludesTabHeadsModeOfficialOnly(@TempDir Path tempDir) throws Exception {
+        ConfigTemplateInstaller.installIfMissing(
+                tempDir,
+                ConfigTemplateInstaller.EnvironmentProfile.STANDALONE,
+                getClass().getClassLoader()
+        );
+        String config = Files.readString(tempDir.resolve("config.yml"), StandardCharsets.UTF_8);
+        assertTrue(config.contains("tab-heads-mode: OFFICIAL_ONLY"), "Standalone config must default tab-heads-mode to OFFICIAL_ONLY");
+    }
 }

@@ -5,7 +5,7 @@
 
     <groupId>net.mappleproject</groupId>
     <artifactId>mappleauth-parent</artifactId>
-    <version>1.1.1</version>
+    <version>1.1.2</version>
     <packaging>pom</packaging>
 
     <name>MappleAuth Parent</name>

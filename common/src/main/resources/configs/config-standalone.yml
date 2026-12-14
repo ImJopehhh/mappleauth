@@ -43,6 +43,12 @@ settings:
   # How long the authentication title is displayed when joining (in seconds)
   title-duration-seconds: 5
 
+  # Tab List head icons on online-mode=false Paper servers (1.21+/26.x+):
+  # - OFFICIAL_ONLY : Show Tab List heads for Mojang-verified Official accounts only.
+  # - ALL           : Show Tab List head slots for all players (Official, Cracked, Bedrock).
+  # - DISABLED      : Leave Paper's default onlineMode=false behavior untouched.
+  tab-heads-mode: OFFICIAL_ONLY
+
   # ========================================================
   # Bedrock & Floodgate Settings
   # ========================================================

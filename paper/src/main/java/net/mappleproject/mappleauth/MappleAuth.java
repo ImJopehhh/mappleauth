@@ -1,6 +1,5 @@
 package net.mappleproject.mappleauth;
 
-import com.comphenix.protocol.ProtocolLibrary;
 import io.papermc.paper.command.brigadier.Commands;
 import io.papermc.paper.plugin.lifecycle.event.types.LifecycleEvents;
 import net.mappleproject.mappleauth.command.AdminAuthCommand;
@@ -28,7 +27,8 @@ import net.mappleproject.mappleauth.paper.PaperPlatformAdapter;
 import net.mappleproject.mappleauth.paper.PaperPlatformPlayer;
 import net.mappleproject.mappleauth.paper.bridge.PaperBridgeListener;
 import net.mappleproject.mappleauth.paper.config.PaperEnvironmentDetector;
-import net.mappleproject.mappleauth.protocol.ProtocolLibAuthListener;
+import net.mappleproject.mappleauth.protocol.ProtocolAuthHook;
+import net.mappleproject.mappleauth.protocol.ProtocolLibRegistrar;
 import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
@@ -66,7 +66,7 @@ public final class MappleAuth extends JavaPlugin {
     private AuthLimboManager limboManager;
     private AuthService authService;
     private AuthDialogRenderer dialogRenderer;
-    private ProtocolLibAuthListener protocolListener;
+    private ProtocolAuthHook protocolListener;
     private PaperBridgeListener bridgeListener;
     private PluginExecutors executors;
     private volatile boolean proxyBridgeMode = false;
@@ -188,11 +188,7 @@ public final class MappleAuth extends JavaPlugin {
         this.databaseManager.initialize();
 
         if (this.databaseManager.isLockdownMode()) {
-            this.protocolListener = new ProtocolLibAuthListener(this);
-            ProtocolLibrary.getProtocolManager()
-                    .getAsynchronousManager()
-                    .registerAsyncHandler(this.protocolListener)
-                    .start();
+            this.protocolListener = ProtocolLibRegistrar.register(this);
             getServer().getPluginManager().registerEvents(new PlayerJoinListener(this), this);
             registerLifecycleCommands();
             schedulePostStartupLockdownBanner();
@@ -217,11 +213,7 @@ public final class MappleAuth extends JavaPlugin {
         this.limboManager = new AuthLimboManager(this);
         this.authService = new AuthService(platformAdapter, authRepository, new PaperAuthSessionGateway(this, limboManager));
 
-        this.protocolListener = new ProtocolLibAuthListener(this);
-        ProtocolLibrary.getProtocolManager()
-                .getAsynchronousManager()
-                .registerAsyncHandler(this.protocolListener)
-                .start();
+        this.protocolListener = ProtocolLibRegistrar.register(this);
 
         getServer().getPluginManager().registerEvents(new PlayerJoinListener(this), this);
         getServer().getPluginManager().registerEvents(new AuthLimboListener(this, limboManager), this);
@@ -369,7 +361,7 @@ public final class MappleAuth extends JavaPlugin {
         return dialogRenderer;
     }
 
-    public ProtocolLibAuthListener getProtocolListener() {
+    public ProtocolAuthHook getProtocolListener() {
         return protocolListener;
     }
 

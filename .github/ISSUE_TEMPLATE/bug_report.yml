@@ -14,7 +14,7 @@ body:
     attributes:
       label: MappleAuth Version
       description: Which version of MappleAuth are you using?
-      placeholder: "e.g. 1.1.1"
+      placeholder: "e.g. 1.1.2"
     validations:
       required: true
 
