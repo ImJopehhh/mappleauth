@@ -2,6 +2,8 @@ package net.mappleproject.mappleauth.limbo;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class LimboCommandWhitelistTest {
@@ -25,5 +27,13 @@ class LimboCommandWhitelistTest {
         assertFalse(AuthLimboListener.isAllowedLimboCommand("/tp 0 100 0"));
         assertFalse(AuthLimboListener.isAllowedLimboCommand("/bukkit:plugins"));
         assertFalse(AuthLimboListener.isAllowedLimboCommand(""));
+    }
+
+    @Test
+    void allowsConfiguredExtraWhitelistCommandsOnlyWhenExplicitlyListed() {
+        List<String> extra = List.of("/rules", "discord");
+        assertTrue(AuthLimboListener.isAllowedLimboCommand("/rules", extra));
+        assertTrue(AuthLimboListener.isAllowedLimboCommand("/discord", extra));
+        assertFalse(AuthLimboListener.isAllowedLimboCommand("/server survival", extra));
     }
 }

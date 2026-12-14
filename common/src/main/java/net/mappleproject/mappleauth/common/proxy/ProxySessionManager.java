@@ -17,6 +17,7 @@ import net.mappleproject.mappleauth.mojang.MojangService;
 import net.mappleproject.mappleauth.protocol.PreLoginRateLimiter;
 import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
+import net.mappleproject.mappleauth.util.AuthWelcomeTemplates;
 import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.PluginExecutors;
 
@@ -93,6 +94,15 @@ public class ProxySessionManager implements AuthSessionGateway {
         }
     }
 
+    private static final class TransferGuardState {
+        int attempts;
+        long lastWarnAtMillis;
+        String lastTarget = "";
+    }
+
+    private static final int MAX_UNAUTHORIZED_TRANSFERS = 5;
+    private static final long TRANSFER_WARN_COOLDOWN_MS = 1_000L;
+
     private final PlatformAdapter plugin;
     private final AuthRepository authRepository;
     private final MojangService mojangService;
@@ -105,10 +115,13 @@ public class ProxySessionManager implements AuthSessionGateway {
     private final Map<String, Long> activeLoginLocks = new ConcurrentHashMap<>();
     private final Map<UUID, ProxyAuthSession> sessions = new ConcurrentHashMap<>();
     private final Map<String, Long> ipLockouts = new ConcurrentHashMap<>();
+    private final Map<UUID, TransferGuardState> transferGuardStates = new ConcurrentHashMap<>();
 
     private volatile PreLoginRateLimiter rateLimiter;
     private volatile List<String> authServers = List.of("auth", "lobby");
+    private volatile List<String> allowedLimboCommands = List.of();
     private volatile String autoSendServer = "";
+    private volatile boolean hideInventory = false;
     private volatile BridgeCodec bridgeCodec;
     private volatile boolean lockdownMode;
     private final CancellableTask cleanupTask;
@@ -157,7 +170,9 @@ public class ProxySessionManager implements AuthSessionGateway {
         }
         List<String> configuredAuth = ProxyRoutingPolicy.normalizeServers(cfg.getStringList("proxy.routing.auth-servers"));
         this.authServers = configuredAuth.isEmpty() ? List.of("auth", "lobby") : configuredAuth;
+        this.allowedLimboCommands = ProxyRoutingPolicy.normalizeCommands(cfg.getStringList("settings.cracked.allowed-commands"));
         this.autoSendServer = cfg.getString("proxy.routing.auto-send-server", "").trim();
+        this.hideInventory = cfg.getBoolean("settings.cracked.hide-inventory", false);
     }
 
     public void updateBridgeCodec(BridgeCodec bridgeCodec) {
@@ -182,6 +197,61 @@ public class ProxySessionManager implements AuthSessionGateway {
 
     public String getAutoSendServer() {
         return autoSendServer;
+    }
+
+    public boolean isAllowedLimboCommand(String rawCommandOrInput) {
+        return ProxyRoutingPolicy.isAllowedLimboCommand(rawCommandOrInput, allowedLimboCommands);
+    }
+
+    /**
+     * Tracks unauthorized server switch attempts while unauthenticated, logs an anti-spam
+     * console warning, and kicks the player from the network after 5 attempts.
+     *
+     * @return {@code true} if the player reached the limit and was kicked from the network.
+     */
+    public boolean recordUnauthorizedTransfer(PlatformPlayer player, String targetServer, String returnLobbyServer) {
+        if (player == null) {
+            return false;
+        }
+        UUID uuid = player.getUniqueId();
+        String safeTarget = (targetServer != null && !targetServer.isBlank()) ? targetServer : "unknown";
+        String safeLobby = (returnLobbyServer != null && !returnLobbyServer.isBlank()) ? returnLobbyServer : "lobby";
+
+        TransferGuardState state = transferGuardStates.computeIfAbsent(uuid, k -> new TransferGuardState());
+        int attempts;
+        boolean shouldWarn;
+        synchronized (state) {
+            attempts = ++state.attempts;
+            long now = System.currentTimeMillis();
+            shouldWarn = attempts == 1
+                    || attempts >= MAX_UNAUTHORIZED_TRANSFERS
+                    || !safeTarget.equalsIgnoreCase(state.lastTarget)
+                    || (now - state.lastWarnAtMillis) >= TRANSFER_WARN_COOLDOWN_MS;
+            if (shouldWarn) {
+                state.lastWarnAtMillis = now;
+                state.lastTarget = safeTarget;
+            }
+        }
+
+        if (attempts >= MAX_UNAUTHORIZED_TRANSFERS) {
+            transferGuardStates.remove(uuid);
+            plugin.getLogger().warning("[Limbo Guard] Kicked unauthenticated player " + player.getName()
+                    + " after " + attempts + " unauthorized server transfer attempts (last target: " + safeTarget + ").");
+            player.kickMiniMessage(
+                    "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                    "<red>Disconnected from the network due to repeated unauthorized server transfer attempts ("
+                    + attempts + "/" + MAX_UNAUTHORIZED_TRANSFERS + ") before completing authentication.</red><newline>" +
+                    "<gray>Please log in or register in the lobby before switching servers.</gray>"
+            );
+            return true;
+        }
+
+        if (shouldWarn) {
+            plugin.getLogger().warning("[Limbo Guard] Pulled unauthenticated player " + player.getName()
+                    + " back to '" + safeLobby + "' from '" + safeTarget
+                    + "' (" + attempts + "/" + MAX_UNAUTHORIZED_TRANSFERS + ").");
+        }
+        return false;
     }
 
     public void shutdown() {
@@ -256,6 +326,7 @@ public class ProxySessionManager implements AuthSessionGateway {
     @Override
     public void onAuthSuccess(PlatformPlayer player, String ip, boolean registration) {
         UUID uuid = player.getUniqueId();
+        transferGuardStates.remove(uuid);
         ProxyAuthSession session = sessions.get(uuid);
         if (session != null) {
             session.setAuthenticated(true);
@@ -276,11 +347,13 @@ public class ProxySessionManager implements AuthSessionGateway {
             messenger.sendToCurrentBackend(uuid, payload);
             plugin.debug("Bridge", "Sent AUTH_UNLOCK for " + player.getName() + " (" + (registration ? "REGISTER" : "LOGIN") + ")");
         } else {
-            player.clearTitle();
-            ChatUI.sendSuccess(player, registration
-                    ? "Registration successful! Welcome to MappleAuth."
-                    : "Login successful! Enjoy the game.");
-            ChatUI.sendInfo(player, "Auto-login session is now active.");
+            boolean bedrock = session != null && (session.getAccountType() == AccountType.BEDROCK || session.isSjbLinked());
+            AuthWelcomeTemplates.sendToPlatformPlayer(
+                    player,
+                    registration
+                            ? AuthWelcomeTemplates.crackedRegister(player.getName(), bedrock)
+                            : AuthWelcomeTemplates.crackedLogin(player.getName(), bedrock)
+            );
         }
         plugin.debug("Auth", player.getName() + " authenticated via " + (registration ? "REGISTER" : "LOGIN")
                 + " (bridge=" + isBridgeEnabled() + ", autoSend=" + autoSendServer + ")");
@@ -293,6 +366,7 @@ public class ProxySessionManager implements AuthSessionGateway {
     @Override
     public void onLogout(PlatformPlayer player) {
         UUID uuid = player.getUniqueId();
+        transferGuardStates.remove(uuid);
         ProxyAuthSession session = sessions.remove(uuid);
         if (session != null) {
             session.cancelTasks();
@@ -640,10 +714,15 @@ public class ProxySessionManager implements AuthSessionGateway {
         boolean flaggedOfficial = pending != null && pending.flaggedOfficial();
         return authRepository.findByUuid(uuid).thenApply(optDb -> {
             boolean isRegistered = optDb.isPresent() && optDb.get().isRegistered();
+            boolean tosAccepted = optDb.isPresent() && optDb.get().isTosAccepted();
             boolean hasActiveSession = optDb.isPresent() && optDb.get().isSessionActive(ip);
+            boolean effectiveFlaggedOfficial = flaggedOfficial && !isRegistered && !tosAccepted;
+            if (effectiveFlaggedOfficial) {
+                plugin.getLogger().warning(username + " detected as CRACK launcher using an OFFICIAL username!");
+            }
             ProxyAuthSession session = new ProxyAuthSession(
                     uuid, username, ip, AccountType.CRACK, hasActiveSession, isRegistered,
-                    flaggedOfficial, false, null, null
+                    effectiveFlaggedOfficial, false, null, null, hideInventory
             );
             sessions.put(uuid, session);
             logPreparedSession(session);
@@ -727,6 +806,7 @@ public class ProxySessionManager implements AuthSessionGateway {
     }
 
     public void handleDisconnect(UUID uuid, String ip, String username) {
+        transferGuardStates.remove(uuid);
         ProxyAuthSession removed = sessions.remove(uuid);
         if (removed != null) {
             removed.cancelTasks();
@@ -786,7 +866,7 @@ public class ProxySessionManager implements AuthSessionGateway {
     private void sendLimboPrompt(PlatformPlayer player, boolean registered) {
         if (registered) {
             ChatUI.sendHeader(player, "MAPPLEAUTH", "ACCOUNT AUTHENTICATION");
-            ChatUI.sendItem(player, "Status", "<yellow>CRACK (Registered)</yellow>");
+            ChatUI.sendItem(player, "Status", "<yellow>CRACK</yellow>");
             ChatUI.sendItem(player, "Instructions", "<white>Type <yellow><b>/login <password></b></yellow> to play.</white>");
             ChatUI.sendFooter(player);
         } else {
@@ -799,9 +879,13 @@ public class ProxySessionManager implements AuthSessionGateway {
     }
 
     private void sendLimboTitle(PlatformPlayer player, boolean registered) {
-        String title = registered
-                ? "<gradient:#f5af19:#e17055><b>LOGIN REQUIRED</b></gradient>"
-                : "<gradient:#f5af19:#e17055><b>REGISTER REQUIRED</b></gradient>";
+        ProxyAuthSession session = sessions.get(player.getUniqueId());
+        boolean bedrock = ChatUI.isBedrockSender(player)
+                || (session != null && (session.getAccountType() == AccountType.BEDROCK || session.isSjbLinked()));
+        String rawText = registered ? "LOGIN REQUIRED" : "REGISTER REQUIRED";
+        String title = bedrock
+                ? "<gold><b>" + rawText + "</b></gold>"
+                : "<gradient:#f5af19:#e17055><b>" + rawText + "</b></gradient>";
         String subtitle = registered
                 ? "<gray>Type <yellow><b>/login <password></b></yellow> to play</gray>"
                 : "<gray>Type <yellow><b>/register <password> <confirm></b></yellow> to play</gray>";
@@ -810,26 +894,21 @@ public class ProxySessionManager implements AuthSessionGateway {
 
     private void sendStandaloneWelcomeSummary(PlatformPlayer player, ProxyAuthSession session) {
         if (session.isSjbLinked() && session.getLinkedJavaName() != null) {
-            ChatUI.sendHeader(player, "MAPPLEAUTH", "SYNCHRONIZED IDENTITY");
-            ChatUI.sendItem(player, "Bedrock Gamertag", "<green>" + (session.getBedrockGamertag() != null ? session.getBedrockGamertag() : player.getName()) + "</green>");
-            ChatUI.sendItem(player, "Linked Java Profile", "<yellow><b>" + session.getLinkedJavaName() + "</b></yellow>");
-            ChatUI.sendItem(player, "Java UUID", "<gray>" + player.getUniqueId() + "</gray>");
-            ChatUI.sendFooter(player);
+            AuthWelcomeTemplates.sendToPlatformPlayer(
+                    player,
+                    AuthWelcomeTemplates.linkedBedrock(
+                            player.getName(),
+                            session.getBedrockGamertag() != null ? session.getBedrockGamertag() : player.getName(),
+                            session.getLinkedJavaName()
+                    )
+            );
         } else if (session.getAccountType() == AccountType.BEDROCK) {
-            ChatUI.sendHeader(player, "MAPPLEAUTH", "AUTHENTICATION SUCCESSFUL");
-            ChatUI.sendItem(player, "Account Type", "<green><b>BEDROCK EDITION</b></green>");
-            ChatUI.sendItem(player, "Authentication", "<white>Xbox Live (Auto-Login)</white>");
-            ChatUI.sendFooter(player);
+            AuthWelcomeTemplates.sendToPlatformPlayer(player, AuthWelcomeTemplates.bedrock(player.getName()));
         } else if (session.getAccountType() == AccountType.OFFICIAL) {
-            ChatUI.sendHeader(player, "MAPPLEAUTH", "OFFICIAL AUTHENTICATION");
-            ChatUI.sendItem(player, "Account Type", "<gold><b>OFFICIAL (Microsoft Account)</b></gold>");
-            ChatUI.sendItem(player, "Authentication", "<green>Verified by Mojang / Microsoft</green>");
-            ChatUI.sendFooter(player);
+            AuthWelcomeTemplates.sendToPlatformPlayer(player, AuthWelcomeTemplates.official(player.getName()));
         } else {
-            ChatUI.sendHeader(player, "MAPPLEAUTH", "AUTO-LOGIN SESSION");
-            ChatUI.sendItem(player, "Status", "<green>Automatic Login Successful</green>");
-            ChatUI.sendItem(player, "Security", "<gray>Type <yellow><b>/logout</b></yellow> to end your session when finished playing.</gray>");
-            ChatUI.sendFooter(player);
+            boolean bedrock = session.getAccountType() == AccountType.BEDROCK || session.isSjbLinked();
+            AuthWelcomeTemplates.sendToPlatformPlayer(player, AuthWelcomeTemplates.crackedAutoLogin(player.getName(), bedrock));
         }
     }
 

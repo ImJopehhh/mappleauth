@@ -6,9 +6,11 @@ import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.title.Title;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository.BedrockLink;
+import net.mappleproject.mappleauth.dialog.TosDialogPolicy;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.protocol.LoginSession;
+import net.mappleproject.mappleauth.util.PaperAuthWelcomeUI;
 import net.mappleproject.mappleauth.util.PaperChatUI;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.Sound;
@@ -281,10 +283,16 @@ public class PlayerJoinListener implements Listener {
         // Cek status registrasi dan sesi auto-login (3 jam pada IP yang sama)
         plugin.getAuthRepository().findByUuid(player.getUniqueId()).thenAccept(optPlayer -> {
             boolean isRegistered = optPlayer.isPresent() && optPlayer.get().isRegistered();
+            boolean tosAccepted = optPlayer.isPresent() && optPlayer.get().isTosAccepted();
             boolean hasActiveSession = optPlayer.isPresent() && optPlayer.get().isSessionActive(ip);
+            boolean dialogEnabled = plugin.getConfig().getBoolean("settings.enable-tos-dialog", true);
 
-            // Tampilkan Dialog ToS HANYA jika akun belum pernah terdaftar di database DAN username terbukti official
-            if (!isRegistered && isFlaggedCrackedUsingOfficial && plugin.getConfig().getBoolean("settings.enable-tos-dialog", true)) {
+            if (TosDialogPolicy.shouldWarnOfficialUsernameSpoof(isRegistered, tosAccepted, isFlaggedCrackedUsingOfficial)) {
+                plugin.getLogger().warning(player.getName() + " detected as CRACK launcher using an OFFICIAL username!");
+            }
+
+            // Show ToS dialog strictly for unregistered accounts that have not accepted it yet
+            if (TosDialogPolicy.shouldShowTos(isRegistered, tosAccepted, isFlaggedCrackedUsingOfficial, dialogEnabled)) {
                 SchedulerUtil.runEntity(plugin, player, () -> {
                     plugin.getDialogRenderer().showTosWarningDialog(player);
                 });
@@ -296,57 +304,29 @@ public class PlayerJoinListener implements Listener {
                 trackPreAuthAltLimbo(player, ip);
             }
 
+            boolean hideInventory = plugin.getConfig().getBoolean("settings.cracked.hide-inventory", true);
             SchedulerUtil.runEntity(plugin, player, () -> {
                 if (hasActiveSession) {
                     // Auto-login aktif!
                     showSessionRestoredWelcome(player);
                 } else {
                     // Masukkan ke limbo (freeze + godmode + blind)
-                    plugin.getLimboManager().putInLimbo(player, isRegistered);
+                    plugin.getLimboManager().putInLimbo(player, isRegistered, hideInventory);
                 }
             });
         });
     }
 
     private void showBedrockWelcome(Player player) {
-        Title.Times times = Title.Times.times(Duration.ofSeconds(1), Duration.ofSeconds(4), Duration.ofSeconds(1));
-        Component title = miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MAPPLEAUTH</b></gradient>");
-        Component sub = miniMessage.deserialize("<gray>Status: <green><b>BEDROCK (Xbox Live Verified)</b></green></gray>");
-        player.showTitle(Title.title(title, sub, times));
-        player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.2f);
-
-        PaperChatUI.sendHeader(player, "MAPPLEAUTH", "AUTHENTICATION SUCCESSFUL");
-        PaperChatUI.sendItem(player, "Account Type", "<green><b>BEDROCK EDITION</b></green>");
-        PaperChatUI.sendItem(player, "Authentication", "<white>Xbox Live (Auto-Login)</white>");
-        PaperChatUI.sendFooter(player);
+        PaperAuthWelcomeUI.showBedrockWelcome(player);
     }
 
     private void showOfficialWelcome(Player player) {
-        Title.Times times = Title.Times.times(Duration.ofSeconds(1), Duration.ofSeconds(4), Duration.ofSeconds(1));
-        Component title = miniMessage.deserialize("<gradient:#f5af19:#e17055><b>AUTHENTICATED</b></gradient>");
-        Component sub = miniMessage.deserialize("<gray>Status: <gold><b>OFFICIAL (Mojang Verified)</b></gold></gray>");
-        player.showTitle(Title.title(title, sub, times));
-        player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.2f);
-
-        PaperChatUI.sendHeader(player, "MAPPLEAUTH", "OFFICIAL AUTHENTICATION");
-        PaperChatUI.sendItem(player, "Account Type", "<gold><b>OFFICIAL (Microsoft Account)</b></gold>");
-        PaperChatUI.sendItem(player, "Authentication", "<green>Verified by Mojang / Microsoft</green>");
-        PaperChatUI.sendItem(player, "UUID", "<yellow>" + player.getUniqueId() + "</yellow>");
-        PaperChatUI.sendFooter(player);
+        PaperAuthWelcomeUI.showOfficialWelcome(player);
     }
 
     private void showSessionRestoredWelcome(Player player) {
-        Title.Times times = Title.Times.times(Duration.ofSeconds(1), Duration.ofSeconds(3), Duration.ofSeconds(1));
-        Component title = miniMessage.deserialize("<gradient:#f5af19:#e17055><b>AUTO-LOGIN</b></gradient>");
-        Component sub = miniMessage.deserialize("<gray>Status: <green><b>Session Active</b></green></gray>");
-        player.showTitle(Title.title(title, sub, times));
-        player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
-
-        PaperChatUI.sendHeader(player, "MAPPLEAUTH", "AUTO-LOGIN SESSION");
-        PaperChatUI.sendItem(player, "Status", "<green>Automatic Login Successful</green>");
-        PaperChatUI.sendItem(player, "Session", "<green>Active</green>");
-        PaperChatUI.sendItem(player, "Security", "<gray>Type <yellow><b>/logout</b></yellow> to end your session when finished playing.</gray>");
-        PaperChatUI.sendFooter(player);
+        PaperAuthWelcomeUI.showCrackedAutoLoginWelcome(player);
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
@@ -376,6 +356,20 @@ public class PlayerJoinListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerInteract(PlayerInteractEvent event) {
+        if (plugin.getDialogRenderer() != null && plugin.getDialogRenderer().isPendingTos(event.getPlayer().getUniqueId())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onPlayerInteractEntity(PlayerInteractEntityEvent event) {
+        if (plugin.getDialogRenderer() != null && plugin.getDialogRenderer().isPendingTos(event.getPlayer().getUniqueId())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onPlayerInteractAtEntity(PlayerInteractAtEntityEvent event) {
         if (plugin.getDialogRenderer() != null && plugin.getDialogRenderer().isPendingTos(event.getPlayer().getUniqueId())) {
             event.setCancelled(true);
         }
@@ -413,18 +407,11 @@ public class PlayerJoinListener implements Listener {
     }
 
     private void showLinkedBedrockWelcome(Player player, BedrockLink link, boolean isOfficial) {
-        Title.Times times = Title.Times.times(Duration.ofSeconds(1), Duration.ofSeconds(4), Duration.ofSeconds(1));
-        Component title = miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MAPPLEAUTH SJB</b></gradient>");
-        Component sub = miniMessage.deserialize("<gray>Linked to Java: <gold><b>" + link.javaUsername() + "</b></gold></gray>");
-        player.showTitle(Title.title(title, sub, times));
-        player.playSound(player.getLocation(), Sound.UI_TOAST_CHALLENGE_COMPLETE, 1.0f, 1.2f);
-
-        PaperChatUI.sendHeader(player, "MAPPLEAUTH", "SYNCHRONIZED IDENTITY");
-        PaperChatUI.sendItem(player, "Bedrock Gamertag", "<green>" + link.bedrockName() + "</green>");
-        PaperChatUI.sendItem(player, "Linked Java Profile", "<yellow><b>" + link.javaUsername() + "</b></yellow>");
-        PaperChatUI.sendItem(player, "Java UUID", "<gray>" + link.javaUuid() + "</gray>");
-        PaperChatUI.sendItem(player, "Platform Guard", "<white>Verified Floodgate Client</white>");
-        PaperChatUI.sendFooter(player);
+        PaperAuthWelcomeUI.showLinkedBedrockWelcome(
+                player,
+                link.bedrockName(),
+                link.javaUsername()
+        );
     }
 
     @EventHandler

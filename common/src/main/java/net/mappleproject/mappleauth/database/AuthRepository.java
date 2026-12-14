@@ -14,7 +14,7 @@ import java.util.logging.Level;
 
 public class AuthRepository {
 
-    private static final String SELECT_COLS = "uuid, username, account_type, password_hash, is_official_locked, bedrock_xuid, session_expiry, first_login, last_login, last_ip";
+    private static final String SELECT_COLS = "uuid, username, account_type, password_hash, is_official_locked, bedrock_xuid, session_expiry, first_login, last_login, last_ip, tos_accepted";
 
     private final PlatformAdapter plugin;
     private final DatabaseManager databaseManager;
@@ -86,8 +86,8 @@ public class AuthRepository {
         return CompletableFuture.runAsync(() -> {
             String upsertQuery = databaseManager.isMySQL()
                 ? """
-                    INSERT INTO mappleauth_users (uuid, username, account_type, password_hash, is_official_locked, bedrock_xuid, session_expiry, first_login, last_login, last_ip)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO mappleauth_users (uuid, username, account_type, password_hash, is_official_locked, bedrock_xuid, session_expiry, first_login, last_login, last_ip, tos_accepted)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON DUPLICATE KEY UPDATE
                         username = VALUES(username),
                         account_type = VALUES(account_type),
@@ -96,11 +96,12 @@ public class AuthRepository {
                         bedrock_xuid = VALUES(bedrock_xuid),
                         session_expiry = VALUES(session_expiry),
                         last_login = VALUES(last_login),
-                        last_ip = VALUES(last_ip);
+                        last_ip = VALUES(last_ip),
+                        tos_accepted = GREATEST(tos_accepted, VALUES(tos_accepted));
                   """
                 : """
-                    INSERT INTO mappleauth_users (uuid, username, account_type, password_hash, is_official_locked, bedrock_xuid, session_expiry, first_login, last_login, last_ip)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO mappleauth_users (uuid, username, account_type, password_hash, is_official_locked, bedrock_xuid, session_expiry, first_login, last_login, last_ip, tos_accepted)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(uuid) DO UPDATE SET
                         username = excluded.username,
                         account_type = excluded.account_type,
@@ -109,7 +110,8 @@ public class AuthRepository {
                         bedrock_xuid = excluded.bedrock_xuid,
                         session_expiry = excluded.session_expiry,
                         last_login = excluded.last_login,
-                        last_ip = excluded.last_ip;
+                        last_ip = excluded.last_ip,
+                        tos_accepted = MAX(mappleauth_users.tos_accepted, excluded.tos_accepted);
                   """;
 
             try (Connection conn = databaseManager.getConnection();
@@ -124,6 +126,7 @@ public class AuthRepository {
                 stmt.setTimestamp(8, player.getFirstLogin() != null ? player.getFirstLogin() : new Timestamp(System.currentTimeMillis()));
                 stmt.setTimestamp(9, player.getLastLogin() != null ? player.getLastLogin() : new Timestamp(System.currentTimeMillis()));
                 stmt.setString(10, player.getLastIp());
+                stmt.setInt(11, player.isTosAccepted() ? 1 : 0);
                 stmt.executeUpdate();
             } catch (SQLException e) {
                 plugin.getLogger().log(Level.SEVERE, "Error saving/updating mappleauth_users for: " + player.getUsername(), e);
@@ -250,6 +253,7 @@ public class AuthRepository {
         Timestamp firstLogin = rs.getTimestamp("first_login");
         Timestamp lastLogin = rs.getTimestamp("last_login");
         String lastIp = rs.getString("last_ip");
-        return new AuthPlayer(uuid, username, accountType, passwordHash, officialLocked, bedrockXuid, sessionExpiry, firstLogin, lastLogin, lastIp);
+        boolean tosAccepted = rs.getInt("tos_accepted") == 1;
+        return new AuthPlayer(uuid, username, accountType, passwordHash, officialLocked, bedrockXuid, sessionExpiry, firstLogin, lastLogin, lastIp, tosAccepted);
     }
 }

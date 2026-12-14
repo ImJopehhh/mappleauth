@@ -291,7 +291,7 @@ public class ProtocolLibAuthListener extends PacketAdapter implements ProtocolAu
                                             username + " (Official Launcher) is OFFICIAL candidate. Sent Mojang Encryption Request.");
                                 } else if (allowCracked) {
                                     startCrackedSession(address, username, true);
-                                    plugin.getLogger().warning(username + " detected as CRACK launcher using an OFFICIAL username! Proceeding with offline login + ToS Dialog.");
+                                    plugin.debug(username + " detected as CRACK launcher using an OFFICIAL username (deferring ToS/warning check to DB).");
                                 } else {
                                     plugin.getLogger().warning(username + " blocked: strict anti-spoofing enabled in config.yml.");
                                     String kickMsg = plugin.getConfig().getString("settings.official-spoof-kick-message",

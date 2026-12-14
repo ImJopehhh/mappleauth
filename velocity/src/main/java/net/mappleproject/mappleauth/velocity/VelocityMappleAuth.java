@@ -25,6 +25,7 @@ import net.mappleproject.mappleauth.mojang.MojangService;
 import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
+import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.PluginExecutors;
 import org.slf4j.Logger;
 
@@ -52,6 +53,7 @@ public class VelocityMappleAuth {
     private BedrockSyncService bedrockSyncService;
     private ProxySessionManager sessionManager;
     private VelocityPlatformAdapter platformAdapter;
+    private VelocitySensitiveCommandFilter logFilter;
 
     @Inject
     public VelocityMappleAuth(ProxyServer proxy, Logger logger, @DataDirectory Path dataDirectory) {
@@ -116,6 +118,10 @@ public class VelocityMappleAuth {
 
         MojangService mojangService = new MojangService(platformAdapter, mojangCacheRepository);
         FloodgateService floodgateService = new FloodgateService(platformAdapter);
+        ChatUI.setBedrockUuidResolver(uuid ->
+                FloodgateService.isFloodgateUuidFormat(uuid)
+                        || floodgateService.isFloodgateId(uuid)
+                        || floodgateService.isBedrockPlayer(uuid));
         this.bedrockSyncService = floodgateService.isFloodgateInstalled()
                 ? new BedrockSyncService(platformAdapter, bedrockSyncRepository, authRepository, floodgateService)
                 : null;
@@ -183,10 +189,16 @@ public class VelocityMappleAuth {
         VelocityCommands.registerAll(this, platformAdapter, commandProcessor);
 
         julLogger.info("MappleAuth Proxy v1.1.2 initialized (Velocity, Floodgate=" + floodgateService.isFloodgateInstalled() + ", Bridge=" + sessionManager.isBridgeEnabled() + ")");
+        this.logFilter = VelocitySensitiveCommandFilter.install();
     }
 
     @Subscribe
     public void onProxyShutdown(ProxyShutdownEvent event) {
+        ChatUI.setBedrockUuidResolver(null);
+        if (logFilter != null) {
+            logFilter.deactivate();
+            logFilter = null;
+        }
         if (sessionManager != null) {
             sessionManager.shutdown();
         }

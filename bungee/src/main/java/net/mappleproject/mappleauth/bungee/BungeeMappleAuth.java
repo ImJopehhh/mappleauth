@@ -18,6 +18,7 @@ import net.mappleproject.mappleauth.mojang.MojangService;
 import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
+import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.PluginExecutors;
 import net.md_5.bungee.api.ProxyServer;
 import net.md_5.bungee.api.config.ServerInfo;
@@ -36,6 +37,7 @@ public class BungeeMappleAuth extends Plugin {
     private BedrockSyncService bedrockSyncService;
     private ProxySessionManager sessionManager;
     private BungeePlatformAdapter platformAdapter;
+    private BungeeSensitiveCommandFilter logFilter;
 
     @Override
     public void onEnable() {
@@ -91,6 +93,10 @@ public class BungeeMappleAuth extends Plugin {
 
         MojangService mojangService = new MojangService(platformAdapter, mojangCacheRepository);
         FloodgateService floodgateService = new FloodgateService(platformAdapter);
+        ChatUI.setBedrockUuidResolver(uuid ->
+                FloodgateService.isFloodgateUuidFormat(uuid)
+                        || floodgateService.isFloodgateId(uuid)
+                        || floodgateService.isBedrockPlayer(uuid));
         this.bedrockSyncService = floodgateService.isFloodgateInstalled()
                 ? new BedrockSyncService(platformAdapter, bedrockSyncRepository, authRepository, floodgateService)
                 : null;
@@ -164,10 +170,16 @@ public class BungeeMappleAuth extends Plugin {
         BungeeCommands.registerAll(this, platformAdapter, commandProcessor);
 
         logger.info("MappleAuth Proxy v1.1.2 initialized (BungeeCord, Floodgate=" + floodgateService.isFloodgateInstalled() + ", Bridge=" + sessionManager.isBridgeEnabled() + ")");
+        this.logFilter = BungeeSensitiveCommandFilter.install(proxy.getLogger());
     }
 
     @Override
     public void onDisable() {
+        ChatUI.setBedrockUuidResolver(null);
+        if (logFilter != null) {
+            logFilter.uninstall(getProxy().getLogger());
+            logFilter = null;
+        }
         if (sessionManager != null) {
             sessionManager.shutdown();
         }

@@ -15,14 +15,22 @@ public class AuthPlayer {
     private Timestamp firstLogin;
     private Timestamp lastLogin;
     private String lastIp;
+    private boolean tosAccepted;
 
     public AuthPlayer(UUID uuid, String username, AccountType accountType, Timestamp firstLogin, Timestamp lastLogin, String lastIp) {
-        this(uuid, username, accountType, null, false, null, null, firstLogin, lastLogin, lastIp);
+        this(uuid, username, accountType, null, false, null, null, firstLogin, lastLogin, lastIp, false);
     }
 
     public AuthPlayer(UUID uuid, String username, AccountType accountType, String passwordHash,
                       boolean officialLocked, String bedrockXuid, Timestamp sessionExpiry,
                       Timestamp firstLogin, Timestamp lastLogin, String lastIp) {
+        this(uuid, username, accountType, passwordHash, officialLocked, bedrockXuid, sessionExpiry,
+                firstLogin, lastLogin, lastIp, false);
+    }
+
+    public AuthPlayer(UUID uuid, String username, AccountType accountType, String passwordHash,
+                      boolean officialLocked, String bedrockXuid, Timestamp sessionExpiry,
+                      Timestamp firstLogin, Timestamp lastLogin, String lastIp, boolean tosAccepted) {
         this.uuid = uuid;
         this.username = username;
         this.accountType = accountType;
@@ -33,6 +41,7 @@ public class AuthPlayer {
         this.firstLogin = firstLogin;
         this.lastLogin = lastLogin;
         this.lastIp = lastIp;
+        this.tosAccepted = tosAccepted;
     }
 
     public UUID getUuid() {
@@ -109,6 +118,14 @@ public class AuthPlayer {
 
     public boolean isOfficial() {
         return accountType == AccountType.OFFICIAL;
+    }
+
+    public boolean isTosAccepted() {
+        return tosAccepted;
+    }
+
+    public void setTosAccepted(boolean tosAccepted) {
+        this.tosAccepted = tosAccepted;
     }
 
     public boolean isBedrock() {

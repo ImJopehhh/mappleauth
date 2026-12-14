@@ -18,6 +18,9 @@ public interface PlatformPlayer extends PlatformCommandSender {
     default void showTitleMiniMessage(String title, String subtitle, int fadeInMillis, int stayMillis, int fadeOutMillis) {
     }
 
+    default void sendActionBarMiniMessage(String miniMessage) {
+    }
+
     default void clearTitle() {
     }
 }

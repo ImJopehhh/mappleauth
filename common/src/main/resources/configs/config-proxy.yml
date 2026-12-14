@@ -76,6 +76,11 @@ settings:
     session-duration-hours: 3
     max-failed-attempts: 5
     timeout-seconds: 60
+    # Visually hide inventory on Paper Auth/Lobby backends while unauthenticated (requires ProtocolLib on backend)
+    # Default false for lobby servers that only hold server selector items
+    hide-inventory: false
+    # Extra commands allowed before /login or /register (in addition to /login, /register, /mauth, /help)
+    allowed-commands: []
     block-username-as-password: true
     blocked-passwords:
       - "123456"

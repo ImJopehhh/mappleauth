@@ -94,11 +94,16 @@ public final class ProxyRoutingPolicy {
         return Optional.of(target);
     }
 
+    public static boolean isAllowedLimboCommand(String rawCommandOrInput) {
+        return isAllowedLimboCommand(rawCommandOrInput, List.of());
+    }
+
     /**
      * Validates commands while the player is unauthenticated.
-     * Supports both leading-slash lines (Bungee ChatEvent) and slashless command strings (Velocity CommandExecuteEvent).
+     * Supports both leading-slash lines (Bungee ChatEvent) and slashless command strings (Velocity CommandExecuteEvent),
+     * plus optional configured extra whitelisted commands.
      */
-    public static boolean isAllowedLimboCommand(String rawCommandOrInput) {
+    public static boolean isAllowedLimboCommand(String rawCommandOrInput, Collection<String> extraAllowedCommands) {
         if (rawCommandOrInput == null || rawCommandOrInput.isBlank()) {
             return false;
         }
@@ -106,7 +111,7 @@ public final class ProxyRoutingPolicy {
         String firstToken = trimmed.split("\\s+")[0].toLowerCase(Locale.ROOT);
         if (firstToken.startsWith("/")) {
             firstToken = firstToken.substring(1);
-        } else if (!looksLikeCommandInvocation(trimmed, firstToken)) {
+        } else if (!looksLikeCommandInvocation(trimmed, firstToken, extraAllowedCommands)) {
             return false;
         }
         if (firstToken.isEmpty()) {
@@ -120,17 +125,59 @@ public final class ProxyRoutingPolicy {
             if ("minecraft".equals(namespace)) {
                 return "help".equals(cmd);
             }
-            if (!"mappleauth".equals(namespace)) {
-                return false;
+            if ("mappleauth".equals(namespace)) {
+                return ALLOWED_LIMBO_COMMANDS.contains(cmd);
             }
-            return ALLOWED_LIMBO_COMMANDS.contains(cmd);
+            return isInExtraCommands(firstToken, extraAllowedCommands);
         }
-        return ALLOWED_LIMBO_COMMANDS.contains(firstToken);
+        return ALLOWED_LIMBO_COMMANDS.contains(firstToken) || isInExtraCommands(firstToken, extraAllowedCommands);
     }
 
-    private static boolean looksLikeCommandInvocation(String trimmed, String firstToken) {
+    public static List<String> normalizeCommands(List<String> rawCommands) {
+        if (rawCommands == null || rawCommands.isEmpty()) {
+            return List.of();
+        }
+        Set<String> seen = new LinkedHashSet<>();
+        for (String cmd : rawCommands) {
+            if (cmd == null) {
+                continue;
+            }
+            String clean = cmd.trim().toLowerCase(Locale.ROOT);
+            if (clean.startsWith("/")) {
+                clean = clean.substring(1).trim();
+            }
+            if (!clean.isEmpty()) {
+                seen.add(clean);
+            }
+        }
+        return List.copyOf(new ArrayList<>(seen));
+    }
+
+    private static boolean isInExtraCommands(String normalizedToken, Collection<String> extraAllowedCommands) {
+        if (extraAllowedCommands == null || extraAllowedCommands.isEmpty()) {
+            return false;
+        }
+        for (String raw : extraAllowedCommands) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            String candidate = raw.trim().toLowerCase(Locale.ROOT);
+            if (candidate.startsWith("/")) {
+                candidate = candidate.substring(1).trim();
+            }
+            if (!candidate.isEmpty() && candidate.equals(normalizedToken)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean looksLikeCommandInvocation(String trimmed, String firstToken, Collection<String> extraAllowedCommands) {
         // Velocity CommandExecuteEvent passes command text without leading '/', where allowed roots
         // and namespaced commands can still appear. Plain non-command chat lines fail the allowlist below.
-        return firstToken.contains(":") || ALLOWED_LIMBO_COMMANDS.contains(firstToken) || trimmed.indexOf(' ') >= 0;
+        return firstToken.contains(":")
+                || ALLOWED_LIMBO_COMMANDS.contains(firstToken)
+                || isInExtraCommands(firstToken, extraAllowedCommands)
+                || trimmed.indexOf(' ') >= 0;
     }
 }

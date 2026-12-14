@@ -26,6 +26,7 @@ class UniversalJarPackageVerifyTest {
         boolean hasHikari = false;
         boolean hasBcrypt = false;
         boolean hasSnakeyaml = false;
+        boolean hasBstats = false;
 
         try (JarFile jar = new JarFile(jarPath.toFile())) {
             Enumeration<JarEntry> entries = jar.entries();
@@ -35,6 +36,10 @@ class UniversalJarPackageVerifyTest {
                 if (name.startsWith("net/mappleproject/mappleauth/libs/hikari/")) hasHikari = true;
                 if (name.startsWith("net/mappleproject/mappleauth/libs/jbcrypt/")) hasBcrypt = true;
                 if (name.startsWith("net/mappleproject/mappleauth/libs/snakeyaml/")) hasSnakeyaml = true;
+                if (name.startsWith("net/mappleproject/mappleauth/libs/bstats/")) hasBstats = true;
+
+                assertFalse(name.startsWith("org/bstats/"), "Forbidden un-relocated bStats class in Universal JAR: " + name);
+                assertFalse(name.startsWith("org/apache/logging/log4j/"), "Forbidden Log4j class in Universal JAR: " + name);
 
                 assertFalse(name.startsWith("net/kyori/"), "Forbidden un-relocated Adventure class in Universal JAR: " + name);
                 assertFalse(name.startsWith("org/bukkit/"), "Forbidden Bukkit API in Universal JAR: " + name);
@@ -53,6 +58,7 @@ class UniversalJarPackageVerifyTest {
             assertTrue(hasHikari, "Relocated HikariCP classes missing");
             assertTrue(hasBcrypt, "Relocated jBCrypt classes missing");
             assertTrue(hasSnakeyaml, "Relocated SnakeYAML classes missing");
+            assertTrue(hasBstats, "Relocated bStats classes missing");
 
             String paperYml = new String(jar.getInputStream(jar.getEntry("paper-plugin.yml")).readAllBytes(), StandardCharsets.UTF_8);
             String bungeeYml = new String(jar.getInputStream(jar.getEntry("bungee.yml")).readAllBytes(), StandardCharsets.UTF_8);

@@ -85,6 +85,7 @@ public final class BridgeCodec {
             writeNullableUtf(out, state.linkedJavaName());
             writeNullableUtf(out, state.bedrockGamertag());
             writeNullableUtf(out, state.realIp());
+            out.writeBoolean(state.hideInventory());
         });
     }
 
@@ -147,9 +148,10 @@ public final class BridgeCodec {
                 String linkedJava = readNullableUtf(in);
                 String bedrockTag = readNullableUtf(in);
                 String realIp = readNullableUtf(in);
+                boolean hideInventory = in.available() > 0 && in.readBoolean();
                 BridgeAuthState state = new BridgeAuthState(
                         uuid, username, accountType, authenticated, registered,
-                        flaggedOfficial, sjbLinked, linkedJava, bedrockTag, realIp
+                        flaggedOfficial, sjbLinked, linkedJava, bedrockTag, realIp, hideInventory
                 );
                 return new DecodedBridgeMessage(type, uuid, state, null);
             } else {

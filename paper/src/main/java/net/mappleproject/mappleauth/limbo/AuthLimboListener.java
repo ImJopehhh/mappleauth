@@ -13,9 +13,13 @@ import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityPickupItemEvent;
 import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.inventory.InventoryDragEvent;
 import org.bukkit.event.inventory.InventoryOpenEvent;
 import org.bukkit.event.player.*;
 
+import java.util.Collection;
+import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 public class AuthLimboListener implements Listener {
@@ -25,10 +29,14 @@ public class AuthLimboListener implements Listener {
     );
 
     public static boolean isAllowedLimboCommand(String rawMessage) {
+        return isAllowedLimboCommand(rawMessage, List.of());
+    }
+
+    public static boolean isAllowedLimboCommand(String rawMessage, Collection<String> extraAllowedCommands) {
         if (rawMessage == null || rawMessage.isBlank()) {
             return false;
         }
-        String firstToken = rawMessage.trim().toLowerCase().split(" ")[0];
+        String firstToken = rawMessage.trim().toLowerCase(Locale.ROOT).split("\\s+")[0];
         if (!firstToken.startsWith("/")) {
             return false;
         }
@@ -36,15 +44,35 @@ public class AuthLimboListener implements Listener {
         int colonIdx = cmd.indexOf(':');
         if (colonIdx >= 0) {
             String namespace = cmd.substring(0, colonIdx);
-            if (!namespace.equals("mappleauth") && !namespace.equals("minecraft")) {
-                return false;
+            String subCmd = cmd.substring(colonIdx + 1);
+            if ("minecraft".equals(namespace)) {
+                return "help".equals(subCmd);
             }
-            cmd = cmd.substring(colonIdx + 1);
-            if (namespace.equals("minecraft") && !cmd.equals("help")) {
-                return false;
+            if ("mappleauth".equals(namespace)) {
+                return ALLOWED_COMMANDS.contains(subCmd);
+            }
+            return isExtraAllowed(cmd, extraAllowedCommands);
+        }
+        return ALLOWED_COMMANDS.contains(cmd) || isExtraAllowed(cmd, extraAllowedCommands);
+    }
+
+    private static boolean isExtraAllowed(String normalizedCommand, Collection<String> extraAllowedCommands) {
+        if (extraAllowedCommands == null || extraAllowedCommands.isEmpty()) {
+            return false;
+        }
+        for (String raw : extraAllowedCommands) {
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            String candidate = raw.trim().toLowerCase(Locale.ROOT);
+            if (candidate.startsWith("/")) {
+                candidate = candidate.substring(1).trim();
+            }
+            if (!candidate.isEmpty() && candidate.equals(normalizedCommand)) {
+                return true;
             }
         }
-        return ALLOWED_COMMANDS.contains(cmd);
+        return false;
     }
 
     private final MappleAuth plugin;
@@ -58,7 +86,7 @@ public class AuthLimboListener implements Listener {
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerMove(PlayerMoveEvent event) {
         if (limboManager.isUnauthenticated(event.getPlayer().getUniqueId())) {
-            if (event.hasChangedBlock()) {
+            if (event.hasChangedPosition()) {
                 event.setTo(event.getFrom().setDirection(event.getTo().getDirection()));
             }
         }
@@ -86,7 +114,37 @@ public class AuthLimboListener implements Listener {
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
+    public void onPlayerInteractEntity(PlayerInteractEntityEvent event) {
+        if (limboManager.isUnauthenticated(event.getPlayer().getUniqueId())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onPlayerInteractAtEntity(PlayerInteractAtEntityEvent event) {
+        if (limboManager.isUnauthenticated(event.getPlayer().getUniqueId())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onArmorStandManipulate(PlayerArmorStandManipulateEvent event) {
+        if (limboManager.isUnauthenticated(event.getPlayer().getUniqueId())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
     public void onInventoryClick(InventoryClickEvent event) {
+        if (event.getWhoClicked() instanceof Player player) {
+            if (limboManager.isUnauthenticated(player.getUniqueId())) {
+                event.setCancelled(true);
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onInventoryDrag(InventoryDragEvent event) {
         if (event.getWhoClicked() instanceof Player player) {
             if (limboManager.isUnauthenticated(player.getUniqueId())) {
                 event.setCancelled(true);
@@ -100,6 +158,27 @@ public class AuthLimboListener implements Listener {
             if (limboManager.isUnauthenticated(player.getUniqueId())) {
                 event.setCancelled(true);
             }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onSwapHandItems(PlayerSwapHandItemsEvent event) {
+        if (limboManager.isUnauthenticated(event.getPlayer().getUniqueId())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onItemHeldChange(PlayerItemHeldEvent event) {
+        if (limboManager.isUnauthenticated(event.getPlayer().getUniqueId())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onPortal(PlayerPortalEvent event) {
+        if (limboManager.isUnauthenticated(event.getPlayer().getUniqueId())) {
+            event.setCancelled(true);
         }
     }
 
@@ -149,7 +228,7 @@ public class AuthLimboListener implements Listener {
     public void onCommand(PlayerCommandPreprocessEvent event) {
         Player player = event.getPlayer();
         if (limboManager.isUnauthenticated(player.getUniqueId())) {
-            if (!isAllowedLimboCommand(event.getMessage())) {
+            if (!isAllowedLimboCommand(event.getMessage(), plugin.getConfig().getStringList("settings.cracked.allowed-commands"))) {
                 event.setCancelled(true);
                 PaperChatUI.sendError(player, "You must log in before using this command!");
             }

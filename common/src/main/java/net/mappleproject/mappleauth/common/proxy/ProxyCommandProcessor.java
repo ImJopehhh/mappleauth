@@ -457,7 +457,6 @@ public class ProxyCommandProcessor {
 
             ChatUI.sendHeader(player, "MAPPLEAUTH", "YOUR ACCOUNT PROFILE");
             ChatUI.sendItem(player, "Account Name", "<yellow>" + authPlayer.getUsername() + "</yellow>");
-            ChatUI.sendItem(player, "UUID", "<gray>" + authPlayer.getUuid() + "</gray>");
             ChatUI.sendItem(player, "Account Type", formatAccountType(authPlayer.getAccountType()));
             ChatUI.sendItem(player, "Registration Status", authPlayer.isRegistered() ? "<green>Registered</green>" : "<red>Not Registered</red>");
 

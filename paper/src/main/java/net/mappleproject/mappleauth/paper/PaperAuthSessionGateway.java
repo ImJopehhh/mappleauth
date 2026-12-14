@@ -5,7 +5,7 @@ import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.common.platform.AuthSessionGateway;
 import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
 import net.mappleproject.mappleauth.limbo.AuthLimboManager;
-import net.mappleproject.mappleauth.util.PaperChatUI;
+import net.mappleproject.mappleauth.util.PaperAuthWelcomeUI;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.Sound;
@@ -64,14 +64,13 @@ public class PaperAuthSessionGateway implements AuthSessionGateway {
         if (player == null) {
             return;
         }
-        String successMsg = registration
-                ? "Registration successful! Welcome to MappleAuth."
-                : "Login successful! Enjoy the game.";
         SchedulerUtil.runEntity(plugin, player, () -> {
             limboManager.releaseFromLimbo(player);
-            PaperChatUI.sendSuccess(player, successMsg);
-            PaperChatUI.sendInfo(player, "Auto-login session is now active.");
-            player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
+            if (registration) {
+                PaperAuthWelcomeUI.showCrackedRegisterWelcome(player);
+            } else {
+                PaperAuthWelcomeUI.showCrackedLoginWelcome(player);
+            }
         });
     }
 

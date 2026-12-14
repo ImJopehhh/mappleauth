@@ -32,8 +32,12 @@ import net.mappleproject.mappleauth.protocol.ProtocolLibRegistrar;
 import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
+import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.Log4jSensitiveCommandFilter;
 import net.mappleproject.mappleauth.util.PluginExecutors;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
+import org.bstats.bukkit.Metrics;
+import org.bstats.charts.SimplePie;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
@@ -41,6 +45,7 @@ import org.bukkit.plugin.java.JavaPlugin;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.UUID;
 import java.util.logging.Level;
 
 public final class MappleAuth extends JavaPlugin {
@@ -51,6 +56,7 @@ public final class MappleAuth extends JavaPlugin {
         System.setProperty("java.net.preferIPv4Stack", "true");
     }
 
+    private static final int BSTATS_PLUGIN_ID = 36061;
     private static MappleAuth instance;
 
     private PlatformAdapter platformAdapter;
@@ -69,6 +75,8 @@ public final class MappleAuth extends JavaPlugin {
     private ProtocolAuthHook protocolListener;
     private PaperBridgeListener bridgeListener;
     private PluginExecutors executors;
+    private Metrics metrics;
+    private Log4jSensitiveCommandFilter logFilter;
     private volatile boolean proxyBridgeMode = false;
     private volatile boolean bridgeLockdown = false;
 
@@ -107,6 +115,8 @@ public final class MappleAuth extends JavaPlugin {
         int configuredBcrypt = getConfig().getInt("settings.performance.bcrypt-threads", 0);
         this.executors = new PluginExecutors(false, configuredBcrypt);
         this.platformAdapter = new PaperPlatformAdapter(this);
+        this.logFilter = Log4jSensitiveCommandFilter.install();
+        ChatUI.setBedrockUuidResolver(this::isBedrockPlayer);
 
         String platform = ServerCompatibilityChecker.detectPlatform();
         getLogger().info("Initializing MappleAuth on " + platform + " (" + getServer().getMinecraftVersion() + ")...");
@@ -115,6 +125,7 @@ public final class MappleAuth extends JavaPlugin {
         this.bridgeLockdown = false;
 
         if (this.proxyBridgeMode) {
+            initializeMetrics();
             initializeBridgeMode();
             return;
         }
@@ -130,7 +141,18 @@ public final class MappleAuth extends JavaPlugin {
             return;
         }
 
+        initializeMetrics();
         initializeStandaloneMode();
+    }
+
+    private void initializeMetrics() {
+        try {
+            Metrics bstats = new Metrics(this, BSTATS_PLUGIN_ID);
+            bstats.addCustomChart(new SimplePie("backend_mode", () -> proxyBridgeMode ? "Proxy-Bridge" : "Standalone"));
+            this.metrics = bstats;
+        } catch (Throwable t) {
+            getLogger().log(Level.WARNING, "Failed initializing bStats Metrics", t);
+        }
     }
 
     private void installConfigIfMissing(EnvironmentProfile detectedProfile) {
@@ -178,6 +200,9 @@ public final class MappleAuth extends JavaPlugin {
 
         getServer().getPluginManager().registerEvents(new PlayerJoinListener(this), this);
         getServer().getPluginManager().registerEvents(new AuthLimboListener(this, limboManager), this);
+        if (Bukkit.getPluginManager().isPluginEnabled("ProtocolLib")) {
+            this.protocolListener = ProtocolLibRegistrar.registerBridgeLimboHook(this);
+        }
         registerLifecycleCommands();
 
         getLogger().info("MappleAuth initialized in Paper Proxy-Bridge mode.");
@@ -217,6 +242,9 @@ public final class MappleAuth extends JavaPlugin {
 
         getServer().getPluginManager().registerEvents(new PlayerJoinListener(this), this);
         getServer().getPluginManager().registerEvents(new AuthLimboListener(this, limboManager), this);
+        if (Bukkit.getPluginManager().isPluginEnabled("ProtocolLib")) {
+            this.protocolListener = ProtocolLibRegistrar.registerBridgeLimboHook(this);
+        }
         registerLifecycleCommands();
 
         if (floodgateService.isSjbAvailable()) {
@@ -267,12 +295,41 @@ public final class MappleAuth extends JavaPlugin {
             executors.shutdown();
         }
 
+        if (metrics != null) {
+            try {
+                metrics.shutdown();
+            } catch (Throwable ignored) {
+            }
+        }
+
+        if (logFilter != null) {
+            logFilter.deactivate();
+            logFilter = null;
+        }
+
+        ChatUI.setBedrockUuidResolver(null);
         instance = null;
         getLogger().info("MappleAuth disabled.");
     }
 
     public boolean isProxyBridgeMode() {
         return proxyBridgeMode;
+    }
+
+    public boolean isBedrockPlayer(UUID uuid) {
+        if (uuid == null) {
+            return false;
+        }
+        if (FloodgateService.isFloodgateUuidFormat(uuid)) {
+            return true;
+        }
+        if (floodgateService != null && (floodgateService.isBedrockPlayer(uuid) || floodgateService.isFloodgateId(uuid))) {
+            return true;
+        }
+        if (bedrockSyncService != null && bedrockSyncService.hasPendingSession(uuid)) {
+            return true;
+        }
+        return bridgeListener != null && bridgeListener.isBedrockSession(uuid);
     }
 
     public boolean isBridgeLockdown() {

@@ -25,6 +25,7 @@ public class AuthLimboManager {
     private final MappleAuth plugin;
     private final Set<UUID> unauthenticatedPlayers = ConcurrentHashMap.newKeySet();
     private final Set<UUID> awaitingBridgePlayers = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> hideInventoryPlayers = ConcurrentHashMap.newKeySet();
     private final Map<UUID, ScheduledTask> timeoutTasks = new ConcurrentHashMap<>();
     private final Map<UUID, ScheduledTask> reminderTasks = new ConcurrentHashMap<>();
     private final Map<UUID, Integer> failedAttempts = new ConcurrentHashMap<>();
@@ -36,6 +37,10 @@ public class AuthLimboManager {
 
     public boolean isUnauthenticated(UUID uuid) {
         return unauthenticatedPlayers.contains(uuid) || awaitingBridgePlayers.contains(uuid);
+    }
+
+    public boolean shouldHideInventory(UUID uuid) {
+        return isUnauthenticated(uuid) && hideInventoryPlayers.contains(uuid);
     }
 
     public void beginBridgeHold(UUID uuid) {
@@ -65,9 +70,28 @@ public class AuthLimboManager {
     }
 
     public void putInLimbo(Player player, boolean isRegistered) {
+        boolean defaultHide = !plugin.isProxyBridgeMode();
+        boolean hideInventory = plugin.getConfig().getBoolean("settings.cracked.hide-inventory", defaultHide);
+        putInLimbo(player, isRegistered, hideInventory);
+    }
+
+    public void putInLimbo(Player player, boolean isRegistered, boolean hideInventory) {
         UUID uuid = player.getUniqueId();
         awaitingBridgePlayers.remove(uuid);
         unauthenticatedPlayers.add(uuid);
+        if (hideInventory) {
+            hideInventoryPlayers.add(uuid);
+            if (plugin.getProtocolListener() != null) {
+                plugin.getProtocolListener().hideClientInventory(player);
+                SchedulerUtil.runEntityDelayed(plugin, player, () -> {
+                    if (shouldHideInventory(uuid) && player.isOnline() && plugin.getProtocolListener() != null) {
+                        plugin.getProtocolListener().hideClientInventory(player);
+                    }
+                }, 1L);
+            }
+        } else {
+            hideInventoryPlayers.remove(uuid);
+        }
 
         // Beri efek Blindness dan Slowness
         player.addPotionEffect(new PotionEffect(PotionEffectType.BLINDNESS, PotionEffect.INFINITE_DURATION, 0, false, false));
@@ -76,7 +100,7 @@ public class AuthLimboManager {
         // Initial limbo message & Title/Subtitle
         if (isRegistered) {
             PaperChatUI.sendHeader(player, "MAPPLEAUTH", "ACCOUNT AUTHENTICATION");
-            PaperChatUI.sendItem(player, "Status", "<yellow>CRACK (Registered)</yellow>");
+            PaperChatUI.sendItem(player, "Status", "<yellow>CRACK</yellow>");
             PaperChatUI.sendItem(player, "Instructions", "<white>Type <yellow><b>/login <password></b></yellow> to play.</white>");
             PaperChatUI.sendFooter(player);
         } else {
@@ -123,6 +147,7 @@ public class AuthLimboManager {
         UUID uuid = player.getUniqueId();
         awaitingBridgePlayers.remove(uuid);
         unauthenticatedPlayers.remove(uuid);
+        boolean wasInventoryHidden = hideInventoryPlayers.remove(uuid);
         failedAttempts.remove(uuid);
 
         SchedulerUtil.cancel(timeoutTasks.remove(uuid));
@@ -131,12 +156,17 @@ public class AuthLimboManager {
         player.clearTitle();
         player.removePotionEffect(PotionEffectType.BLINDNESS);
         player.removePotionEffect(PotionEffectType.SLOWNESS);
+        if (wasInventoryHidden) {
+            player.updateInventory();
+        }
     }
 
     private void sendLimboTitle(Player player, boolean isRegistered) {
-        String title = isRegistered
-                ? "<gradient:#f5af19:#e17055><b>LOGIN REQUIRED</b></gradient>"
-                : "<gradient:#f5af19:#e17055><b>REGISTER REQUIRED</b></gradient>";
+        boolean bedrock = plugin.isBedrockPlayer(player.getUniqueId());
+        String rawText = isRegistered ? "LOGIN REQUIRED" : "REGISTER REQUIRED";
+        String title = bedrock
+                ? "<gold><b>" + rawText + "</b></gold>"
+                : "<gradient:#f5af19:#e17055><b>" + rawText + "</b></gradient>";
         String subtitle = isRegistered
                 ? "<gray>Type <yellow><b>/login <password></b></yellow> to play</gray>"
                 : "<gray>Type <yellow><b>/register <password> <confirm></b></yellow> to play</gray>";
@@ -167,6 +197,7 @@ public class AuthLimboManager {
     public void cleanup(UUID uuid) {
         awaitingBridgePlayers.remove(uuid);
         unauthenticatedPlayers.remove(uuid);
+        hideInventoryPlayers.remove(uuid);
         failedAttempts.remove(uuid);
         SchedulerUtil.cancel(timeoutTasks.remove(uuid));
         SchedulerUtil.cancel(reminderTasks.remove(uuid));

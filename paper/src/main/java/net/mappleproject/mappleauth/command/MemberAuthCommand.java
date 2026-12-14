@@ -263,7 +263,6 @@ public class MemberAuthCommand {
             SchedulerUtil.runEntity(plugin, player, () -> {
                 PaperChatUI.sendHeader(player, "MAPPLEAUTH", "YOUR ACCOUNT PROFILE");
                 PaperChatUI.sendItem(player, "Account Name", "<yellow>" + authPlayer.getUsername() + "</yellow>");
-                PaperChatUI.sendItem(player, "UUID", "<gray>" + authPlayer.getUuid() + "</gray>");
                 PaperChatUI.sendItem(player, "Account Type", authPlayer.isOfficial() ? "<gold>OFFICIAL (Microsoft)</gold>" : (authPlayer.isBedrock() ? "<green>BEDROCK</green>" : "<yellow>CRACK (Offline)</yellow>"));
                 PaperChatUI.sendItem(player, "Registration Status", authPlayer.isRegistered() ? "<green>Registered</green>" : "<red>Not Registered</red>");
 

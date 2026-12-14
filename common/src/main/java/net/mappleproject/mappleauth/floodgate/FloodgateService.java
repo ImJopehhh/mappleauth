@@ -44,6 +44,10 @@ public class FloodgateService {
         }
     }
 
+    public static boolean isFloodgateUuidFormat(UUID uuid) {
+        return uuid != null && uuid.getMostSignificantBits() == 0L;
+    }
+
     public boolean isFloodgateId(UUID uuid) {
         if (!floodgateInstalled || uuid == null) {
             return false;

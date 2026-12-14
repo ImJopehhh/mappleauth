@@ -22,6 +22,7 @@ public final class ProxyAuthSession {
     private final boolean sjbLinked;
     private final String linkedJavaName;
     private final String bedrockGamertag;
+    private final boolean hideInventory;
 
     private volatile int failedAttempts;
     private volatile CancellableTask timeoutTask;
@@ -39,6 +40,23 @@ public final class ProxyAuthSession {
             String linkedJavaName,
             String bedrockGamertag
     ) {
+        this(playerUuid, username, ip, accountType, authenticated, registered, flaggedOfficial,
+                sjbLinked, linkedJavaName, bedrockGamertag, false);
+    }
+
+    public ProxyAuthSession(
+            UUID playerUuid,
+            String username,
+            String ip,
+            AccountType accountType,
+            boolean authenticated,
+            boolean registered,
+            boolean flaggedOfficial,
+            boolean sjbLinked,
+            String linkedJavaName,
+            String bedrockGamertag,
+            boolean hideInventory
+    ) {
         this.playerUuid = Objects.requireNonNull(playerUuid, "playerUuid");
         this.username = Objects.requireNonNull(username, "username");
         this.ip = ip != null ? ip : "127.0.0.1";
@@ -49,6 +67,7 @@ public final class ProxyAuthSession {
         this.sjbLinked = sjbLinked;
         this.linkedJavaName = linkedJavaName;
         this.bedrockGamertag = bedrockGamertag;
+        this.hideInventory = hideInventory;
     }
 
     public UUID getPlayerUuid() {
@@ -131,7 +150,8 @@ public final class ProxyAuthSession {
                 sjbLinked,
                 linkedJavaName,
                 bedrockGamertag,
-                ip
+                ip,
+                hideInventory
         );
     }
 }

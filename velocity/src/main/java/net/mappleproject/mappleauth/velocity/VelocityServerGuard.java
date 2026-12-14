@@ -45,7 +45,7 @@ public class VelocityServerGuard {
         this.sessionManager = sessionManager;
     }
 
-    @Subscribe(order = PostOrder.FIRST)
+    @Subscribe(order = PostOrder.LAST)
     public void onServerPreConnect(ServerPreConnectEvent event) {
         Player player = event.getPlayer();
         if (!sessionManager.isUnauthenticated(player.getUniqueId())) {
@@ -66,10 +66,24 @@ public class VelocityServerGuard {
         if (fallbackName.isPresent()) {
             RegisteredServer fallbackServer = proxy.getServer(fallbackName.get()).orElse(null);
             if (fallbackServer != null) {
-                event.setResult(ServerPreConnectEvent.ServerResult.allowed(fallbackServer));
-                platform.debug("Routing", "Redirected unauthenticated " + player.getUsername() + " from " + targetName + " -> " + fallbackName.get());
                 if (event.getPreviousServer() != null) {
+                    boolean kicked = sessionManager.recordUnauthorizedTransfer(
+                            platform.wrapPlayer(player), targetName, fallbackName.get()
+                    );
+                    if (kicked) {
+                        event.setResult(ServerPreConnectEvent.ServerResult.denied());
+                        return;
+                    }
+                    String prevName = event.getPreviousServer().getServerInfo().getName();
+                    if (prevName.equalsIgnoreCase(fallbackName.get())) {
+                        event.setResult(ServerPreConnectEvent.ServerResult.denied());
+                    } else {
+                        event.setResult(ServerPreConnectEvent.ServerResult.allowed(fallbackServer));
+                    }
                     ChatUI.sendError(platform.wrapPlayer(player), "Please complete authentication before switching servers!");
+                } else {
+                    event.setResult(ServerPreConnectEvent.ServerResult.allowed(fallbackServer));
+                    platform.debug("Routing", "Redirected unauthenticated " + player.getUsername() + " from " + targetName + " -> " + fallbackName.get());
                 }
                 return;
             }
@@ -108,7 +122,35 @@ public class VelocityServerGuard {
 
     @Subscribe(order = PostOrder.NORMAL)
     public void onServerPostConnect(ServerPostConnectEvent event) {
-        sessionManager.onServerPostConnect(platform.wrapPlayer(event.getPlayer()));
+        Player player = event.getPlayer();
+        if (sessionManager.isUnauthenticated(player.getUniqueId())) {
+            String currentName = player.getCurrentServer()
+                    .map(conn -> conn.getServerInfo().getName())
+                    .orElse(null);
+            if (currentName != null && !ProxyRoutingPolicy.isAuthServer(currentName, sessionManager.getAuthServers())) {
+                Optional<String> fallbackName = ProxyRoutingPolicy.selectFallbackAuthServer(
+                        sessionManager.getAuthServers(),
+                        name -> proxy.getServer(name).isPresent(),
+                        currentName
+                );
+                if (fallbackName.isPresent()) {
+                    RegisteredServer fallbackServer = proxy.getServer(fallbackName.get()).orElse(null);
+                    if (fallbackServer != null) {
+                        boolean kicked = sessionManager.recordUnauthorizedTransfer(
+                                platform.wrapPlayer(player), currentName, fallbackName.get()
+                        );
+                        if (!kicked) {
+                            player.createConnectionRequest(fallbackServer).fireAndForget();
+                            ChatUI.sendError(platform.wrapPlayer(player), "Please complete authentication before switching servers!");
+                        }
+                        return;
+                    }
+                }
+                player.disconnect(MM.deserialize(sessionManager.getServiceUnavailableMessage()));
+                return;
+            }
+        }
+        sessionManager.onServerPostConnect(platform.wrapPlayer(player));
     }
 
     @Subscribe(order = PostOrder.FIRST)
@@ -126,7 +168,7 @@ public class VelocityServerGuard {
             return;
         }
         if (sessionManager.isUnauthenticated(player.getUniqueId())
-                && !ProxyRoutingPolicy.isAllowedLimboCommand(event.getCommand())) {
+                && !sessionManager.isAllowedLimboCommand(event.getCommand())) {
             event.setResult(CommandExecuteEvent.CommandResult.denied());
             ChatUI.sendError(platform.wrapPlayer(player), "You must log in before using this command!");
         }

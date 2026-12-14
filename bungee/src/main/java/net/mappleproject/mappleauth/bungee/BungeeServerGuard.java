@@ -39,7 +39,7 @@ public class BungeeServerGuard implements Listener {
         this.sessionManager = sessionManager;
     }
 
-    @EventHandler(priority = EventPriority.LOWEST)
+    @EventHandler(priority = EventPriority.HIGHEST)
     public void onServerConnect(ServerConnectEvent event) {
         ProxiedPlayer player = event.getPlayer();
         if (!sessionManager.isUnauthenticated(player.getUniqueId())) {
@@ -59,10 +59,24 @@ public class BungeeServerGuard implements Listener {
         if (fallbackName.isPresent()) {
             ServerInfo fallbackInfo = proxy.getServerInfo(fallbackName.get());
             if (fallbackInfo != null) {
-                event.setTarget(fallbackInfo);
-                platform.debug("Routing", "Redirected unauthenticated " + player.getName() + " from " + targetName + " -> " + fallbackName.get());
                 if (player.getServer() != null) {
+                    boolean kicked = sessionManager.recordUnauthorizedTransfer(
+                            platform.wrapPlayer(player), targetName, fallbackName.get()
+                    );
+                    if (kicked) {
+                        event.setCancelled(true);
+                        return;
+                    }
+                    String currentName = player.getServer().getInfo().getName();
+                    if (currentName.equalsIgnoreCase(fallbackName.get())) {
+                        event.setCancelled(true);
+                    } else {
+                        event.setTarget(fallbackInfo);
+                    }
                     ChatUI.sendError(platform.wrapPlayer(player), "Please complete authentication before switching servers!");
+                } else {
+                    event.setTarget(fallbackInfo);
+                    platform.debug("Routing", "Redirected unauthenticated " + player.getName() + " from " + targetName + " -> " + fallbackName.get());
                 }
                 return;
             }
@@ -105,7 +119,34 @@ public class BungeeServerGuard implements Listener {
 
     @EventHandler(priority = EventPriority.NORMAL)
     public void onServerConnected(ServerConnectedEvent event) {
-        sessionManager.onServerPostConnect(platform.wrapPlayer(event.getPlayer()));
+        ProxiedPlayer player = event.getPlayer();
+        if (sessionManager.isUnauthenticated(player.getUniqueId())) {
+            String currentName = event.getServer() != null && event.getServer().getInfo() != null
+                    ? event.getServer().getInfo().getName() : null;
+            if (currentName != null && !ProxyRoutingPolicy.isAuthServer(currentName, sessionManager.getAuthServers())) {
+                Optional<String> fallbackName = ProxyRoutingPolicy.selectFallbackAuthServer(
+                        sessionManager.getAuthServers(),
+                        name -> proxy.getServerInfo(name) != null,
+                        currentName
+                );
+                if (fallbackName.isPresent()) {
+                    ServerInfo fallbackInfo = proxy.getServerInfo(fallbackName.get());
+                    if (fallbackInfo != null) {
+                        boolean kicked = sessionManager.recordUnauthorizedTransfer(
+                                platform.wrapPlayer(player), currentName, fallbackName.get()
+                        );
+                        if (!kicked) {
+                            player.connect(fallbackInfo);
+                            ChatUI.sendError(platform.wrapPlayer(player), "Please complete authentication before switching servers!");
+                        }
+                        return;
+                    }
+                }
+                player.disconnect(BungeeMiniMessage.toComponents(sessionManager.getServiceUnavailableMessage()));
+                return;
+            }
+        }
+        sessionManager.onServerPostConnect(platform.wrapPlayer(player));
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
@@ -121,7 +162,7 @@ public class BungeeServerGuard implements Listener {
             ChatUI.sendError(platform.wrapPlayer(player), "You must log in before you can chat!");
             return;
         }
-        if (!ProxyRoutingPolicy.isAllowedLimboCommand(event.getMessage())) {
+        if (!sessionManager.isAllowedLimboCommand(event.getMessage())) {
             event.setCancelled(true);
             ChatUI.sendError(platform.wrapPlayer(player), "You must log in before using this command!");
         }

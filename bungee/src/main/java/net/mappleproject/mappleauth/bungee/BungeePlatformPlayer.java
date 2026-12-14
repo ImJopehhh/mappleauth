@@ -1,6 +1,7 @@
 package net.mappleproject.mappleauth.bungee;
 
 import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
+import net.md_5.bungee.api.ChatMessageType;
 import net.md_5.bungee.api.ProxyServer;
 import net.md_5.bungee.api.connection.ProxiedPlayer;
 import net.md_5.bungee.api.event.PermissionCheckEvent;
@@ -77,6 +78,11 @@ public class BungeePlatformPlayer implements PlatformPlayer {
                 .stay(Math.max(0, stayMillis / 50))
                 .fadeOut(Math.max(0, fadeOutMillis / 50))
                 .send(player);
+    }
+
+    @Override
+    public void sendActionBarMiniMessage(String miniMessage) {
+        player.sendMessage(ChatMessageType.ACTION_BAR, BungeeMiniMessage.toComponents(miniMessage != null ? miniMessage : ""));
     }
 
     @Override

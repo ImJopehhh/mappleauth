@@ -35,4 +35,21 @@ class ChatUiFormatTest {
         assertEquals("» SUCCESS: ToS agreement accepted.", captured.get(1));
         assertEquals("» WARNING: Please check the box.", captured.get(2));
     }
+
+    @Test
+    void bedrockFormattingAvoidsGradientsAndHexColors() {
+        String header = ChatUI.formatHeaderTitle("MAPPLEAUTH", "SYNCHRONIZED IDENTITY", true);
+        String item = ChatUI.formatItem("Player", "<white><b>Joselyz</b></white>", true);
+        String success = ChatUI.formatSuccess("Login successful!", true);
+        String error = ChatUI.formatError("Invalid password!", true);
+        String warning = ChatUI.formatWarning("Check box.", true);
+        String info = ChatUI.formatInfo("Session active.", true);
+
+        for (String line : List.of(header, item, success, error, warning, info)) {
+            assertFalse(line.contains("<gradient:"), "Bedrock line must not contain gradient: " + line);
+            assertFalse(line.contains("<color:#"), "Bedrock line must not contain hex color: " + line);
+        }
+        assertTrue(header.contains("<gold><b>MAPPLEAUTH</b></gold>"));
+        assertTrue(header.contains("<white><b>SYNCHRONIZED IDENTITY</b></white>"));
+    }
 }

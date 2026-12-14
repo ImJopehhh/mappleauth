@@ -108,6 +108,12 @@ settings:
     # Maximum time (seconds) a player can stay in Limbo before being kicked
     timeout-seconds: 60
 
+    # Visually hide player inventory/hotbar while unauthenticated in Limbo (packet-level, zero item loss)
+    hide-inventory: true
+
+    # Extra commands allowed while unauthenticated in Limbo (in addition to /login, /register, /mauth, /help)
+    allowed-commands: []
+
     # Reject passwords matching the player's username on /register or /changepassword
     block-username-as-password: true
 

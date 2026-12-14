@@ -81,6 +81,11 @@ public class VelocityPlatformPlayer implements PlatformPlayer {
     }
 
     @Override
+    public void sendActionBarMiniMessage(String miniMessage) {
+        player.sendActionBar(MM.deserialize(miniMessage != null ? miniMessage : ""));
+    }
+
+    @Override
     public void clearTitle() {
         player.clearTitle();
     }

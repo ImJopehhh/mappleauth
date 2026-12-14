@@ -56,6 +56,7 @@ public class AuthService {
                 Timestamp sessionExpiry = new Timestamp(System.currentTimeMillis() + (sessionHours * 3600 * 1000L));
                 Timestamp now = new Timestamp(System.currentTimeMillis());
 
+                boolean tosAccepted = optPlayer.isPresent() && optPlayer.get().isTosAccepted();
                 AuthPlayer newPlayer = new AuthPlayer(
                         uuid,
                         username,
@@ -66,7 +67,8 @@ public class AuthService {
                         sessionExpiry,
                         now,
                         now,
-                        ip
+                        ip,
+                        tosAccepted
                 );
 
                 return authRepository.saveOrUpdate(newPlayer).thenApply(v -> {
