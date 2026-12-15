@@ -32,6 +32,14 @@ database:
   sqlite:
     file: database.db
 
+  # Admin Activity Log settings (MySQL & SQLite)
+  activity-log:
+    enabled: true
+    retention-days: 30
+    max-rows: 150000
+    batch-flush-seconds: 2
+    max-queue-size: 2000
+
 settings:
   # Debug mode: When true, internal debug logs (START packet injection, encryption negotiation, etc.) are shown.
   # When false, only important notices, bridge status, and security warnings are logged.
@@ -177,7 +185,7 @@ settings:
   enable-tos-dialog: true
 
   # Kick message if a cracked launcher attempts to join an account that is locked as Official
-  official-spoof-kick-message: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><gray>The account <b><yellow>{player}</yellow></b> is verified as an <gold><b>Official Microsoft Account</b></gold>.</gray><newline><white>Please use the official Minecraft launcher to log in.</white>"
+  official-spoof-kick-message: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><gray>The account <b><yellow>{player}</yellow></b> is verified as an <gold><b>Official Account</b></gold>.</gray><newline><white>Please use the official Minecraft launcher to log in.</white>"
 
 messages:
   service-unavailable: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><gray>The authentication service is temporarily unavailable.</gray><newline><white>Please wait a moment and try reconnecting.</white>"
@@ -188,13 +196,13 @@ messages:
   title:
     official:
       main: "<gradient:#f5af19:#e17055><bold>AUTHENTICATED</bold></gradient>"
-      sub: "<gray>Status: <gold><bold>OFFICIAL</bold></gold> <dark_gray>(Mojang Verified)</dark_gray></gray>"
+      sub: "<gray>Status: <gold><bold>OFFICIAL</bold></gold></gray>"
     bedrock:
       main: "<gradient:#f5af19:#e17055><bold>MAPPLEAUTH</bold></gradient>"
-      sub: "<gray>Status: <green><bold>BEDROCK</bold></green> <dark_gray>(Xbox Live Verified)</dark_gray></gray>"
+      sub: "<gray>Status: <green><bold>BEDROCK</bold></green></gray>"
     crack:
       main: "<gradient:#f5af19:#e17055><bold>AUTHENTICATED</bold></gradient>"
-      sub: "<gray>Status: <yellow><bold>CRACK</bold></yellow> <dark_gray>(Offline Mode)</dark_gray></gray>"
+      sub: "<gray>Status: <yellow><bold>CRACK</bold></yellow></gray>"
 
   dialog:
     width: 340

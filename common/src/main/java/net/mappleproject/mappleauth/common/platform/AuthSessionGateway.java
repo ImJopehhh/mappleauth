@@ -20,4 +20,8 @@ public interface AuthSessionGateway {
     void onLogout(PlatformPlayer player);
 
     void onPasswordChanged(PlatformPlayer player);
+
+    default boolean isSjbSession(UUID uuid) {
+        return false;
+    }
 }

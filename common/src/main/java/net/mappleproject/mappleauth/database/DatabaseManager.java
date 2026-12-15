@@ -241,12 +241,27 @@ public class DatabaseManager {
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
                 """;
 
+            String createActivityLogsTable = """
+                CREATE TABLE IF NOT EXISTS mappleauth_activity_logs (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    event_datetime DATETIME NOT NULL,
+                    event_type VARCHAR(32) NOT NULL,
+                    player_uuid VARCHAR(36) DEFAULT NULL,
+                    player_name VARCHAR(32) NOT NULL,
+                    actor_uuid VARCHAR(36) DEFAULT NULL,
+                    actor_name VARCHAR(32) DEFAULT NULL,
+                    ip_address VARCHAR(45) DEFAULT NULL,
+                    detail VARCHAR(200) DEFAULT NULL
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+                """;
+
             stmt.execute(createAuthUsersTable);
             stmt.execute(createMojangCacheTable);
             stmt.execute(createLinksTable);
             stmt.execute(createTokensTable);
             stmt.execute(createIpHistoryTable);
             stmt.execute(createAltExemptionsTable);
+            stmt.execute(createActivityLogsTable);
 
             // Cleanup old legacy SJB tables
             executeIgnore(stmt, "DROP TABLE IF EXISTS auth_sync_tokens;");
@@ -262,6 +277,10 @@ public class DatabaseManager {
             executeIgnore(stmt, "CREATE INDEX idx_ip_hist_ip ON mappleauth_ip_history(ip, last_seen);");
             executeIgnore(stmt, "CREATE INDEX idx_ip_hist_uuid ON mappleauth_ip_history(uuid);");
             executeIgnore(stmt, "CREATE INDEX idx_alt_exempt_val ON mappleauth_alt_exemptions(target_value);");
+            executeIgnore(stmt, "CREATE INDEX idx_actlog_datetime ON mappleauth_activity_logs(event_datetime);");
+            executeIgnore(stmt, "CREATE INDEX idx_actlog_name_dt ON mappleauth_activity_logs(player_name, event_datetime);");
+            executeIgnore(stmt, "CREATE INDEX idx_actlog_uuid_dt ON mappleauth_activity_logs(player_uuid, event_datetime);");
+            executeIgnore(stmt, "CREATE INDEX idx_actlog_type_dt ON mappleauth_activity_logs(event_type, event_datetime);");
 
             // Column migrations for existing tables
             executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN password_hash VARCHAR(255) DEFAULT NULL;");
@@ -283,10 +302,12 @@ public class DatabaseManager {
 
     private void createSQLiteTables() {
         try (Connection conn = getConnection(); Statement stmt = conn.createStatement()) {
-            // Enable WAL mode, normal synchronous, and busy timeout for high-concurrency SQLite access
+            // Enable WAL mode, normal synchronous, busy timeout, and WAL checkpoint/temp tuning for busy SQLite
             executeIgnore(stmt, "PRAGMA journal_mode = WAL;");
             executeIgnore(stmt, "PRAGMA synchronous = NORMAL;");
             executeIgnore(stmt, "PRAGMA busy_timeout = 5000;");
+            executeIgnore(stmt, "PRAGMA wal_autocheckpoint = 1000;");
+            executeIgnore(stmt, "PRAGMA temp_store = MEMORY;");
 
             // Auto-migration from legacy table names if present
             executeIgnore(stmt, "ALTER TABLE auth_users RENAME TO mappleauth_users;");
@@ -361,12 +382,27 @@ public class DatabaseManager {
                 );
                 """;
 
+            String createActivityLogsTable = """
+                CREATE TABLE IF NOT EXISTS mappleauth_activity_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    event_datetime DATETIME NOT NULL,
+                    event_type VARCHAR(32) NOT NULL,
+                    player_uuid VARCHAR(36) DEFAULT NULL,
+                    player_name VARCHAR(32) NOT NULL,
+                    actor_uuid VARCHAR(36) DEFAULT NULL,
+                    actor_name VARCHAR(32) DEFAULT NULL,
+                    ip_address VARCHAR(45) DEFAULT NULL,
+                    detail VARCHAR(200) DEFAULT NULL
+                );
+                """;
+
             stmt.execute(createAuthUsersTable);
             stmt.execute(createMojangCacheTable);
             stmt.execute(createLinksTable);
             stmt.execute(createTokensTable);
             stmt.execute(createIpHistoryTable);
             stmt.execute(createAltExemptionsTable);
+            stmt.execute(createActivityLogsTable);
 
             // Cleanup old legacy SJB tables
             executeIgnore(stmt, "DROP TABLE IF EXISTS auth_sync_tokens;");
@@ -393,6 +429,10 @@ public class DatabaseManager {
             executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_ip_hist_ip ON mappleauth_ip_history(ip, last_seen);");
             executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_ip_hist_uuid ON mappleauth_ip_history(uuid);");
             executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_alt_exempt_val ON mappleauth_alt_exemptions(target_value);");
+            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_actlog_datetime ON mappleauth_activity_logs(event_datetime);");
+            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_actlog_name_dt ON mappleauth_activity_logs(player_name, event_datetime);");
+            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_actlog_uuid_dt ON mappleauth_activity_logs(player_uuid, event_datetime);");
+            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_actlog_type_dt ON mappleauth_activity_logs(event_type, event_datetime);");
 
             plugin.getLogger().info("SQLite database tables & migrations initialized successfully.");
         } catch (SQLException e) {

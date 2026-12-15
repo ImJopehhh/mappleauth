@@ -101,6 +101,11 @@ public class PaperAuthSessionGateway implements AuthSessionGateway {
         }
     }
 
+    @Override
+    public boolean isSjbSession(UUID uuid) {
+        return plugin.getBedrockSyncService() != null && plugin.getBedrockSyncService().isActiveLinkedBedrock(uuid);
+    }
+
     private Player resolvePlayer(PlatformPlayer platformPlayer) {
         if (platformPlayer instanceof PaperPlatformPlayer ppp) {
             return ppp.bukkitPlayer();

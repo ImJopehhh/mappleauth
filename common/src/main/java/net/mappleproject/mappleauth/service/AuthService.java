@@ -5,6 +5,7 @@ import net.mappleproject.mappleauth.common.platform.PlatformAdapter;
 import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
 import net.mappleproject.mappleauth.database.AuthRepository;
 import net.mappleproject.mappleauth.model.AccountType;
+import net.mappleproject.mappleauth.model.ActivityEventType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.PluginExecutors;
@@ -19,11 +20,16 @@ public class AuthService {
     private final PlatformAdapter plugin;
     private final AuthRepository authRepository;
     private final AuthSessionGateway gateway;
+    private volatile ActivityLogService activityLogService;
 
     public AuthService(PlatformAdapter plugin, AuthRepository authRepository, AuthSessionGateway gateway) {
         this.plugin = plugin;
         this.authRepository = authRepository;
         this.gateway = gateway;
+    }
+
+    public void setActivityLogService(ActivityLogService activityLogService) {
+        this.activityLogService = activityLogService;
     }
 
     public CompletableFuture<Boolean> register(PlatformPlayer player, String password, String confirmPassword) {
@@ -72,6 +78,9 @@ public class AuthService {
                 );
 
                 return authRepository.saveOrUpdate(newPlayer).thenApply(v -> {
+                    if (activityLogService != null) {
+                        activityLogService.log(ActivityEventType.REGISTER, uuid, username, null, null, ip, "CRACK");
+                    }
                     gateway.onAuthSuccess(player, ip, true);
                     return true;
                 });
@@ -118,6 +127,30 @@ public class AuthService {
                 if (!passwordMatches) {
                     int attempts = gateway.recordFailedAttempt(player, ip);
                     int maxAttempts = plugin.getConfig().getInt("settings.cracked.max-failed-attempts", 5);
+                    boolean isSjb = gateway.isSjbSession(uuid);
+                    if (activityLogService != null) {
+                        activityLogService.log(
+                                isSjb ? ActivityEventType.SJB_PASSWORD_FAIL_ATTEMPT : ActivityEventType.PASSWORD_FAIL_ATTEMPT,
+                                uuid,
+                                player.getName(),
+                                null,
+                                null,
+                                ip,
+                                "Attempt " + attempts + "/" + maxAttempts
+                        );
+                        if (attempts >= maxAttempts) {
+                            activityLogService.markSkipQuitLogout(uuid);
+                            activityLogService.log(
+                                    isSjb ? ActivityEventType.SJB_LOGIN_LOCKOUT : ActivityEventType.LOGIN_LOCKOUT,
+                                    uuid,
+                                    player.getName(),
+                                    null,
+                                    null,
+                                    ip,
+                                    "IP suspended (" + maxAttempts + " attempts)"
+                            );
+                        }
+                    }
                     if (attempts < maxAttempts) {
                         ChatUI.sendError(player, "Incorrect password! Attempts: " + attempts + "/" + maxAttempts + ".");
                     }
@@ -128,6 +161,18 @@ public class AuthService {
                 Timestamp sessionExpiry = new Timestamp(System.currentTimeMillis() + (sessionHours * 3600 * 1000L));
 
                 return authRepository.updateSessionExpiry(uuid, ip, sessionExpiry).thenApply(v -> {
+                    if (activityLogService != null) {
+                        boolean isSjb = gateway.isSjbSession(uuid);
+                        activityLogService.log(
+                                isSjb ? ActivityEventType.SJB_LOGIN : ActivityEventType.LOGIN,
+                                uuid,
+                                player.getName(),
+                                null,
+                                null,
+                                ip,
+                                "CRACK"
+                        );
+                    }
                     gateway.onAuthSuccess(player, ip, false);
                     return true;
                 });
@@ -138,6 +183,19 @@ public class AuthService {
     public CompletableFuture<Boolean> logout(PlatformPlayer player) {
         UUID uuid = player.getUniqueId();
         return authRepository.clearSession(uuid).thenApply(v -> {
+            if (activityLogService != null) {
+                activityLogService.markSkipQuitLogout(uuid);
+                boolean isSjb = gateway.isSjbSession(uuid);
+                activityLogService.log(
+                        isSjb ? ActivityEventType.SJB_LOGOUT : ActivityEventType.LOGOUT,
+                        uuid,
+                        player.getName(),
+                        null,
+                        null,
+                        player.getIp(),
+                        "Manual /logout"
+                );
+            }
             gateway.onLogout(player);
             return true;
         });
@@ -176,6 +234,18 @@ public class AuthService {
                     return CompletableFuture.completedFuture(false);
                 }
                 return authRepository.updatePassword(uuid, newHash).thenApply(v -> {
+                    if (activityLogService != null) {
+                        boolean isSjb = gateway.isSjbSession(uuid);
+                        activityLogService.log(
+                                isSjb ? ActivityEventType.SJB_PASSWORD_CHANGE : ActivityEventType.PASSWORD_CHANGE,
+                                uuid,
+                                player.getName(),
+                                null,
+                                null,
+                                player.getIp(),
+                                "Password updated"
+                        );
+                    }
                     ChatUI.sendSuccess(player, "Password updated successfully!");
                     gateway.onPasswordChanged(player);
                     return true;

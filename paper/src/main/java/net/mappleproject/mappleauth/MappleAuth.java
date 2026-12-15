@@ -11,6 +11,7 @@ import net.mappleproject.mappleauth.common.platform.ConfigTemplateInstaller.Envi
 import net.mappleproject.mappleauth.common.platform.PlatformAdapter;
 import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
 import net.mappleproject.mappleauth.compat.ServerCompatibilityChecker;
+import net.mappleproject.mappleauth.database.ActivityLogRepository;
 import net.mappleproject.mappleauth.database.AltRepository;
 import net.mappleproject.mappleauth.database.AuthRepository;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository;
@@ -29,6 +30,7 @@ import net.mappleproject.mappleauth.paper.bridge.PaperBridgeListener;
 import net.mappleproject.mappleauth.paper.config.PaperEnvironmentDetector;
 import net.mappleproject.mappleauth.protocol.ProtocolAuthHook;
 import net.mappleproject.mappleauth.protocol.ProtocolLibRegistrar;
+import net.mappleproject.mappleauth.service.ActivityLogService;
 import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
@@ -65,10 +67,12 @@ public final class MappleAuth extends JavaPlugin {
     private MojangCacheRepository mojangCacheRepository;
     private BedrockSyncRepository bedrockSyncRepository;
     private AltRepository altRepository;
+    private ActivityLogRepository activityLogRepository;
     private MojangService mojangService;
     private FloodgateService floodgateService;
     private BedrockSyncService bedrockSyncService;
     private AltDetectionService altDetectionService;
+    private ActivityLogService activityLogService;
     private AuthLimboManager limboManager;
     private AuthService authService;
     private AuthDialogRenderer dialogRenderer;
@@ -111,6 +115,10 @@ public final class MappleAuth extends JavaPlugin {
         if (detectedProfile == EnvironmentProfile.PAPER_BRIDGE && !getConfig().isConfigurationSection("proxy.bridge")) {
             migrateLegacyStandaloneConfigToBridge();
         }
+        syncConfigDefaults(getConfig().getBoolean("proxy.bridge.enabled", false)
+                ? EnvironmentProfile.PAPER_BRIDGE
+                : EnvironmentProfile.STANDALONE);
+        reloadConfig();
 
         int configuredBcrypt = getConfig().getInt("settings.performance.bcrypt-threads", 0);
         this.executors = new PluginExecutors(false, configuredBcrypt);
@@ -160,6 +168,16 @@ public final class MappleAuth extends JavaPlugin {
             ConfigTemplateInstaller.installIfMissing(getDataFolder().toPath(), detectedProfile, getClassLoader());
         } catch (Exception e) {
             getLogger().log(Level.SEVERE, "Failed installing default configuration template for profile " + detectedProfile, e);
+        }
+    }
+
+    private void syncConfigDefaults(EnvironmentProfile activeProfile) {
+        try {
+            if (ConfigTemplateInstaller.syncMissingDefaults(getDataFolder().toPath(), activeProfile, getClassLoader())) {
+                getLogger().info("[Config] Added missing default configuration keys to config.yml.");
+            }
+        } catch (Exception e) {
+            getLogger().log(Level.WARNING, "[Config] Failed syncing missing default configuration keys", e);
         }
     }
 
@@ -224,11 +242,14 @@ public final class MappleAuth extends JavaPlugin {
         this.mojangCacheRepository = new MojangCacheRepository(platformAdapter, databaseManager);
         this.bedrockSyncRepository = new BedrockSyncRepository(platformAdapter, databaseManager);
         this.altRepository = new AltRepository(platformAdapter, databaseManager);
+        this.activityLogRepository = new ActivityLogRepository(platformAdapter, databaseManager);
 
         this.mojangService = new MojangService(platformAdapter, mojangCacheRepository);
         this.floodgateService = new FloodgateService(platformAdapter);
+        this.activityLogService = new ActivityLogService(platformAdapter, activityLogRepository);
         if (this.floodgateService.isSjbAvailable()) {
             this.bedrockSyncService = new BedrockSyncService(platformAdapter, bedrockSyncRepository, authRepository, floodgateService);
+            this.bedrockSyncService.setActivityLogService(this.activityLogService);
         } else {
             this.bedrockSyncService = null;
             getLogger().info("[SJB] Synchronization Java-Bedrock disabled because Floodgate is not installed.");
@@ -237,6 +258,7 @@ public final class MappleAuth extends JavaPlugin {
         this.dialogRenderer = new AuthDialogRenderer(this);
         this.limboManager = new AuthLimboManager(this);
         this.authService = new AuthService(platformAdapter, authRepository, new PaperAuthSessionGateway(this, limboManager));
+        this.authService.setActivityLogService(this.activityLogService);
 
         this.protocolListener = ProtocolLibRegistrar.register(this);
 
@@ -285,6 +307,10 @@ public final class MappleAuth extends JavaPlugin {
 
         if (bedrockSyncService != null) {
             bedrockSyncService.unregisterFloodgateHook();
+        }
+
+        if (activityLogService != null) {
+            activityLogService.flushAndShutdown();
         }
 
         if (databaseManager != null) {
@@ -404,6 +430,10 @@ public final class MappleAuth extends JavaPlugin {
 
     public AltDetectionService getAltDetectionService() {
         return altDetectionService;
+    }
+
+    public ActivityLogService getActivityLogService() {
+        return activityLogService;
     }
 
     public AuthLimboManager getLimboManager() {

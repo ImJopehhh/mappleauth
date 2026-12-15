@@ -3,8 +3,12 @@ package net.mappleproject.mappleauth.command;
 import io.papermc.paper.command.brigadier.BasicCommand;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import net.mappleproject.mappleauth.MappleAuth;
+import net.mappleproject.mappleauth.common.platform.ConfigTemplateInstaller;
 import net.mappleproject.mappleauth.model.AccountType;
+import net.mappleproject.mappleauth.model.ActivityEventType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
+import net.mappleproject.mappleauth.service.ActivityLogService;
+import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.PaperChatUI;
 import net.mappleproject.mappleauth.util.PluginExecutors;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
@@ -14,9 +18,13 @@ import org.jetbrains.annotations.NotNull;
 import org.mindrot.jbcrypt.BCrypt;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -39,6 +47,19 @@ public class AdminAuthCommand implements BasicCommand {
     public boolean canUse(@NotNull CommandSender sender) {
         return sender.hasPermission("mappleauth.admin.*")
                 || sender.hasPermission("mappleauth.admin.reload")
+                || sender.hasPermission("mappleauth.admin.log")
+                || sender.hasPermission("mappleauth.admin.logs")
+                || sender.hasPermission("mappleauth.admin.info")
+                || sender.hasPermission("mappleauth.admin.profile")
+                || sender.hasPermission("mappleauth.admin.alts")
+                || sender.hasPermission("mappleauth.admin.checkip")
+                || sender.hasPermission("mappleauth.admin.exemptalt")
+                || sender.hasPermission("mappleauth.admin.setpassword")
+                || sender.hasPermission("mappleauth.admin.unregister")
+                || sender.hasPermission("mappleauth.admin.lock")
+                || sender.hasPermission("mappleauth.admin.unlock")
+                || sender.hasPermission("mappleauth.admin.forcelink")
+                || sender.hasPermission("mappleauth.admin.unlink")
                 || sender.isOp();
     }
 
@@ -49,7 +70,7 @@ public class AdminAuthCommand implements BasicCommand {
 
     public void executeFromSender(CommandSender sender, String[] args) {
         if (args.length == 0) {
-            if (!sender.hasPermission("mappleauth.admin.*") && !sender.isOp()) {
+            if (!canUse(sender)) {
                 PaperChatUI.sendError(sender, "You do not have permission to use this administrator command!");
                 return;
             }
@@ -68,6 +89,13 @@ public class AdminAuthCommand implements BasicCommand {
         }
         switch (sub) {
             case "reload" -> executeReload(sender);
+            case "log", "logs" -> {
+                if (!hasPermission(sender, "mappleauth.admin.log") && !hasPermission(sender, "mappleauth.admin.logs")) {
+                    PaperChatUI.sendError(sender, "You do not have permission to view MappleAuth activity logs!");
+                    return;
+                }
+                handleLogs(sender, Arrays.copyOfRange(args, 1, args.length));
+            }
             case "info", "profile" -> {
                 if (!hasPermission(sender, "mappleauth.admin.info") && !hasPermission(sender, "mappleauth.admin.profile")) {
                     PaperChatUI.sendError(sender, "You do not have permission to view account profile information!");
@@ -188,6 +216,13 @@ public class AdminAuthCommand implements BasicCommand {
             PaperChatUI.sendError(sender, "You do not have permission to reload configuration!");
             return;
         }
+        try {
+            ConfigTemplateInstaller.EnvironmentProfile activeProfile = plugin.isProxyBridgeMode()
+                    ? ConfigTemplateInstaller.EnvironmentProfile.PAPER_BRIDGE
+                    : ConfigTemplateInstaller.EnvironmentProfile.STANDALONE;
+            ConfigTemplateInstaller.syncMissingDefaults(plugin.getDataFolder().toPath(), activeProfile, plugin.getClass().getClassLoader());
+        } catch (Exception ignored) {
+        }
         plugin.reloadConfig();
         if (plugin.getAltDetectionService() != null) {
             plugin.getAltDetectionService().reload();
@@ -195,7 +230,68 @@ public class AdminAuthCommand implements BasicCommand {
         if (plugin.getBedrockSyncService() != null) {
             plugin.getBedrockSyncService().loadCache();
         }
+        if (plugin.getActivityLogService() != null) {
+            plugin.getActivityLogService().reload();
+            logAdmin(sender, ActivityEventType.ADMIN_RELOAD, null, "SYSTEM", "Paper config reloaded");
+        }
         PaperChatUI.sendSuccess(sender, "MappleAuth configuration & caches successfully reloaded!");
+    }
+
+    private void handleLogs(CommandSender sender, String[] logArgs) {
+        if (plugin.getActivityLogService() == null) {
+            PaperChatUI.sendError(sender, "Activity logging service is not available.");
+            return;
+        }
+        ActivityLogService.ParsedLogQuery parsed;
+        try {
+            parsed = ActivityLogService.parseLogQuery(logArgs);
+        } catch (IllegalArgumentException ex) {
+            PaperChatUI.sendError(sender, ex.getMessage());
+            return;
+        }
+
+        plugin.getActivityLogService().queryLogs(parsed).thenAccept(page -> {
+            String filterDesc = parsed.events().isEmpty()
+                    ? "ALL"
+                    : String.join(", ", parsed.events().stream().map(Enum::name).toList());
+            SchedulerUtil.runSender(plugin, sender, () -> {
+                PaperChatUI.sendHeader(sender, "MAPPLEAUTH ADMIN", "ACTIVITY LOGS");
+                PaperChatUI.sendItem(sender, "Filter", "<yellow>" + ChatUI.escapeMiniMessage(parsed.targetToken())
+                        + "</yellow> <dark_gray>•</dark_gray> <aqua>" + filterDesc + "</aqua> <dark_gray>•</dark_gray> <white>Page " + page.page() + "</white>");
+
+                if (page.entries().isEmpty()) {
+                    PaperChatUI.sendInfo(sender, "No matching activity logs found.");
+                } else {
+                    for (var entry : page.entries()) {
+                        PaperChatUI.sendRawLine(sender, ActivityLogService.formatLogLine(entry));
+                    }
+                    if (page.hasNextPage()) {
+                        PaperChatUI.sendInfo(sender, "More entries available. Append <yellow>" + (page.page() + 1) + "</yellow> for the next page.");
+                    }
+                }
+                PaperChatUI.sendFooter(sender);
+            });
+        });
+    }
+
+    private void logAdmin(CommandSender sender, ActivityEventType type, UUID targetUuid, String targetName, String detail) {
+        if (plugin.getActivityLogService() == null) {
+            return;
+        }
+        UUID actorUuid = (sender instanceof Player p) ? p.getUniqueId() : null;
+        String actorName = (sender instanceof Player p) ? p.getName() : "CONSOLE";
+        String actorIp = (sender instanceof Player p && p.getAddress() != null && p.getAddress().getAddress() != null)
+                ? p.getAddress().getAddress().getHostAddress()
+                : "LOCAL";
+        plugin.getActivityLogService().log(
+                type,
+                targetUuid,
+                targetName != null ? targetName : "SYSTEM",
+                actorUuid,
+                actorName,
+                actorIp,
+                detail
+        );
     }
 
     private void handleInfo(CommandSender sender, String target) {
@@ -254,7 +350,8 @@ public class AdminAuthCommand implements BasicCommand {
 
             AuthPlayer player = optPlayer.get();
             plugin.getBedrockSyncService().forceLink(player.getUuid(), player.getUsername(), bedrockXuid, bedrockGamertag).thenRun(() -> {
-                PaperChatUI.sendSuccess(sender, "Successfully linked Java account <yellow>" + player.getUsername() + "</yellow> to Bedrock XUID <gold>" + bedrockXuid + "</gold> (" + bedrockGamertag + ").");
+                logAdmin(sender, ActivityEventType.ADMIN_FORCELINK, player.getUuid(), player.getUsername(), "Bedrock: " + bedrockGamertag);
+                PaperChatUI.sendSuccess(sender, "Successfully linked Java account <yellow>" + player.getUsername() + "</yellow> to Bedrock XUID <gold>" + bedrockXuid + "</gold> <dark_gray>•</dark_gray> " + bedrockGamertag + ".");
             }).exceptionally(ex -> {
                 PaperChatUI.sendError(sender, "Failed to force link accounts: " + ex.getMessage());
                 return null;
@@ -277,6 +374,7 @@ public class AdminAuthCommand implements BasicCommand {
             AuthPlayer player = optPlayer.get();
             plugin.getBedrockSyncService().forceUnlink(player.getUuid()).thenAccept(success -> {
                 if (success) {
+                    logAdmin(sender, ActivityEventType.ADMIN_UNLINK, player.getUuid(), player.getUsername(), "SJB unlinked by admin");
                     PaperChatUI.sendSuccess(sender, "Successfully unlinked Bedrock connection for Java account <yellow>" + player.getUsername() + "</yellow>.");
                 } else {
                     PaperChatUI.sendError(sender, "Java account <yellow>" + player.getUsername() + "</yellow> does not have an active Bedrock link.");
@@ -302,15 +400,22 @@ public class AdminAuthCommand implements BasicCommand {
                     () -> BCrypt.hashpw(newPassword, BCrypt.gensalt(10)),
                     PluginExecutors.safeBcryptExecutor(plugin.getPlatformAdapter())
             ).thenCompose(hash -> plugin.getAuthRepository().updatePassword(player.getUuid(), hash))
-             .thenRun(() -> PaperChatUI.sendSuccess(sender, "Password for <yellow>" + player.getUsername() + "</yellow> was successfully updated!"));
+             .thenRun(() -> {
+                 logAdmin(sender, ActivityEventType.ADMIN_SETPASSWORD, player.getUuid(), player.getUsername(), "Password reset by admin");
+                 PaperChatUI.sendSuccess(sender, "Password for <yellow>" + player.getUsername() + "</yellow> was successfully updated!");
+             });
         });
     }
 
     private void handleUnregister(CommandSender sender, String target) {
         plugin.getAuthRepository().deleteByUsername(target).thenAccept(success -> {
             if (success) {
+                Player existingOnline = plugin.getServer().getPlayerExact(target);
+                logAdmin(sender, ActivityEventType.ADMIN_UNREGISTER,
+                        existingOnline != null ? existingOnline.getUniqueId() : null,
+                        target, "Unregistered by admin");
                 PaperChatUI.sendSuccess(sender, "Account <yellow>" + target + "</yellow> was successfully removed from the database.");
-                Player online = plugin.getServer().getPlayerExact(target);
+                Player online = existingOnline;
                 if (online != null && online.isOnline()) {
                     SchedulerUtil.runEntity(plugin, online, () -> {
                         plugin.getLimboManager().putInLimbo(online, false);
@@ -326,6 +431,8 @@ public class AdminAuthCommand implements BasicCommand {
     private void handleLock(CommandSender sender, String target, boolean lock) {
         plugin.getAuthRepository().setOfficialLockedByUsername(target, lock).thenAccept(success -> {
             if (success) {
+                logAdmin(sender, lock ? ActivityEventType.ADMIN_LOCK : ActivityEventType.ADMIN_UNLOCK,
+                        null, target, lock ? "Locked as Official" : "Unlocked Official status");
                 if (lock) {
                     PaperChatUI.sendSuccess(sender, "Account <yellow>" + target + "</yellow> has been set to Official Account mode.");
                 } else {
@@ -338,11 +445,7 @@ public class AdminAuthCommand implements BasicCommand {
     }
 
     private String formatAccountType(AccountType type) {
-        return switch (type) {
-            case OFFICIAL -> "<gold><b>OFFICIAL (Microsoft)</b></gold>";
-            case BEDROCK -> "<green><b>BEDROCK (Xbox Live)</b></green>";
-            case CRACK -> "<yellow><b>CRACK (Offline)</b></yellow>";
-        };
+        return ChatUI.formatAccountType(type);
     }
 
     private void handleAlts(CommandSender sender, String target) {
@@ -363,7 +466,7 @@ public class AdminAuthCommand implements BasicCommand {
             plugin.getAltDetectionService().scanAlts(player.getUuid(), player.getUsername(), player.getLastIp()).thenAccept(report -> {
                 SchedulerUtil.runSender(plugin, sender, () -> {
                     PaperChatUI.sendHeader(sender, "MAPPLEAUTH", "ALT ACCOUNTS: " + player.getUsername());
-                    PaperChatUI.sendItem(sender, "Target Player", "<yellow>" + player.getUsername() + "</yellow> (" + formatAccountType(player.getAccountType()) + ")");
+                    PaperChatUI.sendItem(sender, "Target Player", "<yellow>" + player.getUsername() + "</yellow> <dark_gray>•</dark_gray> " + formatAccountType(player.getAccountType()));
                     PaperChatUI.sendItem(sender, "Last Recorded IP", "<white>" + (player.getLastIp() != null ? player.getLastIp() : "Unknown") + "</white>");
                     PaperChatUI.sendItem(sender, "Total Associated Alts", "<gold><b>" + report.alts().size() + "</b></gold>");
 
@@ -426,7 +529,8 @@ public class AdminAuthCommand implements BasicCommand {
                 String type = (target.contains(".") || target.contains(":")) ? "IP" : "PLAYER";
                 plugin.getAltDetectionService().addExemption(type, target, reason, sender.getName()).thenAccept(success -> {
                     if (success) {
-                        PaperChatUI.sendSuccess(sender, "Added alt exemption for <yellow>" + target + "</yellow> (" + type + "): " + reason);
+                        logAdmin(sender, ActivityEventType.ADMIN_EXEMPT_ADD, null, target, type + ": " + reason);
+                        PaperChatUI.sendSuccess(sender, "Added alt exemption for <yellow>" + target + "</yellow> <dark_gray>•</dark_gray> " + type + ": " + reason);
                     } else {
                         PaperChatUI.sendError(sender, "Failed to add alt exemption for <yellow>" + target + "</yellow>.");
                     }
@@ -440,6 +544,7 @@ public class AdminAuthCommand implements BasicCommand {
                 String target = args[2].trim();
                 plugin.getAltDetectionService().removeExemption(target).thenAccept(success -> {
                     if (success) {
+                        logAdmin(sender, ActivityEventType.ADMIN_EXEMPT_REMOVE, null, target, "Exemption removed");
                         PaperChatUI.sendSuccess(sender, "Removed alt exemption for <yellow>" + target + "</yellow>.");
                     } else {
                         PaperChatUI.sendError(sender, "No exemption found for <yellow>" + target + "</yellow>.");
@@ -467,6 +572,7 @@ public class AdminAuthCommand implements BasicCommand {
 
     private void sendAdminHelp(CommandSender sender) {
         PaperChatUI.sendHeader(sender, "MAPPLEAUTH ADMIN", "ADMINISTRATOR COMMANDS");
+        PaperChatUI.sendItem(sender, "/mauthadmin log <target> [events...]", "<gray>Inspect player & admin activity logs</gray>");
         PaperChatUI.sendItem(sender, "/mauthadmin profile <user|uuid>", "<gray>View player profile details</gray>");
         PaperChatUI.sendItem(sender, "/mauthadmin alts <player>", "<gray>Scan all associated alt accounts</gray>");
         PaperChatUI.sendItem(sender, "/mauthadmin checkip <ip>", "<gray>Audit accounts seen on an IP address</gray>");
@@ -488,28 +594,55 @@ public class AdminAuthCommand implements BasicCommand {
         if (!canUse(sender)) return completions;
 
         if (args.length <= 1) {
-            completions.add("info");
-            completions.add("profile");
-            completions.add("alts");
-            completions.add("checkip");
-            completions.add("exemptalt");
-            completions.add("setpassword");
-            completions.add("unregister");
-            completions.add("lock");
-            completions.add("unlock");
-            completions.add("forcelink");
-            completions.add("unlink");
+            if (hasPermission(sender, "mappleauth.admin.log") || hasPermission(sender, "mappleauth.admin.logs")) {
+                completions.add("log");
+            }
+            if (hasPermission(sender, "mappleauth.admin.info") || hasPermission(sender, "mappleauth.admin.profile")) {
+                completions.add("info");
+                completions.add("profile");
+            }
+            if (hasPermission(sender, "mappleauth.admin.alts")) completions.add("alts");
+            if (hasPermission(sender, "mappleauth.admin.checkip")) completions.add("checkip");
+            if (hasPermission(sender, "mappleauth.admin.exemptalt")) completions.add("exemptalt");
+            if (hasPermission(sender, "mappleauth.admin.setpassword")) completions.add("setpassword");
+            if (hasPermission(sender, "mappleauth.admin.unregister")) completions.add("unregister");
+            if (hasPermission(sender, "mappleauth.admin.lock")) completions.add("lock");
+            if (hasPermission(sender, "mappleauth.admin.unlock")) completions.add("unlock");
+            if (hasPermission(sender, "mappleauth.admin.forcelink")) completions.add("forcelink");
+            if (hasPermission(sender, "mappleauth.admin.unlink")) completions.add("unlink");
             if (sender.hasPermission("mappleauth.admin.reload") || sender.isOp()) {
                 completions.add("reload");
             }
         } else if (args.length == 2) {
             if (args[0].equalsIgnoreCase("exemptalt")) {
-                completions.add("add");
-                completions.add("remove");
-                completions.add("list");
+                if (hasPermission(sender, "mappleauth.admin.exemptalt")) {
+                    completions.add("add");
+                    completions.add("remove");
+                    completions.add("list");
+                }
+            } else if (args[0].equalsIgnoreCase("log") || args[0].equalsIgnoreCase("logs")) {
+                if (hasPermission(sender, "mappleauth.admin.log") || hasPermission(sender, "mappleauth.admin.logs")) {
+                    completions.add("all");
+                    for (Player p : plugin.getServer().getOnlinePlayers()) {
+                        completions.add(p.getName());
+                    }
+                }
             } else {
                 for (Player p : plugin.getServer().getOnlinePlayers()) {
                     completions.add(p.getName());
+                }
+            }
+        } else if (args.length >= 3 && args.length <= 7
+                && (args[0].equalsIgnoreCase("log") || args[0].equalsIgnoreCase("logs"))) {
+            if (hasPermission(sender, "mappleauth.admin.log") || hasPermission(sender, "mappleauth.admin.logs")) {
+                Set<String> selected = new HashSet<>();
+                for (int i = 2; i < args.length - 1; i++) {
+                    selected.add(args[i].toUpperCase(Locale.ROOT));
+                }
+                for (String ev : ActivityEventType.allNames()) {
+                    if (!selected.contains(ev)) {
+                        completions.add(ev);
+                    }
                 }
             }
         }

@@ -8,6 +8,7 @@ import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository.BedrockLink;
 import net.mappleproject.mappleauth.dialog.TosDialogPolicy;
 import net.mappleproject.mappleauth.model.AccountType;
+import net.mappleproject.mappleauth.model.ActivityEventType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.protocol.LoginSession;
 import net.mappleproject.mappleauth.util.PaperAuthWelcomeUI;
@@ -64,6 +65,18 @@ public class PlayerJoinListener implements Listener {
             boolean isIncomingBedrock = sjbEnabled && plugin.getBedrockSyncService().hasPendingSession(uuid);
 
             if (isExistingBedrock && !isIncomingBedrock) {
+                if (plugin.getActivityLogService() != null) {
+                    plugin.getActivityLogService().markSkipQuitLogout(existing.getUniqueId());
+                    plugin.getActivityLogService().log(
+                            ActivityEventType.SJB_SESSION_TAKEOVER,
+                            existing.getUniqueId(),
+                            existing.getName(),
+                            null,
+                            null,
+                            getPlayerIp(existing),
+                            "Java took over Bedrock"
+                    );
+                }
                 SchedulerUtil.runEntity(plugin, existing, () -> {
                     existing.kick(miniMessage.deserialize(
                             "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
@@ -255,6 +268,17 @@ public class PlayerJoinListener implements Listener {
             ip
         );
         plugin.getAuthRepository().saveOrUpdate(authPlayer);
+        if (plugin.getActivityLogService() != null) {
+            plugin.getActivityLogService().log(
+                    ActivityEventType.LOGIN,
+                    player.getUniqueId(),
+                    player.getName(),
+                    null,
+                    null,
+                    ip,
+                    "BEDROCK"
+            );
+        }
 
         SchedulerUtil.runEntity(plugin, player, () -> {
             showBedrockWelcome(player);
@@ -277,6 +301,17 @@ public class PlayerJoinListener implements Listener {
             ip
         );
         plugin.getAuthRepository().saveOrUpdate(authPlayer);
+        if (plugin.getActivityLogService() != null) {
+            plugin.getActivityLogService().log(
+                    ActivityEventType.LOGIN,
+                    player.getUniqueId(),
+                    player.getName(),
+                    null,
+                    null,
+                    ip,
+                    "OFFICIAL"
+            );
+        }
 
         SchedulerUtil.runEntity(plugin, player, () -> {
             showOfficialWelcome(player);
@@ -311,6 +346,17 @@ public class PlayerJoinListener implements Listener {
             }
 
             boolean hideInventory = plugin.getConfig().getBoolean("settings.cracked.hide-inventory", true);
+            if (hasActiveSession && plugin.getActivityLogService() != null) {
+                plugin.getActivityLogService().log(
+                        ActivityEventType.LOGIN,
+                        player.getUniqueId(),
+                        player.getName(),
+                        null,
+                        null,
+                        ip,
+                        "CRACK Auto-Login"
+                );
+            }
             SchedulerUtil.runEntity(plugin, player, () -> {
                 if (hasActiveSession) {
                     // Auto-login aktif!
@@ -398,9 +444,31 @@ public class PlayerJoinListener implements Listener {
             SchedulerUtil.runEntity(plugin, player, () -> {
                 if (isOfficial) {
                     // Java account is Official: Bedrock player is authenticated via Xbox Live and linked by the owner
+                    if (plugin.getActivityLogService() != null) {
+                        plugin.getActivityLogService().log(
+                                ActivityEventType.SJB_LOGIN,
+                                player.getUniqueId(),
+                                player.getName(),
+                                null,
+                                null,
+                                ip,
+                                "OFFICIAL"
+                        );
+                    }
                     showLinkedBedrockWelcome(player, link, true);
                 } else if (hasActiveSession) {
                     // Cracked Java account with active session on this IP
+                    if (plugin.getActivityLogService() != null) {
+                        plugin.getActivityLogService().log(
+                                ActivityEventType.SJB_LOGIN,
+                                player.getUniqueId(),
+                                player.getName(),
+                                null,
+                                null,
+                                ip,
+                                "CRACK Auto-Login"
+                        );
+                    }
                     showLinkedBedrockWelcome(player, link, false);
                     showSessionRestoredWelcome(player);
                 } else {
@@ -423,8 +491,24 @@ public class PlayerJoinListener implements Listener {
     @EventHandler
     public void onPlayerQuit(PlayerQuitEvent event) {
         Player player = event.getPlayer();
+        UUID uuid = player.getUniqueId();
+        boolean wasSjb = plugin.getBedrockSyncService() != null
+                && plugin.getBedrockSyncService().isActiveLinkedBedrock(uuid);
+        if (!plugin.isProxyBridgeMode()
+                && plugin.getActivityLogService() != null
+                && !plugin.getActivityLogService().consumeSkipQuitLogout(uuid)) {
+            plugin.getActivityLogService().log(
+                    wasSjb ? ActivityEventType.SJB_LOGOUT : ActivityEventType.LOGOUT,
+                    uuid,
+                    player.getName(),
+                    null,
+                    null,
+                    getPlayerIp(player),
+                    "Disconnect"
+            );
+        }
         if (plugin.getAltDetectionService() != null) {
-            plugin.getAltDetectionService().trackQuit(player.getUniqueId());
+            plugin.getAltDetectionService().trackQuit(uuid);
         }
         if (plugin.getBridgeListener() != null) {
             plugin.getBridgeListener().cleanupPlayer(player.getUniqueId());

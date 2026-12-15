@@ -9,6 +9,7 @@ import net.mappleproject.mappleauth.database.BedrockSyncRepository.BedrockLink;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository.SyncToken;
 import net.mappleproject.mappleauth.floodgate.BedrockHandshakeHandler;
 import net.mappleproject.mappleauth.floodgate.FloodgateService;
+import net.mappleproject.mappleauth.model.ActivityEventType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.util.ChatUI;
 import org.geysermc.floodgate.api.InstanceHolder;
@@ -56,6 +57,15 @@ public class BedrockSyncService {
 
     private int handshakeHandlerId = -1;
     private final CancellableTask cleanupTask;
+    private volatile ActivityLogService activityLogService;
+
+    public void setActivityLogService(ActivityLogService activityLogService) {
+        this.activityLogService = activityLogService;
+    }
+
+    public ActivityLogService getActivityLogService() {
+        return activityLogService;
+    }
 
     public BedrockSyncService(PlatformAdapter plugin, BedrockSyncRepository repository, AuthRepository authRepository, FloodgateService floodgateService) {
         this.plugin = plugin;
@@ -396,6 +406,17 @@ public class BedrockSyncService {
                 linksByXuid.put(bedrockXuid, newLink);
                 linksByJavaUuid.put(javaUuid, newLink);
                 repository.deleteToken(token);
+                if (activityLogService != null) {
+                    activityLogService.log(
+                            ActivityEventType.SJB_LINK,
+                            javaUuid,
+                            javaName,
+                            null,
+                            null,
+                            javaPlayer.getIp(),
+                            "Bedrock: " + bedrockName
+                    );
+                }
 
                 ChatUI.sendHeader(javaPlayer, "MAPPLEAUTH", "ACCOUNT LINKED SUCCESSFULLY");
                 ChatUI.sendItem(javaPlayer, "Bedrock Gamertag", "<green><b>" + bedrockName + "</b></green>");
@@ -516,6 +537,17 @@ public class BedrockSyncService {
                     linksByXuid.put(xuid, newLink);
                     linksByJavaUuid.put(javaUuid, newLink);
                     repository.deleteToken(token);
+                    if (activityLogService != null) {
+                        activityLogService.log(
+                                ActivityEventType.SJB_LINK,
+                                javaUuid,
+                                target.getUsername(),
+                                null,
+                                null,
+                                bedrockPlayer.getIp(),
+                                "Bedrock: " + cleanBedrockName
+                        );
+                    }
 
                     ChatUI.sendHeader(bedrockPlayer, "MAPPLEAUTH", "ACCOUNT LINKED SUCCESSFULLY");
                     ChatUI.sendItem(bedrockPlayer, "Bedrock Gamertag", "<green><b>" + cleanBedrockName + "</b></green>");
@@ -547,6 +579,17 @@ public class BedrockSyncService {
                 linksByXuid.remove(link.bedrockXuid());
                 linksByJavaUuid.remove(uuid);
                 activeLinkedBedrockPlayers.remove(uuid);
+                if (activityLogService != null) {
+                    activityLogService.log(
+                            ActivityEventType.SJB_UNLINK,
+                            uuid,
+                            link.javaUsername(),
+                            null,
+                            null,
+                            player.getIp(),
+                            "Bedrock: " + link.bedrockName()
+                    );
+                }
 
                 ChatUI.sendSuccess(player, "Your Bedrock account link (<yellow>" + link.bedrockName() + "</yellow>) has been successfully removed!");
             } else {

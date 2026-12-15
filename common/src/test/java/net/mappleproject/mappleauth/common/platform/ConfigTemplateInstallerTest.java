@@ -79,5 +79,57 @@ class ConfigTemplateInstallerTest {
         );
         String config = Files.readString(tempDir.resolve("config.yml"), StandardCharsets.UTF_8);
         assertTrue(config.contains("tab-heads-mode: OFFICIAL_ONLY"), "Standalone config must default tab-heads-mode to OFFICIAL_ONLY");
+        assertTrue(config.contains("max-rows: 150000"), "Standalone config must include activity-log max-rows: 150000 under database");
+    }
+
+    @Test
+    void syncMissingDefaultsUpdatesLegacyConfigWithoutOverwritingCustomValues(@TempDir Path tempDir) throws Exception {
+        Path config = tempDir.resolve("config.yml");
+        String legacyConfig = """
+                # Custom user header comment
+                database:
+                  type: MYSQL
+                  mysql:
+                    host: "10.20.30.40"
+                    port: 3306
+                    database: "custom_db"
+                    username: "custom_user"
+                    password: "secret_value"
+                    use-ssl: true
+                  sqlite:
+                    file: custom.db
+
+                settings:
+                  debug: true
+                """;
+        Files.writeString(config, legacyConfig, StandardCharsets.UTF_8);
+
+        boolean updated = ConfigTemplateInstaller.syncMissingDefaults(
+                tempDir,
+                ConfigTemplateInstaller.EnvironmentProfile.STANDALONE,
+                getClass().getClassLoader()
+        );
+        assertTrue(updated, "Legacy config missing database.activity-log must be updated");
+
+        YamlPluginConfig parsed = new YamlPluginConfig(config);
+        assertEquals("MYSQL", parsed.getString("database.type", ""));
+        assertEquals("10.20.30.40", parsed.getString("database.mysql.host", ""));
+        assertEquals("custom.db", parsed.getString("database.sqlite.file", ""));
+        assertTrue(parsed.getBoolean("settings.debug", false));
+
+        assertTrue(parsed.getBoolean("database.activity-log.enabled", false));
+        assertEquals(30, parsed.getInt("database.activity-log.retention-days", 0));
+        assertEquals(150000, parsed.getInt("database.activity-log.max-rows", 0));
+        assertEquals(2, parsed.getInt("database.activity-log.batch-flush-seconds", 0));
+        assertEquals(2000, parsed.getInt("database.activity-log.max-queue-size", 0));
+        assertEquals("OFFICIAL_ONLY", parsed.getString("settings.tab-heads-mode", ""));
+
+        String afterText = Files.readString(config, StandardCharsets.UTF_8);
+        assertTrue(afterText.contains("# Custom user header comment"), "User comments must be preserved");
+        assertFalse(ConfigTemplateInstaller.syncMissingDefaults(
+                tempDir,
+                ConfigTemplateInstaller.EnvironmentProfile.STANDALONE,
+                getClass().getClassLoader()
+        ), "Second sync must be a no-op");
     }
 }

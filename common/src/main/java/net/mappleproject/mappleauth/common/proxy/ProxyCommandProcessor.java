@@ -8,7 +8,9 @@ import net.mappleproject.mappleauth.database.AuthRepository;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository.BedrockLink;
 import net.mappleproject.mappleauth.floodgate.FloodgateService;
 import net.mappleproject.mappleauth.model.AccountType;
+import net.mappleproject.mappleauth.model.ActivityEventType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
+import net.mappleproject.mappleauth.service.ActivityLogService;
 import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
@@ -38,6 +40,11 @@ public class ProxyCommandProcessor {
     private final AltDetectionService altDetectionService;
     private final ProxySessionManager sessionManager;
     private final Runnable onReloadCallback;
+    private volatile ActivityLogService activityLogService;
+
+    public void setActivityLogService(ActivityLogService activityLogService) {
+        this.activityLogService = activityLogService;
+    }
 
     public ProxyCommandProcessor(
             PlatformAdapter plugin,
@@ -62,7 +69,7 @@ public class ProxyCommandProcessor {
     }
 
     private static final java.util.Set<String> ADMIN_SUBCOMMANDS = java.util.Set.of(
-            "reload", "info", "setpassword", "unregister", "lock", "unlock",
+            "reload", "info", "log", "logs", "setpassword", "unregister", "lock", "unlock",
             "forcelink", "unlink", "alts", "checkip", "exemptalt"
     );
 
@@ -239,7 +246,7 @@ public class ProxyCommandProcessor {
 
     public void executeAdminCommand(PlatformCommandSender sender, String[] args) {
         if (args.length == 0) {
-            if (!sender.hasPermission("mappleauth.admin.*")) {
+            if (!canUseAdminCommand(sender)) {
                 ChatUI.sendError(sender, "You do not have permission to use this administrator command!");
                 return;
             }
@@ -270,7 +277,18 @@ public class ProxyCommandProcessor {
                 if (onReloadCallback != null) {
                     onReloadCallback.run();
                 }
+                if (activityLogService != null) {
+                    activityLogService.reload();
+                    activityLogService.logAdmin(sender, ActivityEventType.ADMIN_RELOAD, null, "SYSTEM", "Proxy config reloaded");
+                }
                 ChatUI.sendSuccess(sender, "MappleAuth proxy configuration & caches successfully reloaded!");
+            }
+            case "log", "logs" -> {
+                if (!hasAdminPerm(sender, "mappleauth.admin.log") && !hasAdminPerm(sender, "mappleauth.admin.logs")) {
+                    ChatUI.sendError(sender, "You do not have permission to view MappleAuth activity logs!");
+                    return;
+                }
+                handleAdminLogs(sender, Arrays.copyOfRange(args, 1, args.length));
             }
             case "info", "profile" -> {
                 if (!hasAdminPerm(sender, "mappleauth.admin.info") && !hasAdminPerm(sender, "mappleauth.admin.profile")) {
@@ -388,7 +406,21 @@ public class ProxyCommandProcessor {
     }
 
     public boolean canUseAdminCommand(PlatformCommandSender sender) {
-        return sender.hasPermission("mappleauth.admin.*") || sender.hasPermission("mappleauth.admin.reload");
+        return sender.hasPermission("mappleauth.admin.*")
+                || sender.hasPermission("mappleauth.admin.reload")
+                || sender.hasPermission("mappleauth.admin.log")
+                || sender.hasPermission("mappleauth.admin.logs")
+                || sender.hasPermission("mappleauth.admin.info")
+                || sender.hasPermission("mappleauth.admin.profile")
+                || sender.hasPermission("mappleauth.admin.alts")
+                || sender.hasPermission("mappleauth.admin.checkip")
+                || sender.hasPermission("mappleauth.admin.exemptalt")
+                || sender.hasPermission("mappleauth.admin.setpassword")
+                || sender.hasPermission("mappleauth.admin.unregister")
+                || sender.hasPermission("mappleauth.admin.lock")
+                || sender.hasPermission("mappleauth.admin.unlock")
+                || sender.hasPermission("mappleauth.admin.forcelink")
+                || sender.hasPermission("mappleauth.admin.unlink");
     }
 
     public List<String> suggestAdminCommand(PlatformCommandSender sender, String[] args) {
@@ -397,17 +429,53 @@ public class ProxyCommandProcessor {
             return completions;
         }
         if (args.length <= 1) {
-            completions.addAll(List.of("info", "profile", "alts", "checkip", "exemptalt",
-                    "setpassword", "unregister", "lock", "unlock", "forcelink", "unlink"));
+            if (hasAdminPerm(sender, "mappleauth.admin.log") || hasAdminPerm(sender, "mappleauth.admin.logs")) {
+                completions.add("log");
+            }
+            if (hasAdminPerm(sender, "mappleauth.admin.info") || hasAdminPerm(sender, "mappleauth.admin.profile")) {
+                completions.add("info");
+                completions.add("profile");
+            }
+            if (hasAdminPerm(sender, "mappleauth.admin.alts")) completions.add("alts");
+            if (hasAdminPerm(sender, "mappleauth.admin.checkip")) completions.add("checkip");
+            if (hasAdminPerm(sender, "mappleauth.admin.exemptalt")) completions.add("exemptalt");
+            if (hasAdminPerm(sender, "mappleauth.admin.setpassword")) completions.add("setpassword");
+            if (hasAdminPerm(sender, "mappleauth.admin.unregister")) completions.add("unregister");
+            if (hasAdminPerm(sender, "mappleauth.admin.lock")) completions.add("lock");
+            if (hasAdminPerm(sender, "mappleauth.admin.unlock")) completions.add("unlock");
+            if (hasAdminPerm(sender, "mappleauth.admin.forcelink")) completions.add("forcelink");
+            if (hasAdminPerm(sender, "mappleauth.admin.unlink")) completions.add("unlink");
             if (sender.hasPermission("mappleauth.admin.reload")) {
                 completions.add("reload");
             }
         } else if (args.length == 2) {
             if ("exemptalt".equalsIgnoreCase(args[0])) {
-                completions.addAll(List.of("add", "remove", "list"));
+                if (hasAdminPerm(sender, "mappleauth.admin.exemptalt")) {
+                    completions.addAll(List.of("add", "remove", "list"));
+                }
+            } else if ("log".equalsIgnoreCase(args[0]) || "logs".equalsIgnoreCase(args[0])) {
+                if (hasAdminPerm(sender, "mappleauth.admin.log") || hasAdminPerm(sender, "mappleauth.admin.logs")) {
+                    completions.add("all");
+                    for (PlatformPlayer p : plugin.getOnlinePlayers()) {
+                        completions.add(p.getName());
+                    }
+                }
             } else {
                 for (PlatformPlayer p : plugin.getOnlinePlayers()) {
                     completions.add(p.getName());
+                }
+            }
+        } else if (args.length >= 3 && args.length <= 7
+                && ("log".equalsIgnoreCase(args[0]) || "logs".equalsIgnoreCase(args[0]))) {
+            if (hasAdminPerm(sender, "mappleauth.admin.log") || hasAdminPerm(sender, "mappleauth.admin.logs")) {
+                java.util.Set<String> selected = new java.util.HashSet<>();
+                for (int i = 2; i < args.length - 1; i++) {
+                    selected.add(args[i].toUpperCase(Locale.ROOT));
+                }
+                for (String ev : ActivityEventType.allNames()) {
+                    if (!selected.contains(ev)) {
+                        completions.add(ev);
+                    }
                 }
             }
         }
@@ -505,6 +573,41 @@ public class ProxyCommandProcessor {
         });
     }
 
+    private void handleAdminLogs(PlatformCommandSender sender, String[] logArgs) {
+        if (activityLogService == null) {
+            ChatUI.sendError(sender, "Activity logging service is not available.");
+            return;
+        }
+        ActivityLogService.ParsedLogQuery parsed;
+        try {
+            parsed = ActivityLogService.parseLogQuery(logArgs);
+        } catch (IllegalArgumentException ex) {
+            ChatUI.sendError(sender, ex.getMessage());
+            return;
+        }
+
+        activityLogService.queryLogs(parsed).thenAccept(page -> {
+            String filterDesc = parsed.events().isEmpty()
+                    ? "ALL"
+                    : String.join(", ", parsed.events().stream().map(Enum::name).toList());
+            ChatUI.sendHeader(sender, "MAPPLEAUTH ADMIN", "ACTIVITY LOGS");
+            ChatUI.sendItem(sender, "Filter", "<yellow>" + ChatUI.escapeMiniMessage(parsed.targetToken())
+                    + "</yellow> <dark_gray>•</dark_gray> <aqua>" + filterDesc + "</aqua> <dark_gray>•</dark_gray> <white>Page " + page.page() + "</white>");
+
+            if (page.entries().isEmpty()) {
+                ChatUI.sendInfo(sender, "No matching activity logs found.");
+            } else {
+                for (var entry : page.entries()) {
+                    ChatUI.sendRawLine(sender, ActivityLogService.formatLogLine(entry));
+                }
+                if (page.hasNextPage()) {
+                    ChatUI.sendInfo(sender, "More entries available. Append <yellow>" + (page.page() + 1) + "</yellow> for the next page.");
+                }
+            }
+            ChatUI.sendFooter(sender);
+        });
+    }
+
     private void handleAdminForceLink(PlatformCommandSender sender, String javaPlayer, String bedrockXuid, String bedrockGamertag) {
         if (bedrockSyncService == null) {
             ChatUI.sendError(sender, "SJB synchronization is disabled because Floodgate is not installed.");
@@ -516,9 +619,12 @@ public class ProxyCommandProcessor {
                 return;
             }
             AuthPlayer player = optPlayer.get();
-            bedrockSyncService.forceLink(player.getUuid(), player.getUsername(), bedrockXuid, bedrockGamertag).thenRun(() ->
-                    ChatUI.sendSuccess(sender, "Successfully linked Java account <yellow>" + player.getUsername() + "</yellow> to Bedrock XUID <gold>" + bedrockXuid + "</gold> (" + bedrockGamertag + ").")
-            ).exceptionally(ex -> {
+            bedrockSyncService.forceLink(player.getUuid(), player.getUsername(), bedrockXuid, bedrockGamertag).thenRun(() -> {
+                if (activityLogService != null) {
+                    activityLogService.logAdmin(sender, ActivityEventType.ADMIN_FORCELINK, player.getUuid(), player.getUsername(), "Bedrock: " + bedrockGamertag);
+                }
+                ChatUI.sendSuccess(sender, "Successfully linked Java account <yellow>" + player.getUsername() + "</yellow> to Bedrock XUID <gold>" + bedrockXuid + "</gold> <dark_gray>•</dark_gray> " + bedrockGamertag + ".");
+            }).exceptionally(ex -> {
                 ChatUI.sendError(sender, "Failed to force link accounts: " + ex.getMessage());
                 return null;
             });
@@ -538,6 +644,9 @@ public class ProxyCommandProcessor {
             AuthPlayer player = optPlayer.get();
             bedrockSyncService.forceUnlink(player.getUuid()).thenAccept(success -> {
                 if (success) {
+                    if (activityLogService != null) {
+                        activityLogService.logAdmin(sender, ActivityEventType.ADMIN_UNLINK, player.getUuid(), player.getUsername(), "SJB unlinked by admin");
+                    }
                     ChatUI.sendSuccess(sender, "Successfully unlinked Bedrock connection for Java account <yellow>" + player.getUsername() + "</yellow>.");
                 } else {
                     ChatUI.sendError(sender, "Java account <yellow>" + player.getUsername() + "</yellow> does not have an active Bedrock link.");
@@ -561,13 +670,22 @@ public class ProxyCommandProcessor {
                     () -> BCrypt.hashpw(newPassword, BCrypt.gensalt(10)),
                     PluginExecutors.safeBcryptExecutor(plugin)
             ).thenCompose(hash -> authRepository.updatePassword(player.getUuid(), hash))
-                    .thenRun(() -> ChatUI.sendSuccess(sender, "Password for <yellow>" + player.getUsername() + "</yellow> was successfully updated!"));
+                    .thenRun(() -> {
+                        if (activityLogService != null) {
+                            activityLogService.logAdmin(sender, ActivityEventType.ADMIN_SETPASSWORD, player.getUuid(), player.getUsername(), "Password reset by admin");
+                        }
+                        ChatUI.sendSuccess(sender, "Password for <yellow>" + player.getUsername() + "</yellow> was successfully updated!");
+                    });
         });
     }
 
     private void handleAdminUnregister(PlatformCommandSender sender, String target) {
         authRepository.deleteByUsername(target).thenAccept(success -> {
             if (success) {
+                if (activityLogService != null) {
+                    UUID targetUuid = plugin.getPlayer(target).map(PlatformPlayer::getUniqueId).orElse(null);
+                    activityLogService.logAdmin(sender, ActivityEventType.ADMIN_UNREGISTER, targetUuid, target, "Unregistered by admin");
+                }
                 ChatUI.sendSuccess(sender, "Account <yellow>" + target + "</yellow> was successfully removed from the database.");
                 plugin.getPlayer(target).ifPresent(online -> {
                     if (online.isOnline()) {
@@ -583,6 +701,15 @@ public class ProxyCommandProcessor {
     private void handleAdminLock(PlatformCommandSender sender, String target, boolean lock) {
         authRepository.setOfficialLockedByUsername(target, lock).thenAccept(success -> {
             if (success) {
+                if (activityLogService != null) {
+                    activityLogService.logAdmin(
+                            sender,
+                            lock ? ActivityEventType.ADMIN_LOCK : ActivityEventType.ADMIN_UNLOCK,
+                            null,
+                            target,
+                            lock ? "Locked as Official" : "Unlocked Official status"
+                    );
+                }
                 ChatUI.sendSuccess(sender, lock
                         ? "Account <yellow>" + target + "</yellow> has been set to Official Account mode."
                         : "Official account mode for <yellow>" + target + "</yellow> has been unlocked.");
@@ -601,7 +728,7 @@ public class ProxyCommandProcessor {
             AuthPlayer player = optPlayer.get();
             altDetectionService.scanAlts(player.getUuid(), player.getUsername(), player.getLastIp()).thenAccept(report -> {
                 ChatUI.sendHeader(sender, "MAPPLEAUTH", "ALT ACCOUNTS: " + player.getUsername());
-                ChatUI.sendItem(sender, "Target Player", "<yellow>" + player.getUsername() + "</yellow> (" + formatAccountType(player.getAccountType()) + ")");
+                ChatUI.sendItem(sender, "Target Player", "<yellow>" + player.getUsername() + "</yellow> <dark_gray>•</dark_gray> " + formatAccountType(player.getAccountType()));
                 ChatUI.sendItem(sender, "Last Recorded IP", "<white>" + (player.getLastIp() != null ? player.getLastIp() : "Unknown") + "</white>");
                 ChatUI.sendItem(sender, "Total Associated Alts", "<gold><b>" + report.alts().size() + "</b></gold>");
                 if (report.alts().isEmpty()) {
@@ -658,7 +785,10 @@ public class ProxyCommandProcessor {
                 String type = (target.contains(".") || target.contains(":")) ? "IP" : "PLAYER";
                 altDetectionService.addExemption(type, target, reason, sender.getName()).thenAccept(success -> {
                     if (success) {
-                        ChatUI.sendSuccess(sender, "Added alt exemption for <yellow>" + target + "</yellow> (" + type + "): " + reason);
+                        if (activityLogService != null) {
+                            activityLogService.logAdmin(sender, ActivityEventType.ADMIN_EXEMPT_ADD, null, target, type + ": " + reason);
+                        }
+                        ChatUI.sendSuccess(sender, "Added alt exemption for <yellow>" + target + "</yellow> <dark_gray>•</dark_gray> " + type + ": " + reason);
                     } else {
                         ChatUI.sendError(sender, "Failed to add alt exemption for <yellow>" + target + "</yellow>.");
                     }
@@ -672,6 +802,9 @@ public class ProxyCommandProcessor {
                 String target = args[2].trim();
                 altDetectionService.removeExemption(target).thenAccept(success -> {
                     if (success) {
+                        if (activityLogService != null) {
+                            activityLogService.logAdmin(sender, ActivityEventType.ADMIN_EXEMPT_REMOVE, null, target, "Exemption removed");
+                        }
                         ChatUI.sendSuccess(sender, "Removed alt exemption for <yellow>" + target + "</yellow>.");
                     } else {
                         ChatUI.sendError(sender, "No exemption found for <yellow>" + target + "</yellow>.");
@@ -701,11 +834,7 @@ public class ProxyCommandProcessor {
     }
 
     private static String formatAccountType(AccountType type) {
-        return switch (type) {
-            case OFFICIAL -> "<gold><b>OFFICIAL (Microsoft)</b></gold>";
-            case BEDROCK -> "<green><b>BEDROCK (Xbox Live)</b></green>";
-            case CRACK -> "<yellow><b>CRACK (Offline)</b></yellow>";
-        };
+        return ChatUI.formatAccountType(type);
     }
 
     private static boolean hasPlayerPerm(PlatformPlayer player, String subPerm) {
@@ -732,6 +861,7 @@ public class ProxyCommandProcessor {
 
     private static void sendAdminHelp(PlatformCommandSender sender) {
         ChatUI.sendHeader(sender, "MAPPLEAUTH ADMIN", "ADMINISTRATOR COMMANDS");
+        ChatUI.sendItem(sender, "/mauthadmin log <target> [events...]", "<gray>Inspect player & admin activity logs</gray>");
         ChatUI.sendItem(sender, "/mauthadmin profile <user|uuid>", "<gray>View player profile details</gray>");
         ChatUI.sendItem(sender, "/mauthadmin alts <player>", "<gray>Scan all associated alt accounts</gray>");
         ChatUI.sendItem(sender, "/mauthadmin checkip <ip>", "<gray>Audit accounts seen on an IP address</gray>");

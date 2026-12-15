@@ -65,6 +65,7 @@ permissions:
       mappleauth.admin.unlock: true
       mappleauth.admin.forcelink: true
       mappleauth.admin.unlink: true
+      mappleauth.admin.log: true
       mappleauth.admin.stats: true
 
   mappleauth.admin.alts:
@@ -84,6 +85,9 @@ permissions:
     default: op
   mappleauth.admin.unlink:
     description: Permission to unlink accounts
+    default: op
+  mappleauth.admin.log:
+    description: Permission to inspect MappleAuth admin activity logs
     default: op
   mappleauth.admin.reload:
     description: Permission to reload MappleAuth configuration

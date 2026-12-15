@@ -3,7 +3,9 @@ package net.mappleproject.mappleauth.floodgate;
 import net.mappleproject.mappleauth.common.platform.PlatformAdapter;
 import net.mappleproject.mappleauth.database.AuthRepository;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository.BedrockLink;
+import net.mappleproject.mappleauth.model.ActivityEventType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
+import net.mappleproject.mappleauth.service.ActivityLogService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
 import org.geysermc.floodgate.api.handshake.HandshakeData;
 import org.geysermc.floodgate.api.handshake.HandshakeHandler;
@@ -55,6 +57,18 @@ public class BedrockHandshakeHandler implements HandshakeHandler {
         Optional<AuthPlayer> optByName = authRepository.findByUsername(javaUsername).join();
         if (optByName.isPresent() && BedrockSyncService.isOfficialClaimConflict(link, optByName.get())) {
             bedrockSyncService.revokeConflictingLink(link).join();
+            ActivityLogService actLog = bedrockSyncService.getActivityLogService();
+            if (actLog != null) {
+                actLog.log(
+                        ActivityEventType.SJB_AUTO_UNSYNC,
+                        javaUuid,
+                        javaUsername,
+                        null,
+                        null,
+                        null,
+                        "Claimed by Official"
+                );
+            }
             plugin.getLogger().warning("[SJB Guard] Auto-unlinked stale SJB link for Bedrock XUID " + xuid
                     + " (" + javaUsername + ", old UUID " + javaUuid + ") because Official owner ("
                     + optByName.get().getUuid() + ") claimed this username.");
@@ -68,6 +82,19 @@ public class BedrockHandshakeHandler implements HandshakeHandler {
         // 3. Session Takeover guard: kick active Java session cleanly when Bedrock takes over
         plugin.getPlayer(javaUuid).ifPresent(onlineJava -> {
             if (onlineJava.isOnline()) {
+                ActivityLogService actLog = bedrockSyncService.getActivityLogService();
+                if (actLog != null) {
+                    actLog.markSkipQuitLogout(javaUuid);
+                    actLog.log(
+                            ActivityEventType.SJB_SESSION_TAKEOVER,
+                            javaUuid,
+                            javaUsername,
+                            null,
+                            null,
+                            onlineJava.getIp(),
+                            "Bedrock took over Java"
+                    );
+                }
                 plugin.getLogger().info("[SJB Guard] Java account " + javaUsername + " is already online. Disconnecting existing Java session for Bedrock login.");
                 onlineJava.kickMiniMessage(
                         "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +

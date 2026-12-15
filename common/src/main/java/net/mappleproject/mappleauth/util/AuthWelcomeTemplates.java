@@ -1,6 +1,7 @@
 package net.mappleproject.mappleauth.util;
 
 import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
+import net.mappleproject.mappleauth.model.AccountType;
 
 import java.util.List;
 
@@ -47,13 +48,12 @@ public final class AuthWelcomeTemplates {
     public static WelcomeCard official(String playerName) {
         return new WelcomeCard(
                 buildTitle("AUTHENTICATED", false),
-                "<gray>Status: <gold><b>OFFICIAL</b></gold></gray>",
+                "<gray>Status: " + ChatUI.formatAccountType(AccountType.OFFICIAL) + "</gray>",
                 buildActionBar(playerName),
                 "OFFICIAL AUTHENTICATION",
                 List.of(
                         playerItem(playerName),
-                        new WelcomeItem("Account Type", "<gold><b>OFFICIAL (Microsoft Account)</b></gold>"),
-                        new WelcomeItem("Authentication", "<green>Verified by Mojang / Microsoft</green>")
+                        new WelcomeItem("Account Type", ChatUI.formatAccountType(AccountType.OFFICIAL))
                 ),
                 false
         );
@@ -62,13 +62,12 @@ public final class AuthWelcomeTemplates {
     public static WelcomeCard bedrock(String playerName) {
         return new WelcomeCard(
                 buildTitle("AUTHENTICATED", true),
-                "<gray>Status: <green><b>BEDROCK</b></green></gray>",
+                "<gray>Status: " + ChatUI.formatAccountType(AccountType.BEDROCK) + "</gray>",
                 buildActionBar(playerName),
                 "BEDROCK AUTHENTICATION",
                 List.of(
                         playerItem(playerName),
-                        new WelcomeItem("Account Type", "<green><b>BEDROCK EDITION</b></green>"),
-                        new WelcomeItem("Authentication", "<white>Xbox Live (Auto-Login)</white>")
+                        new WelcomeItem("Account Type", ChatUI.formatAccountType(AccountType.BEDROCK))
                 ),
                 false
         );
@@ -79,14 +78,14 @@ public final class AuthWelcomeTemplates {
         String safeJava = linkedJavaName != null ? linkedJavaName : "";
         return new WelcomeCard(
                 buildTitle("AUTHENTICATED", true),
-                "<gray>Status: <green><b>BEDROCK SJB</b></green> <dark_gray>•</dark_gray> <gold><b>" + safeJava + "</b></gold></gray>",
+                "<gray>Status: " + ChatUI.formatAccountType(AccountType.BEDROCK) + " <dark_gray>•</dark_gray> <gold><b>" + safeJava + "</b></gold></gray>",
                 buildActionBar(playerName),
                 "SYNCHRONIZED IDENTITY",
                 List.of(
                         playerItem(playerName),
                         new WelcomeItem("Bedrock Gamertag", "<green>" + safeTag + "</green>"),
                         new WelcomeItem("Linked Java Profile", "<yellow><b>" + safeJava + "</b></yellow>"),
-                        new WelcomeItem("Account Type", "<green><b>BEDROCK (SJB)</b></green>")
+                        new WelcomeItem("Account Type", ChatUI.formatAccountType(AccountType.BEDROCK))
                 ),
                 false
         );
@@ -95,14 +94,13 @@ public final class AuthWelcomeTemplates {
     public static WelcomeCard crackedAutoLogin(String playerName, boolean bedrock) {
         return new WelcomeCard(
                 buildTitle("AUTHENTICATED", bedrock),
-                "<gray>Status: <yellow><b>CRACK</b></yellow> <dark_gray>•</dark_gray> <green>Auto-Login</green></gray>",
+                "<gray>Status: " + ChatUI.formatAccountType(AccountType.CRACK) + " <dark_gray>•</dark_gray> <green>Auto-Login</green></gray>",
                 buildActionBar(playerName),
                 "AUTO-LOGIN SESSION",
                 List.of(
                         playerItem(playerName),
-                        new WelcomeItem("Account Type", "<yellow><b>CRACK (Offline)</b></yellow>"),
-                        new WelcomeItem("Status", "<green>Automatic Login Successful</green>"),
-                        new WelcomeItem("Security", "<gray>Type <yellow><b>/logout</b></yellow> to end your session when finished playing.</gray>")
+                        new WelcomeItem("Account Type", ChatUI.formatAccountType(AccountType.CRACK)),
+                        new WelcomeItem("Session", "<gray>Type <yellow><b>/logout</b></yellow> to end session.</gray>")
                 ),
                 true
         );
@@ -111,14 +109,13 @@ public final class AuthWelcomeTemplates {
     public static WelcomeCard crackedLogin(String playerName, boolean bedrock) {
         return new WelcomeCard(
                 buildTitle("AUTHENTICATED", bedrock),
-                "<gray>Status: <yellow><b>CRACK</b></yellow> <dark_gray>•</dark_gray> <green>Logged In</green></gray>",
+                "<gray>Status: " + ChatUI.formatAccountType(AccountType.CRACK) + " <dark_gray>•</dark_gray> <green>Logged In</green></gray>",
                 buildActionBar(playerName),
                 "LOGIN SUCCESSFUL",
                 List.of(
                         playerItem(playerName),
-                        new WelcomeItem("Account Type", "<yellow><b>CRACK (Offline)</b></yellow>"),
-                        new WelcomeItem("Authentication", "<green>Password Verified</green>"),
-                        new WelcomeItem("Session", "<gray>Auto-login active — type <yellow><b>/logout</b></yellow> to end session.</gray>")
+                        new WelcomeItem("Account Type", ChatUI.formatAccountType(AccountType.CRACK)),
+                        new WelcomeItem("Session", "<gray>Type <yellow><b>/logout</b></yellow> to end session.</gray>")
                 ),
                 true
         );
@@ -127,14 +124,13 @@ public final class AuthWelcomeTemplates {
     public static WelcomeCard crackedRegister(String playerName, boolean bedrock) {
         return new WelcomeCard(
                 buildTitle("AUTHENTICATED", bedrock),
-                "<gray>Status: <yellow><b>CRACK</b></yellow> <dark_gray>•</dark_gray> <green>Registered</green></gray>",
+                "<gray>Status: " + ChatUI.formatAccountType(AccountType.CRACK) + " <dark_gray>•</dark_gray> <green>Registered</green></gray>",
                 buildActionBar(playerName),
                 "REGISTRATION SUCCESSFUL",
                 List.of(
                         playerItem(playerName),
-                        new WelcomeItem("Account Type", "<yellow><b>CRACK (Offline)</b></yellow>"),
-                        new WelcomeItem("Status", "<green>Account registered & logged in</green>"),
-                        new WelcomeItem("Session", "<gray>Auto-login active — type <yellow><b>/logout</b></yellow> to end session.</gray>")
+                        new WelcomeItem("Account Type", ChatUI.formatAccountType(AccountType.CRACK)),
+                        new WelcomeItem("Session", "<gray>Type <yellow><b>/logout</b></yellow> to end session.</gray>")
                 ),
                 true
         );

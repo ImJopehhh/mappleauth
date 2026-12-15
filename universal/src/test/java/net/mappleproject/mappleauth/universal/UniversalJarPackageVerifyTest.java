@@ -17,9 +17,9 @@ class UniversalJarPackageVerifyTest {
 
     @Test
     void shadedUniversalJarContainsAllPlatformsRelocationsAndNoForbiddenPlatformApis() throws Exception {
-        Path jarPath = Files.exists(Path.of("..", "target", "MappleAuth-1.1.3.jar"))
-                ? Path.of("..", "target", "MappleAuth-1.1.3.jar")
-                : Path.of("target", "MappleAuth-1.1.3.jar");
+        Path jarPath = Files.exists(Path.of("..", "target", "MappleAuth-1.2.0.jar"))
+                ? Path.of("..", "target", "MappleAuth-1.2.0.jar")
+                : Path.of("target", "MappleAuth-1.2.0.jar");
         assertTrue(Files.isRegularFile(jarPath), "Expected shaded universal JAR at " + jarPath.toAbsolutePath());
 
         Set<String> names = new HashSet<>();
@@ -64,9 +64,9 @@ class UniversalJarPackageVerifyTest {
             String bungeeYml = new String(jar.getInputStream(jar.getEntry("bungee.yml")).readAllBytes(), StandardCharsets.UTF_8);
             String velocityJson = new String(jar.getInputStream(jar.getEntry("velocity-plugin.json")).readAllBytes(), StandardCharsets.UTF_8);
 
-            assertTrue(paperYml.contains("version: '1.1.3'") || paperYml.contains("version: 1.1.3"), paperYml);
-            assertTrue(bungeeYml.contains("version: '1.1.3'") || bungeeYml.contains("version: 1.1.3"), bungeeYml);
-            assertTrue(velocityJson.contains("\"version\":\"1.1.3\"") || velocityJson.contains("\"version\": \"1.1.3\""), velocityJson);
+            assertTrue(paperYml.contains("version: '1.2.0'") || paperYml.contains("version: 1.2.0"), paperYml);
+            assertTrue(bungeeYml.contains("version: '1.2.0'") || bungeeYml.contains("version: 1.2.0"), bungeeYml);
+            assertTrue(velocityJson.contains("\"version\":\"1.2.0\"") || velocityJson.contains("\"version\": \"1.2.0\""), velocityJson);
         }
     }
 }

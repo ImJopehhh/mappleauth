@@ -12,9 +12,11 @@ import net.mappleproject.mappleauth.database.AuthRepository;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository.BedrockLink;
 import net.mappleproject.mappleauth.floodgate.FloodgateService;
 import net.mappleproject.mappleauth.model.AccountType;
+import net.mappleproject.mappleauth.model.ActivityEventType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.mojang.MojangService;
 import net.mappleproject.mappleauth.protocol.PreLoginRateLimiter;
+import net.mappleproject.mappleauth.service.ActivityLogService;
 import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
 import net.mappleproject.mappleauth.service.BedrockSyncService.ReclaimResult;
@@ -127,6 +129,7 @@ public class ProxySessionManager implements AuthSessionGateway {
     private volatile boolean hideInventory = false;
     private volatile BridgeCodec bridgeCodec;
     private volatile boolean lockdownMode;
+    private volatile ActivityLogService activityLogService;
     private final CancellableTask cleanupTask;
 
     public ProxySessionManager(
@@ -186,6 +189,16 @@ public class ProxySessionManager implements AuthSessionGateway {
         this.lockdownMode = lockdownMode;
     }
 
+    public void setActivityLogService(ActivityLogService activityLogService) {
+        this.activityLogService = activityLogService;
+    }
+
+    @Override
+    public boolean isSjbSession(UUID uuid) {
+        ProxyAuthSession session = uuid != null ? sessions.get(uuid) : null;
+        return session != null && session.isSjbLinked();
+    }
+
     public boolean isLockdownMode() {
         return lockdownMode;
     }
@@ -238,6 +251,18 @@ public class ProxySessionManager implements AuthSessionGateway {
 
         if (attempts >= MAX_UNAUTHORIZED_TRANSFERS) {
             transferGuardStates.remove(uuid);
+            if (activityLogService != null) {
+                activityLogService.markSkipQuitLogout(uuid);
+                activityLogService.log(
+                        ActivityEventType.TRANSFER_GUARD_KICK,
+                        uuid,
+                        player.getName(),
+                        null,
+                        null,
+                        player.getIp(),
+                        "Target: " + safeTarget
+                );
+            }
             plugin.getLogger().warning("[Limbo Guard] Kicked unauthenticated player " + player.getName()
                     + " after " + attempts + " unauthorized server transfer attempts (last target: " + safeTarget + ").");
             player.kickMiniMessage(
@@ -545,6 +570,17 @@ public class ProxySessionManager implements AuthSessionGateway {
                         username, clientUuid, true, MojangService.MojangLookupResult.unavailable(),
                         allowCracked, spoofMsg, throttledMsg
                 );
+                if (decision.action() == PreLoginAction.DENY && activityLogService != null) {
+                    activityLogService.log(
+                            ActivityEventType.OFFICIAL_SPOOF_BLOCKED,
+                            clientUuid,
+                            username,
+                            null,
+                            null,
+                            ip,
+                            "Locked Official blocked cracked client"
+                    );
+                }
                 finalizePreLoginDecision(lockKey, username, ip, decision);
                 return CompletableFuture.completedFuture(decision);
             }
@@ -554,6 +590,19 @@ public class ProxySessionManager implements AuthSessionGateway {
                         username, clientUuid, false, lookupResult,
                         allowCracked, spoofMsg, throttledMsg
                 );
+                if (decision.action() == PreLoginAction.DENY
+                        && lookupResult.status() == MojangService.LookupStatus.OFFICIAL
+                        && activityLogService != null) {
+                    activityLogService.log(
+                            ActivityEventType.OFFICIAL_SPOOF_BLOCKED,
+                            clientUuid,
+                            username,
+                            null,
+                            null,
+                            ip,
+                            "Strict anti-spoof blocked cracked client"
+                    );
+                }
                 finalizePreLoginDecision(lockKey, username, ip, decision);
                 return decision;
             });
@@ -632,6 +681,18 @@ public class ProxySessionManager implements AuthSessionGateway {
             plugin.getLogger().warning("[SJB Guard] Auto-unlinked stale SJB link (" + revoked.bedrockName()
                     + " -> " + revoked.javaUsername() + ", UUID " + revoked.javaUuid()
                     + ") because Official owner (" + officialUuid + ") claimed this username.");
+            if (activityLogService != null) {
+                activityLogService.markSkipQuitLogout(revoked.javaUuid());
+                activityLogService.log(
+                        ActivityEventType.SJB_AUTO_UNSYNC,
+                        revoked.javaUuid(),
+                        revoked.javaUsername(),
+                        null,
+                        null,
+                        null,
+                        "Claimed by Official"
+                );
+            }
             plugin.getPlayer(revoked.javaUuid()).ifPresent(online -> {
                 if (online.isOnline() && kickedUuids.add(online.getUniqueId())) {
                     online.kickMiniMessage(kickMessage);
@@ -670,6 +731,18 @@ public class ProxySessionManager implements AuthSessionGateway {
                 boolean isExistingBedrock = bedrockSyncService != null
                         && (bedrockSyncService.isActiveLinkedBedrock(existing.getUniqueId()) || floodgateService.isBedrockPlayer(existing.getUniqueId()));
                 if (isExistingBedrock && !isActualBedrock) {
+                    if (activityLogService != null) {
+                        activityLogService.markSkipQuitLogout(existing.getUniqueId());
+                        activityLogService.log(
+                                ActivityEventType.SJB_SESSION_TAKEOVER,
+                                existing.getUniqueId(),
+                                existing.getName(),
+                                null,
+                                null,
+                                existing.getIp(),
+                                "Java took over Bedrock"
+                        );
+                    }
                     existing.kickMiniMessage(
                             "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
                             "<gray>You were disconnected because your account logged in from another location.</gray>"
@@ -734,6 +807,17 @@ public class ProxySessionManager implements AuthSessionGateway {
                         false, true, link.javaUsername(), link.bedrockName()
                 );
                 sessions.put(uuid, session);
+                if (authenticated && activityLogService != null) {
+                    activityLogService.log(
+                            ActivityEventType.SJB_LOGIN,
+                            uuid,
+                            username,
+                            null,
+                            null,
+                            ip,
+                            isOfficial ? "OFFICIAL" : "CRACK Auto-Login"
+                    );
+                }
                 logPreparedSession(session);
                 return LoginOutcome.allow(session);
             });
@@ -749,6 +833,9 @@ public class ProxySessionManager implements AuthSessionGateway {
                     uuid, username, ip, AccountType.BEDROCK, true, false, false, false, null, username
             );
             sessions.put(uuid, session);
+            if (activityLogService != null) {
+                activityLogService.log(ActivityEventType.LOGIN, uuid, username, null, null, ip, "BEDROCK");
+            }
             logPreparedSession(session);
             return CompletableFuture.completedFuture(LoginOutcome.allow(session));
         }
@@ -768,6 +855,9 @@ public class ProxySessionManager implements AuthSessionGateway {
                         uuid, username, ip, AccountType.OFFICIAL, true, true, false, false, null, null
                 );
                 sessions.put(uuid, session);
+                if (activityLogService != null) {
+                    activityLogService.log(ActivityEventType.LOGIN, uuid, username, null, null, ip, "OFFICIAL");
+                }
                 logPreparedSession(session);
                 return LoginOutcome.allow(session);
             });
@@ -787,6 +877,9 @@ public class ProxySessionManager implements AuthSessionGateway {
                     effectiveFlaggedOfficial, false, null, null, hideInventory
             );
             sessions.put(uuid, session);
+            if (hasActiveSession && activityLogService != null) {
+                activityLogService.log(ActivityEventType.LOGIN, uuid, username, null, null, ip, "CRACK Auto-Login");
+            }
             logPreparedSession(session);
             return LoginOutcome.allow(session);
         });
@@ -858,6 +951,13 @@ public class ProxySessionManager implements AuthSessionGateway {
             BridgeCodec.DecodedBridgeMessage decoded = bridgeCodec.decode(rawPayload);
             if (decoded.type() == BridgeMessageType.TOS_ACCEPTED && decoded.targetUuid() != null) {
                 authRepository.setTosAccepted(decoded.targetUuid(), true);
+                if (activityLogService != null) {
+                    ProxyAuthSession tosSession = sessions.get(decoded.targetUuid());
+                    String tosName = tosSession != null ? tosSession.getUsername()
+                            : plugin.getPlayer(decoded.targetUuid()).map(PlatformPlayer::getName).orElse("UNKNOWN");
+                    String tosIp = tosSession != null ? tosSession.getIp() : null;
+                    activityLogService.log(ActivityEventType.TOS_ACCEPT, decoded.targetUuid(), tosName, null, null, tosIp, "Via Bridge");
+                }
                 plugin.debug("Bridge", "Recorded TOS_ACCEPTED via signed bridge for " + decoded.targetUuid());
             }
         } catch (SecurityException se) {
@@ -872,6 +972,17 @@ public class ProxySessionManager implements AuthSessionGateway {
         ProxyAuthSession removed = sessions.remove(uuid);
         if (removed != null) {
             removed.cancelTasks();
+            if (activityLogService != null && !activityLogService.consumeSkipQuitLogout(uuid)) {
+                activityLogService.log(
+                        removed.isSjbLinked() ? ActivityEventType.SJB_LOGOUT : ActivityEventType.LOGOUT,
+                        uuid,
+                        username,
+                        null,
+                        null,
+                        ip,
+                        "Disconnect"
+                );
+            }
         }
         releaseLoginLock(buildLockKey(ip, username));
         pendingPreLogins.remove(buildLockKey(ip, username));
@@ -915,6 +1026,18 @@ public class ProxySessionManager implements AuthSessionGateway {
             }
             if (System.currentTimeMillis() >= deadlineMillis) {
                 session.cancelTasks();
+                if (activityLogService != null) {
+                    activityLogService.markSkipQuitLogout(uuid);
+                    activityLogService.log(
+                            session.isSjbLinked() ? ActivityEventType.SJB_AUTH_TIMEOUT : ActivityEventType.AUTH_TIMEOUT,
+                            uuid,
+                            player.getName(),
+                            null,
+                            null,
+                            player.getIp(),
+                            "Limbo timeout"
+                    );
+                }
                 if (isBridgeEnabled()) {
                     dispatchHandoffKick(uuid, timeoutKickMsg);
                 }
@@ -933,7 +1056,7 @@ public class ProxySessionManager implements AuthSessionGateway {
             ChatUI.sendFooter(player);
         } else {
             ChatUI.sendHeader(player, "MAPPLEAUTH", "NEW REGISTRATION");
-            ChatUI.sendItem(player, "Status", "<yellow>CRACK (New Player)</yellow>");
+            ChatUI.sendItem(player, "Status", "<yellow>CRACK</yellow>");
             ChatUI.sendItem(player, "Instructions", "<white>Type <yellow><b>/register <password> <confirmPassword></b></yellow> to register.</white>");
             ChatUI.sendFooter(player);
         }
@@ -988,7 +1111,7 @@ public class ProxySessionManager implements AuthSessionGateway {
     private String getOfficialSpoofKickMessage() {
         return plugin.getConfig().getString("settings.official-spoof-kick-message",
                 "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
-                "<gray>The account <b><yellow>{player}</yellow></b> is verified as an <gold><b>Official Microsoft Account</b></gold>.</gray><newline>" +
+                "<gray>The account <b><yellow>{player}</yellow></b> is verified as an <gold><b>Official Account</b></gold>.</gray><newline>" +
                 "<white>Please use the official Minecraft launcher to log in.</white>");
     }
 

@@ -4,6 +4,7 @@ import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.title.Title;
 import net.mappleproject.mappleauth.MappleAuth;
+import net.mappleproject.mappleauth.model.ActivityEventType;
 import net.mappleproject.mappleauth.util.PaperChatUI;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.Sound;
@@ -105,7 +106,7 @@ public class AuthLimboManager {
             PaperChatUI.sendFooter(player);
         } else {
             PaperChatUI.sendHeader(player, "MAPPLEAUTH", "NEW REGISTRATION");
-            PaperChatUI.sendItem(player, "Status", "<yellow>CRACK (New Player)</yellow>");
+            PaperChatUI.sendItem(player, "Status", "<yellow>CRACK</yellow>");
             PaperChatUI.sendItem(player, "Instructions", "<white>Type <yellow><b>/register <password> <confirmPassword></b></yellow> to register.</white>");
             PaperChatUI.sendFooter(player);
         }
@@ -115,6 +116,22 @@ public class AuthLimboManager {
         int timeoutSec = plugin.getConfig().getInt("settings.cracked.timeout-seconds", 60);
         ScheduledTask timeoutTask = SchedulerUtil.runEntityDelayed(plugin, player, () -> {
             if (isUnauthenticated(uuid) && player.isOnline()) {
+                if (plugin.getActivityLogService() != null) {
+                    boolean isSjb = plugin.getBedrockSyncService() != null
+                            && plugin.getBedrockSyncService().isActiveLinkedBedrock(uuid);
+                    String ip = player.getAddress() != null && player.getAddress().getAddress() != null
+                            ? player.getAddress().getAddress().getHostAddress() : null;
+                    plugin.getActivityLogService().markSkipQuitLogout(uuid);
+                    plugin.getActivityLogService().log(
+                            isSjb ? ActivityEventType.SJB_AUTH_TIMEOUT : ActivityEventType.AUTH_TIMEOUT,
+                            uuid,
+                            player.getName(),
+                            null,
+                            null,
+                            ip,
+                            "Limbo timeout"
+                    );
+                }
                 String kickMsg = plugin.getConfig().getString("messages.timeout-kick",
                     "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
                     "<gray>Authentication timed out (" + timeoutSec + " seconds).</gray><newline>" +

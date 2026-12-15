@@ -4,6 +4,7 @@ import io.papermc.paper.command.brigadier.BasicCommand;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.model.AuthPlayer;
+import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.PaperChatUI;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.command.CommandSender;
@@ -42,7 +43,7 @@ public class MemberAuthCommand {
     }
 
     private static final java.util.Set<String> ADMIN_SUBCOMMANDS = java.util.Set.of(
-            "reload", "info", "setpassword", "unregister", "lock", "unlock",
+            "reload", "info", "log", "logs", "setpassword", "unregister", "lock", "unlock",
             "forcelink", "unlink", "alts", "checkip", "exemptalt"
     );
 
@@ -263,7 +264,7 @@ public class MemberAuthCommand {
             SchedulerUtil.runEntity(plugin, player, () -> {
                 PaperChatUI.sendHeader(player, "MAPPLEAUTH", "YOUR ACCOUNT PROFILE");
                 PaperChatUI.sendItem(player, "Account Name", "<yellow>" + authPlayer.getUsername() + "</yellow>");
-                PaperChatUI.sendItem(player, "Account Type", authPlayer.isOfficial() ? "<gold>OFFICIAL (Microsoft)</gold>" : (authPlayer.isBedrock() ? "<green>BEDROCK</green>" : "<yellow>CRACK (Offline)</yellow>"));
+                PaperChatUI.sendItem(player, "Account Type", ChatUI.formatAccountType(authPlayer.getAccountType()));
                 PaperChatUI.sendItem(player, "Registration Status", authPlayer.isRegistered() ? "<green>Registered</green>" : "<red>Not Registered</red>");
 
                 if (authPlayer.getSessionExpiry() != null && player.getAddress() != null && authPlayer.isSessionActive(player.getAddress().getAddress().getHostAddress())) {

@@ -12,6 +12,7 @@ import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.model.AccountType;
+import net.mappleproject.mappleauth.model.ActivityEventType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.mojang.EncryptionUtil;
 import net.mappleproject.mappleauth.mojang.MojangService;
@@ -262,6 +263,17 @@ public class ProtocolLibAuthListener extends PacketAdapter implements ProtocolAu
                     boolean isClientClaimingOnline = (clientUuid != null && clientUuid.version() == 4);
                     if (!isClientClaimingOnline) {
                         plugin.debug("Blocked cracked client trying to join locked official account: " + username);
+                        if (plugin.getActivityLogService() != null) {
+                            plugin.getActivityLogService().log(
+                                    ActivityEventType.OFFICIAL_SPOOF_BLOCKED,
+                                    clientUuid,
+                                    username,
+                                    null,
+                                    null,
+                                    ip,
+                                    "Locked Official blocked cracked client"
+                            );
+                        }
                         String kickMsg = plugin.getConfig().getString("settings.official-spoof-kick-message",
                                 "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
                                 "<gray>The account <b><yellow>{player}</yellow></b> is verified as an <gold><b>Official Microsoft Account</b></gold>.</gray><newline>" +
@@ -300,9 +312,20 @@ public class ProtocolLibAuthListener extends PacketAdapter implements ProtocolAu
                                     plugin.debug(username + " detected as CRACK launcher using an OFFICIAL username (deferring ToS/warning check to DB).");
                                 } else {
                                     plugin.getLogger().warning(username + " blocked: strict anti-spoofing enabled in config.yml.");
+                                    if (plugin.getActivityLogService() != null) {
+                                        plugin.getActivityLogService().log(
+                                                ActivityEventType.OFFICIAL_SPOOF_BLOCKED,
+                                                clientUuid,
+                                                username,
+                                                null,
+                                                null,
+                                                ip,
+                                                "Strict anti-spoof blocked cracked client"
+                                        );
+                                    }
                                     String kickMsg = plugin.getConfig().getString("settings.official-spoof-kick-message",
                                             "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
-                                            "<gray>This account is registered as an <gold><b>Official Mojang / Microsoft Account</b></gold>.</gray><newline>" +
+                                            "<gray>This account is registered as an <gold><b>Official Account</b></gold>.</gray><newline>" +
                                             "<white>Please use the official launcher or choose another username.</white>")
                                             .replace("{player}", username);
                                     kickPlayer(player, kickMsg);
@@ -474,8 +497,19 @@ public class ProtocolLibAuthListener extends PacketAdapter implements ProtocolAu
                             ProtocolLibrary.getProtocolManager().receiveClientPacket(player, fakeStart, false);
                         } else {
                             plugin.getLogger().warning("SPOOFING DETECTED! " + session.getUsername() + " failed Mojang session verification.");
+                            if (plugin.getActivityLogService() != null) {
+                                plugin.getActivityLogService().log(
+                                        ActivityEventType.OFFICIAL_SPOOF_BLOCKED,
+                                        null,
+                                        session.getUsername(),
+                                        null,
+                                        null,
+                                        ip,
+                                        "Failed Mojang session verification"
+                                );
+                            }
                             kickPlayer(player, "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
-                                    "<gray>This account is registered as an <gold><b>Official Mojang / Microsoft Account</b></gold>.</gray><newline>" +
+                                    "<gray>This account is registered as an <gold><b>Official Account</b></gold>.</gray><newline>" +
                                     "<white>Please log in using an official Minecraft launcher!</white>");
                         }
                     } catch (Exception e) {
@@ -530,6 +564,18 @@ public class ProtocolLibAuthListener extends PacketAdapter implements ProtocolAu
             plugin.getLogger().warning("[SJB Guard] Auto-unlinked stale SJB link (" + revoked.bedrockName()
                     + " -> " + revoked.javaUsername() + ", UUID " + revoked.javaUuid()
                     + ") because Official owner (" + officialUuid + ") claimed this username.");
+            if (plugin.getActivityLogService() != null) {
+                plugin.getActivityLogService().markSkipQuitLogout(revoked.javaUuid());
+                plugin.getActivityLogService().log(
+                        ActivityEventType.SJB_AUTO_UNSYNC,
+                        revoked.javaUuid(),
+                        revoked.javaUsername(),
+                        null,
+                        null,
+                        null,
+                        "Claimed by Official"
+                );
+            }
             Player target = Bukkit.getPlayer(revoked.javaUuid());
             if (target != null && target.isOnline()) {
                 CompletableFuture<Void> kickDone = new CompletableFuture<>();

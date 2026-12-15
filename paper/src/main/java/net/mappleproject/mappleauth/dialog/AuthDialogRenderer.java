@@ -11,6 +11,7 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.event.ClickCallback;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.mappleproject.mappleauth.MappleAuth;
+import net.mappleproject.mappleauth.model.ActivityEventType;
 import net.mappleproject.mappleauth.util.PaperChatUI;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.Sound;
@@ -60,7 +61,7 @@ public class AuthDialogRenderer {
 
         String warningText = """
                 <gradient:#f5af19:#e17055><b>» OFFICIAL USERNAME USAGE NOTICE «</b></gradient><newline><newline>
-                <gray>The system detected that you are connecting using an <yellow><b>Offline / Cracked Launcher</b></yellow>, but using the username <white><b>{username}</b></white> which is registered as an <gold><b>Official Mojang / Microsoft Account</b></gold>.</gray><newline><newline>
+                <gray>The system detected that you are connecting using an <yellow><b>Offline / Cracked Launcher</b></yellow>, but using the username <white><b>{username}</b></white> which is registered as an <gold><b>Official Account</b></gold>.</gray><newline><newline>
                 <gold><b>TERMS OF SERVICE (TOS) & DATA RISK NOTICE:</b></gold><newline>
                 <gray>• Your account is currently recognized as <yellow><b>CRACKED</b></yellow> on the server.</gray><newline>
                 <gray>• If the legitimate owner of this Mojang account joins or claims ownership in the future, <red><b>you risk losing all player data, inventory, and progression associated with this username</b></red>.</gray><newline>
@@ -91,6 +92,19 @@ public class AuthDialogRenderer {
                                 plugin.getBridgeListener().sendTosAccepted(player);
                             } else if (plugin.getAuthRepository() != null) {
                                 plugin.getAuthRepository().setTosAccepted(player.getUniqueId(), true);
+                                if (plugin.getActivityLogService() != null) {
+                                    String ip = player.getAddress() != null && player.getAddress().getAddress() != null
+                                            ? player.getAddress().getAddress().getHostAddress() : null;
+                                    plugin.getActivityLogService().log(
+                                            ActivityEventType.TOS_ACCEPT,
+                                            player.getUniqueId(),
+                                            player.getName(),
+                                            null,
+                                            null,
+                                            ip,
+                                            "Standalone"
+                                    );
+                                }
                             }
                             player.playSound(player.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1.0f, 1.2f);
                             PaperChatUI.sendSuccess(player, "ToS agreement accepted. Welcome to MappleAuth!");

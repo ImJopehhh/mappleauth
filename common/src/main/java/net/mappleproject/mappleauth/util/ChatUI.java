@@ -3,6 +3,7 @@ package net.mappleproject.mappleauth.util;
 import net.mappleproject.mappleauth.common.platform.PlatformCommandSender;
 import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
 import net.mappleproject.mappleauth.floodgate.FloodgateService;
+import net.mappleproject.mappleauth.model.AccountType;
 
 import java.util.UUID;
 import java.util.function.Predicate;
@@ -53,6 +54,24 @@ public final class ChatUI {
     public static String formatItem(String label, String value, boolean bedrock) {
         String chevron = bedrock ? "<gold>»</gold>" : "<color:#ffa502>»</color>";
         return "  " + chevron + " <gray>" + label + ":</gray> " + value;
+    }
+
+    public static String formatAccountType(AccountType type) {
+        if (type == null) {
+            return "<gray><b>UNKNOWN</b></gray>";
+        }
+        return switch (type) {
+            case OFFICIAL -> "<gold><b>OFFICIAL</b></gold>";
+            case BEDROCK -> "<green><b>BEDROCK</b></green>";
+            case CRACK -> "<yellow><b>CRACK</b></yellow>";
+        };
+    }
+
+    public static String escapeMiniMessage(String input) {
+        if (input == null || input.isEmpty()) {
+            return "";
+        }
+        return input.replace("\\", "\\\\").replace("<", "\\<");
     }
 
     public static String formatSuccess(String message) {

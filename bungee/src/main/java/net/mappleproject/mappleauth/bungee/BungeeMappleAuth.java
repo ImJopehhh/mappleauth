@@ -8,6 +8,7 @@ import net.mappleproject.mappleauth.common.platform.YamlPluginConfig;
 import net.mappleproject.mappleauth.common.proxy.ProxyBridgeMessenger;
 import net.mappleproject.mappleauth.common.proxy.ProxyCommandProcessor;
 import net.mappleproject.mappleauth.common.proxy.ProxySessionManager;
+import net.mappleproject.mappleauth.database.ActivityLogRepository;
 import net.mappleproject.mappleauth.database.AltRepository;
 import net.mappleproject.mappleauth.database.AuthRepository;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository;
@@ -15,6 +16,7 @@ import net.mappleproject.mappleauth.database.DatabaseManager;
 import net.mappleproject.mappleauth.database.MojangCacheRepository;
 import net.mappleproject.mappleauth.floodgate.FloodgateService;
 import net.mappleproject.mappleauth.mojang.MojangService;
+import net.mappleproject.mappleauth.service.ActivityLogService;
 import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
@@ -35,6 +37,7 @@ public class BungeeMappleAuth extends Plugin {
     private PluginExecutors executors;
     private DatabaseManager databaseManager;
     private BedrockSyncService bedrockSyncService;
+    private ActivityLogService activityLogService;
     private ProxySessionManager sessionManager;
     private BungeePlatformAdapter platformAdapter;
     private BungeeSensitiveCommandFilter logFilter;
@@ -51,6 +54,13 @@ public class BungeeMappleAuth extends Plugin {
                     ConfigTemplateInstaller.EnvironmentProfile.PROXY,
                     getClass().getClassLoader()
             );
+            if (ConfigTemplateInstaller.syncMissingDefaults(
+                    dataDir,
+                    ConfigTemplateInstaller.EnvironmentProfile.PROXY,
+                    getClass().getClassLoader()
+            )) {
+                logger.info("[Config] Added missing default configuration keys to proxy config.yml.");
+            }
         } catch (Exception e) {
             logger.severe("[Config] Failed to install default proxy config.yml: " + e.getMessage());
         }
@@ -90,6 +100,7 @@ public class BungeeMappleAuth extends Plugin {
         MojangCacheRepository mojangCacheRepository = new MojangCacheRepository(platformAdapter, databaseManager);
         BedrockSyncRepository bedrockSyncRepository = new BedrockSyncRepository(platformAdapter, databaseManager);
         AltRepository altRepository = new AltRepository(platformAdapter, databaseManager);
+        ActivityLogRepository activityLogRepository = new ActivityLogRepository(platformAdapter, databaseManager);
 
         MojangService mojangService = new MojangService(platformAdapter, mojangCacheRepository);
         FloodgateService floodgateService = new FloodgateService(platformAdapter);
@@ -101,6 +112,10 @@ public class BungeeMappleAuth extends Plugin {
                 ? new BedrockSyncService(platformAdapter, bedrockSyncRepository, authRepository, floodgateService)
                 : null;
         AltDetectionService altDetectionService = new AltDetectionService(platformAdapter, altRepository, bedrockSyncService);
+        this.activityLogService = new ActivityLogService(platformAdapter, activityLogRepository);
+        if (this.bedrockSyncService != null) {
+            this.bedrockSyncService.setActivityLogService(this.activityLogService);
+        }
 
         BridgeCodec bridgeCodec = BridgeCodec.fromConfig(config);
         ProxyServer proxy = getProxy();
@@ -147,6 +162,8 @@ public class BungeeMappleAuth extends Plugin {
                 lockdownMode
         );
         AuthService authService = new AuthService(platformAdapter, authRepository, sessionManager);
+        this.sessionManager.setActivityLogService(this.activityLogService);
+        authService.setActivityLogService(this.activityLogService);
 
         ProxyCommandProcessor commandProcessor = new ProxyCommandProcessor(
                 platformAdapter,
@@ -158,18 +175,29 @@ public class BungeeMappleAuth extends Plugin {
                 altDetectionService,
                 sessionManager,
                 () -> {
+                    try {
+                        if (ConfigTemplateInstaller.syncMissingDefaults(
+                                dataDir,
+                                ConfigTemplateInstaller.EnvironmentProfile.PROXY,
+                                getClass().getClassLoader()
+                        )) {
+                            config.reload();
+                        }
+                    } catch (Exception ignored) {
+                    }
                     boolean invalidSecret = BridgeCodec.isBridgeSecretInvalid(config, logger);
                     sessionManager.updateBridgeCodec(BridgeCodec.fromConfig(config));
                     sessionManager.setLockdownMode(databaseManager.isLockdownMode() || invalidSecret);
                 }
         );
+        commandProcessor.setActivityLogService(this.activityLogService);
 
         proxy.registerChannel(BridgeConstants.CHANNEL);
         proxy.getPluginManager().registerListener(this, new BungeePreLoginListener(this, platformAdapter, sessionManager, floodgateService));
         proxy.getPluginManager().registerListener(this, new BungeeServerGuard(platformAdapter, proxy, sessionManager));
         BungeeCommands.registerAll(this, platformAdapter, commandProcessor);
 
-        logger.info("MappleAuth Proxy v1.1.3 initialized (BungeeCord, Floodgate=" + floodgateService.isFloodgateInstalled() + ", Bridge=" + sessionManager.isBridgeEnabled() + ")");
+        logger.info("MappleAuth Proxy v1.2.0 initialized (BungeeCord, Floodgate=" + floodgateService.isFloodgateInstalled() + ", Bridge=" + sessionManager.isBridgeEnabled() + ")");
         this.logFilter = BungeeSensitiveCommandFilter.install(proxy.getLogger());
     }
 
@@ -185,6 +213,9 @@ public class BungeeMappleAuth extends Plugin {
         }
         if (bedrockSyncService != null) {
             bedrockSyncService.unregisterFloodgateHook();
+        }
+        if (activityLogService != null) {
+            activityLogService.flushAndShutdown();
         }
         if (databaseManager != null) {
             databaseManager.close();
