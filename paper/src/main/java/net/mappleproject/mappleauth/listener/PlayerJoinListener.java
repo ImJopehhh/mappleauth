@@ -53,6 +53,12 @@ public class PlayerJoinListener implements Listener {
         // 1. Guard against duplicate online connections under the same username
         Player existing = plugin.getServer().getPlayerExact(name);
         if (existing != null && existing.isOnline()) {
+            if (sjbEnabled
+                    && !existing.getUniqueId().equals(uuid)
+                    && plugin.getBedrockSyncService().wasRecentlyReclaimed(existing.getUniqueId())) {
+                plugin.getLogger().info("[SJB Guard] Allowing Official owner " + name + " (" + uuid + ") while reclaimed Bedrock session drains.");
+                return;
+            }
             boolean isExistingBedrock = sjbEnabled &&
                     (plugin.getBedrockSyncService().isActiveLinkedBedrock(existing.getUniqueId()) || plugin.getFloodgateService().isBedrockPlayer(existing.getUniqueId()));
             boolean isIncomingBedrock = sjbEnabled && plugin.getBedrockSyncService().hasPendingSession(uuid);

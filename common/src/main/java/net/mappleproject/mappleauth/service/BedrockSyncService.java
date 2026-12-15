@@ -16,7 +16,9 @@ import org.geysermc.floodgate.api.handshake.HandshakeHandlers;
 
 import java.security.SecureRandom;
 import java.sql.Timestamp;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -33,6 +35,8 @@ public class BedrockSyncService {
         }
     }
 
+    public record ReclaimResult(List<BedrockLink> revokedLinks, int deletedDbLinks, int deletedTokens) {}
+
     private final PlatformAdapter plugin;
     private final BedrockSyncRepository repository;
     private final AuthRepository authRepository;
@@ -47,6 +51,8 @@ public class BedrockSyncService {
     private final Map<String, PendingSjbSession> pendingByJavaUsername = new ConcurrentHashMap<>();
     private final Set<UUID> activeLinkedBedrockPlayers = ConcurrentHashMap.newKeySet();
     private final Set<String> activeLinkedBedrockUsernames = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, Long> recentlyReclaimedUuids = new ConcurrentHashMap<>();
+    private static final long RECLAIM_GRACE_MILLIS = 10_000L;
 
     private int handshakeHandlerId = -1;
     private final CancellableTask cleanupTask;
@@ -62,6 +68,8 @@ public class BedrockSyncService {
 
         this.cleanupTask = plugin.runAsyncTimer(() -> {
             repository.cleanExpiredTokens();
+            long reclaimCutoff = System.currentTimeMillis() - RECLAIM_GRACE_MILLIS;
+            recentlyReclaimedUuids.entrySet().removeIf(entry -> entry.getValue() < reclaimCutoff);
             pendingSessions.entrySet().removeIf(entry -> {
                 boolean expired = entry.getValue().isExpired();
                 if (expired) {
@@ -259,6 +267,29 @@ public class BedrockSyncService {
     // ACCOUNT LINKING WORKFLOW (MEMBER & ADMIN)
     // ==========================================
 
+    public static String buildOfficialClaimKickMiniMessage(String javaUsername) {
+        String safeName = (javaUsername != null && !javaUsername.isBlank()) ? javaUsername : "this account";
+        return "<gold><b>MappleAuth Security</b></gold><newline><newline>" +
+                "<red>Your Bedrock link to <b>" + safeName + "</b> was automatically removed.</red><newline>" +
+                "<gray>The Official Minecraft owner has claimed this username.</gray><newline>" +
+                "<white>Please reconnect to join with your Bedrock profile or link another Java account.</white>";
+    }
+
+    public static boolean isOfficialClaimConflict(BedrockLink link, AuthPlayer existingByUsername) {
+        if (link == null || existingByUsername == null) {
+            return false;
+        }
+        return (existingByUsername.isOfficial() || existingByUsername.isOfficialLocked())
+                && !existingByUsername.getUuid().equals(link.javaUuid());
+    }
+
+    public static boolean matchesTokenTargetUuid(SyncToken syncToken, UUID targetUuid) {
+        if (syncToken == null || targetUuid == null) {
+            return false;
+        }
+        return syncToken.targetJavaUuid() == null || syncToken.targetJavaUuid().equals(targetUuid);
+    }
+
     public boolean isOfficialOnly() {
         String mode = plugin.getConfig().getString("settings.bedrock.sjb-mode", "OFFICIAL");
         return "OFFICIAL".equalsIgnoreCase(mode);
@@ -305,7 +336,7 @@ public class BedrockSyncService {
             Timestamp expiresAt = new Timestamp(System.currentTimeMillis() + (10 * 60 * 1000L));
             String cleanBedrockName = bedrockPlayer.getName().replace(".", "");
 
-            repository.saveToken(token, xuid, cleanBedrockName, target.getUsername(), expiresAt).thenRun(() -> {
+            repository.saveToken(token, xuid, cleanBedrockName, target.getUsername(), target.getUuid(), expiresAt).thenRun(() -> {
                 ChatUI.sendHeader(bedrockPlayer, "MAPPLEAUTH", "LINKING INITIATED");
                 ChatUI.sendItem(bedrockPlayer, "Target Java", "<yellow>" + target.getUsername() + "</yellow>");
                 ChatUI.sendItem(bedrockPlayer, "Link Code", "<gold><b>" + token + "</b></gold>");
@@ -351,6 +382,11 @@ public class BedrockSyncService {
             }
 
             UUID javaUuid = javaPlayer.getUniqueId();
+            if (!matchesTokenTargetUuid(syncToken, javaUuid)) {
+                repository.deleteToken(token);
+                ChatUI.sendError(javaPlayer, "This link code is no longer valid because the target Java account identity changed.");
+                return;
+            }
             String javaName = javaPlayer.getName();
             String bedrockXuid = syncToken.bedrockXuid();
             String bedrockName = syncToken.bedrockName();
@@ -407,7 +443,7 @@ public class BedrockSyncService {
         Timestamp expiresAt = new Timestamp(System.currentTimeMillis() + (10 * 60 * 1000L));
         String cleanTarget = targetBedrockGamertag != null ? targetBedrockGamertag.replace(".", "").trim() : "";
 
-        repository.saveToken(token, "PENDING", cleanTarget, javaPlayer.getName(), expiresAt).thenRun(() -> {
+        repository.saveToken(token, "PENDING", cleanTarget, javaPlayer.getName(), javaPlayer.getUniqueId(), expiresAt).thenRun(() -> {
             ChatUI.sendHeader(javaPlayer, "MAPPLEAUTH", "LINKING INITIATED");
             ChatUI.sendItem(javaPlayer, "Java Profile", "<yellow>" + javaPlayer.getName() + "</yellow>");
             ChatUI.sendItem(javaPlayer, "Link Code", "<gold><b>" + token + "</b></gold>");
@@ -464,6 +500,11 @@ public class BedrockSyncService {
                 }
 
                 AuthPlayer target = optTarget.get();
+                if (!matchesTokenTargetUuid(syncToken, target.getUuid())) {
+                    repository.deleteToken(token);
+                    ChatUI.sendError(bedrockPlayer, "This link code is no longer valid because the target Java account identity changed.");
+                    return;
+                }
                 if (isOfficialOnly() && !target.isOfficial() && !target.isOfficialLocked()) {
                     ChatUI.sendError(bedrockPlayer, "Target Java account <yellow>" + targetJavaName + "</yellow> is not an Official Microsoft account! SJB linking is restricted to Official accounts only.");
                     return;
@@ -525,14 +566,71 @@ public class BedrockSyncService {
     public CompletableFuture<Boolean> forceUnlink(UUID javaUuid) {
         return repository.unlinkAccount(javaUuid).thenApply(success -> {
             if (success) {
-                BedrockLink removed = linksByJavaUuid.remove(javaUuid);
+                BedrockLink removed = linksByJavaUuid.get(javaUuid);
                 if (removed != null) {
-                    linksByXuid.remove(removed.bedrockXuid());
+                    revokeLinkInMemory(removed);
+                } else {
+                    cancelPendingHandshake(javaUuid);
+                    removeActiveLinkedBedrock(javaUuid);
                 }
-                activeLinkedBedrockPlayers.remove(javaUuid);
             }
             return success;
         });
+    }
+
+    public CompletableFuture<ReclaimResult> reclaimOfficialUsername(UUID officialUuid, String officialUsername) {
+        if (officialUuid == null || officialUsername == null || officialUsername.isBlank()) {
+            return CompletableFuture.completedFuture(new ReclaimResult(List.of(), 0, 0));
+        }
+
+        List<BedrockLink> revoked = new ArrayList<>();
+        for (BedrockLink link : linksByJavaUuid.values()) {
+            if (link.javaUsername() != null
+                    && link.javaUsername().equalsIgnoreCase(officialUsername)
+                    && !link.javaUuid().equals(officialUuid)) {
+                revoked.add(link);
+            }
+        }
+        for (BedrockLink link : revoked) {
+            revokeLinkInMemory(link);
+        }
+
+        CompletableFuture<Integer> linksFuture = repository.deleteConflictingLinksByJavaName(officialUsername, officialUuid);
+        CompletableFuture<Integer> tokensFuture = repository.deleteConflictingTokensByJavaName(officialUsername, officialUuid);
+        return linksFuture.thenCombine(tokensFuture,
+                (deletedLinks, deletedTokens) -> new ReclaimResult(List.copyOf(revoked), deletedLinks, deletedTokens));
+    }
+
+    public CompletableFuture<Boolean> revokeConflictingLink(BedrockLink link) {
+        if (link == null) {
+            return CompletableFuture.completedFuture(false);
+        }
+        revokeLinkInMemory(link);
+        return repository.unlinkAccount(link.javaUuid())
+                .thenCombine(repository.unlinkByXuid(link.bedrockXuid()), (byUuid, byXuid) -> byUuid || byXuid);
+    }
+
+    public boolean wasRecentlyReclaimed(UUID javaUuid) {
+        if (javaUuid == null) {
+            return false;
+        }
+        Long ts = recentlyReclaimedUuids.get(javaUuid);
+        if (ts == null) {
+            return false;
+        }
+        if ((System.currentTimeMillis() - ts) > RECLAIM_GRACE_MILLIS) {
+            recentlyReclaimedUuids.remove(javaUuid, ts);
+            return false;
+        }
+        return true;
+    }
+
+    private void revokeLinkInMemory(BedrockLink link) {
+        linksByJavaUuid.remove(link.javaUuid());
+        linksByXuid.remove(link.bedrockXuid());
+        cancelPendingHandshake(link.javaUuid());
+        removeActiveLinkedBedrock(link.javaUuid(), link.javaUsername());
+        recentlyReclaimedUuids.put(link.javaUuid(), System.currentTimeMillis());
     }
 
     public void showSyncInfo(PlatformPlayer player) {

@@ -15,19 +15,25 @@ import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.mojang.EncryptionUtil;
 import net.mappleproject.mappleauth.mojang.MojangService;
+import net.mappleproject.mappleauth.service.BedrockSyncService;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
+import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 import java.net.InetSocketAddress;
 import java.sql.Timestamp;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 
 import static com.comphenix.protocol.PacketType.Login.Client.ENCRYPTION_BEGIN;
@@ -433,20 +439,23 @@ public class ProtocolLibAuthListener extends PacketAdapter implements ProtocolAu
                 plugin.getMojangService().verifySession(session.getUsername(), serverHash, ip).thenAcceptAsync(result -> {
                     try {
                         if (result.verified() && result.onlineUuid() != null) {
+                            UUID onlineUuid = result.onlineUuid();
+                            String finalName = result.exactName() != null ? result.exactName() : session.getUsername();
+
                             session.setAuthenticated(true);
                             session.setAccountType(AccountType.OFFICIAL);
-                            session.setOnlineUuid(result.onlineUuid());
+                            session.setOnlineUuid(onlineUuid);
                             session.setExactName(result.exactName());
 
-                            plugin.debug(session.getUsername() + " SUCCESS Mojang verification! Assigning Online UUID: " + result.onlineUuid());
+                            plugin.debug(session.getUsername() + " SUCCESS Mojang verification! Assigning Online UUID: " + onlineUuid);
 
                             if (networkManager != null) {
-                                ConnectionReflectionAdapter.setSpoofedData(networkManager, result.onlineUuid(), result.texturesValue(), result.texturesSignature(), plugin);
+                                ConnectionReflectionAdapter.setSpoofedData(networkManager, onlineUuid, result.texturesValue(), result.texturesSignature(), plugin);
                             }
 
                             plugin.getAuthRepository().saveOrUpdate(new AuthPlayer(
-                                    result.onlineUuid(),
-                                    result.exactName() != null ? result.exactName() : session.getUsername(),
+                                    onlineUuid,
+                                    finalName,
                                     AccountType.OFFICIAL,
                                     null,
                                     true,
@@ -455,11 +464,13 @@ public class ProtocolLibAuthListener extends PacketAdapter implements ProtocolAu
                                     new Timestamp(System.currentTimeMillis()),
                                     new Timestamp(System.currentTimeMillis()),
                                     ip
-                            ));
+                            )).join();
+
+                            reclaimConflictingSjbLinks(onlineUuid, finalName);
 
                             PacketContainer fakeStart = new PacketContainer(START);
-                            fakeStart.getStrings().write(0, result.exactName() != null ? result.exactName() : session.getUsername());
-                            fakeStart.getUUIDs().write(0, result.onlineUuid());
+                            fakeStart.getStrings().write(0, finalName);
+                            fakeStart.getUUIDs().write(0, onlineUuid);
                             ProtocolLibrary.getProtocolManager().receiveClientPacket(player, fakeStart, false);
                         } else {
                             plugin.getLogger().warning("SPOOFING DETECTED! " + session.getUsername() + " failed Mojang session verification.");
@@ -497,6 +508,64 @@ public class ProtocolLibAuthListener extends PacketAdapter implements ProtocolAu
                 try {
                     player.kick(component);
                 } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private void reclaimConflictingSjbLinks(UUID officialUuid, String officialUsername) {
+        BedrockSyncService sjb = plugin.getBedrockSyncService();
+        if (sjb == null) {
+            return;
+        }
+        BedrockSyncService.ReclaimResult reclaim = sjb.reclaimOfficialUsername(officialUuid, officialUsername).join();
+        if (reclaim.revokedLinks().isEmpty() && reclaim.deletedDbLinks() <= 0) {
+            return;
+        }
+
+        Component kickComponent = MiniMessage.miniMessage()
+                .deserialize(BedrockSyncService.buildOfficialClaimKickMiniMessage(officialUsername));
+        List<CompletableFuture<Void>> kickFutures = new ArrayList<>();
+
+        for (var revoked : reclaim.revokedLinks()) {
+            plugin.getLogger().warning("[SJB Guard] Auto-unlinked stale SJB link (" + revoked.bedrockName()
+                    + " -> " + revoked.javaUsername() + ", UUID " + revoked.javaUuid()
+                    + ") because Official owner (" + officialUuid + ") claimed this username.");
+            Player target = Bukkit.getPlayer(revoked.javaUuid());
+            if (target != null && target.isOnline()) {
+                CompletableFuture<Void> kickDone = new CompletableFuture<>();
+                SchedulerUtil.runEntity(plugin, target, () -> {
+                    try {
+                        if (target.isOnline()) {
+                            target.kick(kickComponent);
+                        }
+                    } finally {
+                        kickDone.complete(null);
+                    }
+                });
+                kickFutures.add(kickDone);
+            }
+        }
+
+        Player byName = Bukkit.getPlayerExact(officialUsername);
+        if (byName != null && byName.isOnline() && !byName.getUniqueId().equals(officialUuid)
+                && sjb.wasRecentlyReclaimed(byName.getUniqueId())) {
+            CompletableFuture<Void> kickDone = new CompletableFuture<>();
+            SchedulerUtil.runEntity(plugin, byName, () -> {
+                try {
+                    if (byName.isOnline()) {
+                        byName.kick(kickComponent);
+                    }
+                } finally {
+                    kickDone.complete(null);
+                }
+            });
+            kickFutures.add(kickDone);
+        }
+
+        if (!kickFutures.isEmpty()) {
+            try {
+                CompletableFuture.allOf(kickFutures.toArray(new CompletableFuture[0])).get(2, TimeUnit.SECONDS);
+            } catch (Exception ignored) {
             }
         }
     }

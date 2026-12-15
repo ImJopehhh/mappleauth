@@ -51,7 +51,21 @@ public class BedrockHandshakeHandler implements HandshakeHandler {
         UUID javaUuid = link.javaUuid();
         String javaUsername = link.javaUsername();
 
-        // 2. Session Takeover guard: kick active Java session cleanly when Bedrock takes over
+        // 2. Defense-in-depth: revoke stale SJB link if an Official owner has claimed this username under a different UUID
+        Optional<AuthPlayer> optByName = authRepository.findByUsername(javaUsername).join();
+        if (optByName.isPresent() && BedrockSyncService.isOfficialClaimConflict(link, optByName.get())) {
+            bedrockSyncService.revokeConflictingLink(link).join();
+            plugin.getLogger().warning("[SJB Guard] Auto-unlinked stale SJB link for Bedrock XUID " + xuid
+                    + " (" + javaUsername + ", old UUID " + javaUuid + ") because Official owner ("
+                    + optByName.get().getUuid() + ") claimed this username.");
+            data.setDisconnectReason(serializeReason(BedrockSyncService.buildOfficialClaimKickMiniMessage(javaUsername)));
+            if (data.getChannel() != null) {
+                data.getChannel().close();
+            }
+            return;
+        }
+
+        // 3. Session Takeover guard: kick active Java session cleanly when Bedrock takes over
         plugin.getPlayer(javaUuid).ifPresent(onlineJava -> {
             if (onlineJava.isOnline()) {
                 plugin.getLogger().info("[SJB Guard] Java account " + javaUsername + " is already online. Disconnecting existing Java session for Bedrock login.");
@@ -94,6 +108,9 @@ public class BedrockHandshakeHandler implements HandshakeHandler {
     }
 
     private String serializeReason(String miniMessageText) {
-        return miniMessageText.replaceAll("<[^>]*>", "");
+        if (miniMessageText == null) {
+            return "";
+        }
+        return miniMessageText.replace("<newline>", "\n").replaceAll("<[^>]*>", "");
     }
 }

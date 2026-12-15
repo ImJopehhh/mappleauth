@@ -27,9 +27,21 @@ public class BedrockSyncRepository {
             String bedrockXuid,
             String bedrockName,
             String targetJavaName,
+            UUID targetJavaUuid,
             Timestamp createdAt,
             Timestamp expiresAt
     ) {
+        public SyncToken(
+                String token,
+                String bedrockXuid,
+                String bedrockName,
+                String targetJavaName,
+                Timestamp createdAt,
+                Timestamp expiresAt
+        ) {
+            this(token, bedrockXuid, bedrockName, targetJavaName, null, createdAt, expiresAt);
+        }
+
         public boolean isExpired() {
             return expiresAt != null && System.currentTimeMillis() > expiresAt.getTime();
         }
@@ -163,25 +175,61 @@ public class BedrockSyncRepository {
         }, dbExec());
     }
 
+    public CompletableFuture<Integer> deleteConflictingLinksByJavaName(String javaUsername, UUID officialUuid) {
+        return CompletableFuture.supplyAsync(() -> {
+            String query = "DELETE FROM mappleauth_links WHERE LOWER(java_name) = LOWER(?) AND java_uuid <> ?;";
+            try (Connection conn = databaseManager.getConnection();
+                 PreparedStatement stmt = conn.prepareStatement(query)) {
+                stmt.setString(1, javaUsername);
+                stmt.setString(2, officialUuid.toString());
+                return stmt.executeUpdate();
+            } catch (SQLException e) {
+                plugin.getLogger().log(Level.SEVERE, "Error deleting conflicting links for Java username: " + javaUsername, e);
+                return 0;
+            }
+        }, dbExec());
+    }
+
+    public CompletableFuture<Integer> deleteConflictingTokensByJavaName(String javaUsername, UUID officialUuid) {
+        return CompletableFuture.supplyAsync(() -> {
+            String query = "DELETE FROM mappleauth_tokens WHERE LOWER(target_java_name) = LOWER(?) AND (target_java_uuid IS NULL OR target_java_uuid <> ?);";
+            try (Connection conn = databaseManager.getConnection();
+                 PreparedStatement stmt = conn.prepareStatement(query)) {
+                stmt.setString(1, javaUsername);
+                stmt.setString(2, officialUuid.toString());
+                return stmt.executeUpdate();
+            } catch (SQLException e) {
+                plugin.getLogger().log(Level.SEVERE, "Error deleting conflicting sync tokens for Java username: " + javaUsername, e);
+                return 0;
+            }
+        }, dbExec());
+    }
+
     public CompletableFuture<Void> saveToken(String token, String bedrockXuid, String bedrockName, String targetJavaName, Timestamp expiresAt) {
+        return saveToken(token, bedrockXuid, bedrockName, targetJavaName, null, expiresAt);
+    }
+
+    public CompletableFuture<Void> saveToken(String token, String bedrockXuid, String bedrockName, String targetJavaName, UUID targetJavaUuid, Timestamp expiresAt) {
         return CompletableFuture.runAsync(() -> {
             String query = databaseManager.isMySQL()
                     ? """
-                        INSERT INTO mappleauth_tokens (token, bedrock_xuid, bedrock_name, target_java_name, created_at, expires_at)
-                        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
+                        INSERT INTO mappleauth_tokens (token, bedrock_xuid, bedrock_name, target_java_name, target_java_uuid, created_at, expires_at)
+                        VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
                         ON DUPLICATE KEY UPDATE
                             bedrock_xuid = VALUES(bedrock_xuid),
                             bedrock_name = VALUES(bedrock_name),
                             target_java_name = VALUES(target_java_name),
+                            target_java_uuid = VALUES(target_java_uuid),
                             expires_at = VALUES(expires_at);
                       """
                     : """
-                        INSERT INTO mappleauth_tokens (token, bedrock_xuid, bedrock_name, target_java_name, created_at, expires_at)
-                        VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
+                        INSERT INTO mappleauth_tokens (token, bedrock_xuid, bedrock_name, target_java_name, target_java_uuid, created_at, expires_at)
+                        VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
                         ON CONFLICT(token) DO UPDATE SET
                             bedrock_xuid = excluded.bedrock_xuid,
                             bedrock_name = excluded.bedrock_name,
                             target_java_name = excluded.target_java_name,
+                            target_java_uuid = excluded.target_java_uuid,
                             expires_at = excluded.expires_at;
                       """;
 
@@ -191,7 +239,8 @@ public class BedrockSyncRepository {
                 stmt.setString(2, bedrockXuid);
                 stmt.setString(3, bedrockName);
                 stmt.setString(4, targetJavaName);
-                stmt.setTimestamp(5, expiresAt);
+                stmt.setString(5, targetJavaUuid != null ? targetJavaUuid.toString() : null);
+                stmt.setTimestamp(6, expiresAt);
                 stmt.executeUpdate();
             } catch (SQLException e) {
                 plugin.getLogger().log(Level.SEVERE, "Error saving sync token: " + token, e);
@@ -201,17 +250,25 @@ public class BedrockSyncRepository {
 
     public CompletableFuture<Optional<SyncToken>> findToken(String token) {
         return CompletableFuture.supplyAsync(() -> {
-            String query = "SELECT token, bedrock_xuid, bedrock_name, target_java_name, created_at, expires_at FROM mappleauth_tokens WHERE token = ?;";
+            String query = "SELECT token, bedrock_xuid, bedrock_name, target_java_name, target_java_uuid, created_at, expires_at FROM mappleauth_tokens WHERE token = ?;";
             try (Connection conn = databaseManager.getConnection();
                  PreparedStatement stmt = conn.prepareStatement(query)) {
                 stmt.setString(1, token);
                 try (ResultSet rs = stmt.executeQuery()) {
                     if (rs.next()) {
+                        String rawTargetUuid = rs.getString("target_java_uuid");
+                        UUID targetUuid = null;
+                        if (rawTargetUuid != null && !rawTargetUuid.isBlank()) {
+                            try {
+                                targetUuid = UUID.fromString(rawTargetUuid);
+                            } catch (IllegalArgumentException ignored) {}
+                        }
                         return Optional.of(new SyncToken(
                                 rs.getString("token"),
                                 rs.getString("bedrock_xuid"),
                                 rs.getString("bedrock_name"),
                                 rs.getString("target_java_name"),
+                                targetUuid,
                                 rs.getTimestamp("created_at"),
                                 rs.getTimestamp("expires_at")
                         ));

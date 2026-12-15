@@ -214,6 +214,7 @@ public class DatabaseManager {
                     bedrock_xuid VARCHAR(32) NOT NULL,
                     bedrock_name VARCHAR(64) NOT NULL,
                     target_java_name VARCHAR(16) NOT NULL,
+                    target_java_uuid VARCHAR(36) DEFAULT NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     expires_at TIMESTAMP NOT NULL
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -256,6 +257,7 @@ public class DatabaseManager {
             executeIgnore(stmt, "CREATE INDEX idx_mauth_xuid ON mappleauth_users(bedrock_xuid);");
             executeIgnore(stmt, "CREATE INDEX idx_links_xuid ON mappleauth_links(bedrock_xuid);");
             executeIgnore(stmt, "CREATE INDEX idx_links_java_uuid ON mappleauth_links(java_uuid);");
+            executeIgnore(stmt, "CREATE INDEX idx_links_java_name ON mappleauth_links(java_name);");
             executeIgnore(stmt, "CREATE INDEX idx_tokens_target ON mappleauth_tokens(target_java_name);");
             executeIgnore(stmt, "CREATE INDEX idx_ip_hist_ip ON mappleauth_ip_history(ip, last_seen);");
             executeIgnore(stmt, "CREATE INDEX idx_ip_hist_uuid ON mappleauth_ip_history(uuid);");
@@ -267,6 +269,7 @@ public class DatabaseManager {
             executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN bedrock_xuid VARCHAR(32) DEFAULT NULL;");
             executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN session_expiry TIMESTAMP NULL DEFAULT NULL;");
             executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN tos_accepted INT DEFAULT 0;");
+            executeIgnore(stmt, "ALTER TABLE mappleauth_tokens ADD COLUMN target_java_uuid VARCHAR(36) DEFAULT NULL;");
 
             // Migration: lock all official accounts
             executeIgnore(stmt, "UPDATE mappleauth_users SET is_official_locked = 1 WHERE account_type = 'OFFICIAL' AND (is_official_locked IS NULL OR is_official_locked = 0);");
@@ -331,6 +334,7 @@ public class DatabaseManager {
                     bedrock_xuid VARCHAR(32) NOT NULL,
                     bedrock_name VARCHAR(64) NOT NULL,
                     target_java_name VARCHAR(16) NOT NULL,
+                    target_java_uuid VARCHAR(36) DEFAULT NULL,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     expires_at TIMESTAMP NOT NULL
                 );
@@ -374,6 +378,7 @@ public class DatabaseManager {
             executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN bedrock_xuid VARCHAR(32) DEFAULT NULL;");
             executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN session_expiry TIMESTAMP NULL DEFAULT NULL;");
             executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN tos_accepted INTEGER DEFAULT 0;");
+            executeIgnore(stmt, "ALTER TABLE mappleauth_tokens ADD COLUMN target_java_uuid VARCHAR(36) DEFAULT NULL;");
 
             // Migration: lock all official accounts
             executeIgnore(stmt, "UPDATE mappleauth_users SET is_official_locked = 1 WHERE account_type = 'OFFICIAL' AND (is_official_locked IS NULL OR is_official_locked = 0);");
@@ -383,6 +388,7 @@ public class DatabaseManager {
             executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_mauth_xuid ON mappleauth_users(bedrock_xuid);");
             executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_links_xuid ON mappleauth_links(bedrock_xuid);");
             executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_links_java_uuid ON mappleauth_links(java_uuid);");
+            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_links_java_name ON mappleauth_links(java_name);");
             executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_tokens_target ON mappleauth_tokens(target_java_name);");
             executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_ip_hist_ip ON mappleauth_ip_history(ip, last_seen);");
             executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_ip_hist_uuid ON mappleauth_ip_history(uuid);");

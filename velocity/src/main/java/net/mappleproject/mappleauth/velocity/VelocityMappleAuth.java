@@ -35,7 +35,7 @@ import java.util.UUID;
 @Plugin(
         id = "mappleauth",
         name = "MappleAuth",
-        version = "1.1.2",
+        version = "1.1.3",
         description = "Modern Hybrid Authentication System for Velocity, BungeeCord, and Paper",
         authors = {"MappleProject"},
         dependencies = {
@@ -188,7 +188,7 @@ public class VelocityMappleAuth {
         proxy.getEventManager().register(this, new VelocityServerGuard(platformAdapter, proxy, sessionManager));
         VelocityCommands.registerAll(this, platformAdapter, commandProcessor);
 
-        julLogger.info("MappleAuth Proxy v1.1.2 initialized (Velocity, Floodgate=" + floodgateService.isFloodgateInstalled() + ", Bridge=" + sessionManager.isBridgeEnabled() + ")");
+        julLogger.info("MappleAuth Proxy v1.1.3 initialized (Velocity, Floodgate=" + floodgateService.isFloodgateInstalled() + ", Bridge=" + sessionManager.isBridgeEnabled() + ")");
         this.logFilter = VelocitySensitiveCommandFilter.install();
     }
 

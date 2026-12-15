@@ -17,15 +17,18 @@ import net.mappleproject.mappleauth.mojang.MojangService;
 import net.mappleproject.mappleauth.protocol.PreLoginRateLimiter;
 import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
+import net.mappleproject.mappleauth.service.BedrockSyncService.ReclaimResult;
 import net.mappleproject.mappleauth.util.AuthWelcomeTemplates;
 import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.PluginExecutors;
 
 import java.sql.Timestamp;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -602,26 +605,85 @@ public class ProxySessionManager implements AuthSessionGateway {
         boolean isActualBedrock = FloodgateService.isVerifiedBedrockIdentity(floodgateEnabled, isFloodgatePlayer, isFloodgateId)
                 || (hasPendingSjb && isFloodgatePlayer);
 
+        boolean verifiedOfficial = !isActualBedrock && onlineMode;
+        if (verifiedOfficial && bedrockSyncService != null) {
+            return bedrockSyncService.reclaimOfficialUsername(uuid, username).thenCompose(reclaim -> {
+                Set<UUID> reclaimedKickedUuids = kickRevokedSjbSessions(reclaim, username, uuid);
+                return finishPrepareSessionOnLogin(
+                        uuid, username, ip, onlineMode, isFloodgatePlayer, isFloodgateId,
+                        pending, isActualBedrock, hasPendingSjb, reclaimedKickedUuids
+                );
+            });
+        }
+
+        return finishPrepareSessionOnLogin(
+                uuid, username, ip, onlineMode, isFloodgatePlayer, isFloodgateId,
+                pending, isActualBedrock, hasPendingSjb, Set.of()
+        );
+    }
+
+    private Set<UUID> kickRevokedSjbSessions(ReclaimResult reclaim, String officialUsername, UUID officialUuid) {
+        Set<UUID> kickedUuids = new HashSet<>();
+        if (reclaim == null) {
+            return kickedUuids;
+        }
+        String kickMessage = BedrockSyncService.buildOfficialClaimKickMiniMessage(officialUsername);
+        for (BedrockLink revoked : reclaim.revokedLinks()) {
+            plugin.getLogger().warning("[SJB Guard] Auto-unlinked stale SJB link (" + revoked.bedrockName()
+                    + " -> " + revoked.javaUsername() + ", UUID " + revoked.javaUuid()
+                    + ") because Official owner (" + officialUuid + ") claimed this username.");
+            plugin.getPlayer(revoked.javaUuid()).ifPresent(online -> {
+                if (online.isOnline() && kickedUuids.add(online.getUniqueId())) {
+                    online.kickMiniMessage(kickMessage);
+                }
+            });
+        }
+        if (!reclaim.revokedLinks().isEmpty() || reclaim.deletedDbLinks() > 0) {
+            plugin.getPlayer(officialUsername).ifPresent(existing -> {
+                if (existing.isOnline()
+                        && !existing.getUniqueId().equals(officialUuid)
+                        && kickedUuids.add(existing.getUniqueId())) {
+                    existing.kickMiniMessage(kickMessage);
+                }
+            });
+        }
+        return kickedUuids;
+    }
+
+    private CompletableFuture<LoginOutcome> finishPrepareSessionOnLogin(
+            UUID uuid,
+            String username,
+            String ip,
+            boolean onlineMode,
+            boolean isFloodgatePlayer,
+            boolean isFloodgateId,
+            PendingPreLogin pending,
+            boolean isActualBedrock,
+            boolean hasPendingSjb,
+            Set<UUID> reclaimedKickedUuids
+    ) {
         // Session takeover / collision check (only after online-mode encryption has completed if Official)
         Optional<PlatformPlayer> existingOpt = plugin.getPlayer(username);
         if (existingOpt.isPresent() && existingOpt.get().isOnline()) {
             PlatformPlayer existing = existingOpt.get();
-            boolean isExistingBedrock = bedrockSyncService != null
-                    && (bedrockSyncService.isActiveLinkedBedrock(existing.getUniqueId()) || floodgateService.isBedrockPlayer(existing.getUniqueId()));
-            if (isExistingBedrock && !isActualBedrock) {
-                existing.kickMiniMessage(
-                        "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
-                        "<gray>You were disconnected because your account logged in from another location.</gray>"
-                );
-                if (bedrockSyncService != null) {
-                    bedrockSyncService.removeActiveLinkedBedrock(existing.getUniqueId(), username);
+            if (!reclaimedKickedUuids.contains(existing.getUniqueId())) {
+                boolean isExistingBedrock = bedrockSyncService != null
+                        && (bedrockSyncService.isActiveLinkedBedrock(existing.getUniqueId()) || floodgateService.isBedrockPlayer(existing.getUniqueId()));
+                if (isExistingBedrock && !isActualBedrock) {
+                    existing.kickMiniMessage(
+                            "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                            "<gray>You were disconnected because your account logged in from another location.</gray>"
+                    );
+                    if (bedrockSyncService != null) {
+                        bedrockSyncService.removeActiveLinkedBedrock(existing.getUniqueId(), username);
+                    }
+                    plugin.getLogger().info("[SJB Guard] Java player " + username + " initiated session takeover. Disconnecting in-game Bedrock player.");
+                } else if (!isActualBedrock) {
+                    return CompletableFuture.completedFuture(LoginOutcome.deny(
+                            "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
+                            "<red>An account with this username is already connected to the server.</red>"
+                    ));
                 }
-                plugin.getLogger().info("[SJB Guard] Java player " + username + " initiated session takeover. Disconnecting in-game Bedrock player.");
-            } else if (!isActualBedrock) {
-                return CompletableFuture.completedFuture(LoginOutcome.deny(
-                        "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
-                        "<red>An account with this username is already connected to the server.</red>"
-                ));
             }
         }
 
@@ -701,14 +763,14 @@ public class ProxySessionManager implements AuthSessionGateway {
         if (isOfficial) {
             Timestamp now = new Timestamp(System.currentTimeMillis());
             AuthPlayer officialPlayer = new AuthPlayer(uuid, username, AccountType.OFFICIAL, null, true, null, null, now, now, ip);
-            authRepository.saveOrUpdate(officialPlayer);
-
-            ProxyAuthSession session = new ProxyAuthSession(
-                    uuid, username, ip, AccountType.OFFICIAL, true, true, false, false, null, null
-            );
-            sessions.put(uuid, session);
-            logPreparedSession(session);
-            return CompletableFuture.completedFuture(LoginOutcome.allow(session));
+            return authRepository.saveOrUpdate(officialPlayer).thenApply(v -> {
+                ProxyAuthSession session = new ProxyAuthSession(
+                        uuid, username, ip, AccountType.OFFICIAL, true, true, false, false, null, null
+                );
+                sessions.put(uuid, session);
+                logPreparedSession(session);
+                return LoginOutcome.allow(session);
+            });
         }
 
         boolean flaggedOfficial = pending != null && pending.flaggedOfficial();

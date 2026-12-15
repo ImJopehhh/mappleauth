@@ -8,15 +8,19 @@ import net.mappleproject.mappleauth.common.platform.PlatformAdapter;
 import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
 import net.mappleproject.mappleauth.common.platform.PluginConfig;
 import net.mappleproject.mappleauth.database.AuthRepository;
+import net.mappleproject.mappleauth.database.BedrockSyncRepository;
+import net.mappleproject.mappleauth.database.BedrockSyncRepository.BedrockLink;
 import net.mappleproject.mappleauth.database.DatabaseManager;
 import net.mappleproject.mappleauth.floodgate.FloodgateService;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.mojang.MojangService;
+import net.mappleproject.mappleauth.service.BedrockSyncService;
 import net.mappleproject.mappleauth.util.PluginExecutors;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -230,5 +234,125 @@ class ProxySessionManagerTest {
         assertTrue(debugLogs.stream().anyMatch(s -> s.startsWith("[Auth] ")), "Missing [Auth] debug log");
         assertTrue(debugLogs.stream().anyMatch(s -> s.startsWith("[Disconnect] ")), "Missing [Disconnect] debug log");
         assertFalse(debugLogs.stream().anyMatch(s -> s.contains(secret)), "Debug log must never expose shared secret");
+    }
+
+    @Test
+    void officialLoginReclaimsConflictingCrackSjbLinkOnlyAfterOnlineVerification() {
+        UUID crackV3 = UUID.nameUUIDFromBytes("OfflinePlayer:Joselyz".getBytes(StandardCharsets.UTF_8));
+        UUID officialV4 = UUID.randomUUID();
+        List<String> kickedMessages = new ArrayList<>();
+        Timestamp now = new Timestamp(System.currentTimeMillis());
+
+        PlatformPlayer onlineBedrock = new PlatformPlayer() {
+            @Override public UUID getUniqueId() { return crackV3; }
+            @Override public String getIp() { return "127.0.0.1"; }
+            @Override public boolean isOnline() { return true; }
+            @Override public void kickMiniMessage(String miniMessage) { kickedMessages.add(miniMessage); }
+            @Override public String getName() { return "Joselyz"; }
+            @Override public boolean hasPermission(String permission) { return false; }
+            @Override public void sendMiniMessage(String miniMessage) {}
+        };
+
+        PluginConfig config = new PluginConfig() {
+            @Override public void reload() {}
+            @Override public boolean getBoolean(String path, boolean def) { return def; }
+            @Override public int getInt(String path, int def) { return def; }
+            @Override public long getLong(String path, long def) { return def; }
+            @Override public String getString(String path, String def) {
+                return "settings.bedrock.sjb-mode".equals(path) ? "BOTH" : def;
+            }
+            @Override public List<String> getStringList(String path) { return List.of("auth"); }
+        };
+        PlatformAdapter platform = new PlatformAdapter() {
+            private final Logger logger = Logger.getLogger("ProxySjbReclaimTest");
+            @Override public Logger getLogger() { return logger; }
+            @Override public Path getDataDirectory() { return Path.of("."); }
+            @Override public PluginConfig getConfig() { return config; }
+            @Override public PluginExecutors getExecutors() { return null; }
+            @Override public boolean isProxy() { return true; }
+            @Override public boolean isPluginEnabled(String pluginName) { return false; }
+            @Override public Optional<PlatformPlayer> getPlayer(UUID uuid) {
+                return uuid.equals(crackV3) ? Optional.of(onlineBedrock) : Optional.empty();
+            }
+            @Override public Optional<PlatformPlayer> getPlayer(String username) {
+                return "Joselyz".equalsIgnoreCase(username) ? Optional.of(onlineBedrock) : Optional.empty();
+            }
+            @Override public Collection<PlatformPlayer> getOnlinePlayers() { return List.of(onlineBedrock); }
+            @Override public void runAsync(Runnable task) { task.run(); }
+            @Override public CancellableTask runAsyncTimer(Runnable task, long delaySeconds, long periodSeconds) { return () -> {}; }
+            @Override public void broadcastWithPermission(String permission, String miniMessage) {}
+            @Override public void debug(String subPrefix, String message) {}
+        };
+
+        DatabaseManager db = new DatabaseManager(platform);
+        AuthRepository authRepo = new AuthRepository(platform, db) {
+            @Override
+            public CompletableFuture<Optional<net.mappleproject.mappleauth.model.AuthPlayer>> findByUsername(String username) {
+                return CompletableFuture.completedFuture(Optional.empty());
+            }
+
+            @Override
+            public CompletableFuture<Void> saveOrUpdate(net.mappleproject.mappleauth.model.AuthPlayer player) {
+                return CompletableFuture.completedFuture(null);
+            }
+        };
+        List<BedrockLink> links = new ArrayList<>(List.of(
+                new BedrockLink("2535400000000009", "BedrockSpy", crackV3, "Joselyz", now)
+        ));
+        BedrockSyncRepository syncRepo = new BedrockSyncRepository(platform, db) {
+            @Override
+            public CompletableFuture<List<BedrockLink>> getAllLinks() {
+                return CompletableFuture.completedFuture(new ArrayList<>(links));
+            }
+
+            @Override
+            public CompletableFuture<Integer> deleteConflictingLinksByJavaName(String javaUsername, UUID officialUuid) {
+                int before = links.size();
+                links.removeIf(l -> l.javaUsername().equalsIgnoreCase(javaUsername) && !l.javaUuid().equals(officialUuid));
+                return CompletableFuture.completedFuture(before - links.size());
+            }
+
+            @Override
+            public CompletableFuture<Integer> deleteConflictingTokensByJavaName(String javaUsername, UUID officialUuid) {
+                return CompletableFuture.completedFuture(0);
+            }
+
+            @Override
+            public CompletableFuture<Void> cleanExpiredTokens() {
+                return CompletableFuture.completedFuture(null);
+            }
+        };
+        FloodgateService floodgate = new FloodgateService(platform);
+        BedrockSyncService syncService = new BedrockSyncService(platform, syncRepo, authRepo, floodgate);
+        syncService.markActiveLinkedBedrock(crackV3, "Joselyz");
+
+        MojangService mojangService = new MojangService(platform, null) {
+            @Override
+            public CompletableFuture<MojangLookupResult> lookupOfficialProfile(String username) {
+                return CompletableFuture.completedFuture(MojangLookupResult.official(officialV4));
+            }
+        };
+        ProxyBridgeMessenger messenger = new ProxyBridgeMessenger() {
+            @Override public void sendToCurrentBackend(UUID playerUuid, byte[] signedPayload) {}
+            @Override public void connectPlayer(UUID playerUuid, String serverName) {}
+            @Override public void disconnectPlayer(UUID playerUuid, String miniMessageReason) {}
+        };
+        ProxySessionManager manager = new ProxySessionManager(
+                platform, authRepo, mojangService, floodgate, syncService, null, null, messenger, false
+        );
+
+        // PreLogin must NOT revoke link before Mojang encryption finishes
+        ProxySessionManager.PreLoginDecision pre = manager.resolvePreLogin("Joselyz", officialV4, "127.0.0.1", false, null, null).join();
+        assertEquals(ProxySessionManager.PreLoginAction.ALLOW_ONLINE_MODE, pre.action());
+        assertTrue(syncService.getCachedLinkByXuid("2535400000000009").isPresent(), "PreLogin must not revoke link before verification");
+
+        // Verified Official LoginEvent (onlineMode = true) must revoke link and kick with SJB reclaim message
+        ProxySessionManager.LoginOutcome outcome = manager.prepareSessionOnLogin(officialV4, "Joselyz", "127.0.0.1", true, false, false).join();
+        assertTrue(outcome.allowed());
+        assertTrue(syncService.getCachedLinkByXuid("2535400000000009").isEmpty());
+        assertTrue(links.isEmpty());
+        assertEquals(1, kickedMessages.size());
+        assertFalse(kickedMessages.get(0).contains("<gradient:"), "Bedrock kick message must avoid gradients");
+        assertTrue(kickedMessages.get(0).contains("Joselyz"));
     }
 }
