@@ -2,7 +2,6 @@ package net.mappleproject.mappleauth.service;
 
 import org.junit.jupiter.api.Test;
 
-import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -13,65 +12,87 @@ class ResetCodeGuardTest {
     void enforcesFiveAttemptThresholdAndProgressiveLockdownEscalation() {
         AtomicLong clock = new AtomicLong(1_000_000L);
         ResetCodeGuard guard = new ResetCodeGuard(clock::get);
-        UUID uuid = UUID.randomUUID();
-        String ip = "203.0.113.20";
+        String username = "MYVICE";
 
-        // Cycle 1: 5 failures -> 1m (60s) lockdown
+        // Cycle 1: 5 failures -> 15s lockdown
         for (int i = 1; i <= 4; i++) {
-            var res = guard.recordFailure(uuid, ip);
+            var res = guard.recordFailure(username);
             assertFalse(res.triggeredKick());
             assertEquals(i, res.attemptsInCycle());
         }
-        var lock1 = guard.recordFailure(uuid, ip);
+        var lock1 = guard.recordFailure(username);
         assertTrue(lock1.triggeredKick());
-        assertEquals(60L, lock1.lockDurationSeconds());
-        assertTrue(guard.isLocked(uuid, ip));
+        assertEquals(15L, lock1.lockDurationSeconds());
+        assertTrue(guard.isLocked(username));
 
-        // Advance 61s -> expires; Cycle 2: 5 failures -> 2m (120s) lockdown
-        clock.addAndGet(61_000L);
-        assertFalse(guard.isLocked(uuid, ip));
+        // Cycle 2 -> 20s
+        clock.addAndGet(16_000L);
+        assertFalse(guard.isLocked(username));
         for (int i = 1; i <= 4; i++) {
-            assertFalse(guard.recordFailure(uuid, ip).triggeredKick());
+            assertFalse(guard.recordFailure(username).triggeredKick());
         }
-        var lock2 = guard.recordFailure(uuid, ip);
+        var lock2 = guard.recordFailure(username);
         assertTrue(lock2.triggeredKick());
-        assertEquals(120L, lock2.lockDurationSeconds());
+        assertEquals(20L, lock2.lockDurationSeconds());
 
-        // Cycle 3 -> 3m (180s)
-        clock.addAndGet(121_000L);
-        for (int i = 1; i <= 4; i++) guard.recordFailure(uuid, ip);
-        assertEquals(180L, guard.recordFailure(uuid, ip).lockDurationSeconds());
+        // Cycle 3 -> 30s
+        clock.addAndGet(21_000L);
+        for (int i = 1; i <= 4; i++) guard.recordFailure(username);
+        assertEquals(30L, guard.recordFailure(username).lockDurationSeconds());
 
-        // Cycle 4 -> 5m (300s)
-        clock.addAndGet(181_000L);
-        for (int i = 1; i <= 4; i++) guard.recordFailure(uuid, ip);
-        assertEquals(300L, guard.recordFailure(uuid, ip).lockDurationSeconds());
+        // Cycle 4 -> 1m (60s)
+        clock.addAndGet(31_000L);
+        for (int i = 1; i <= 4; i++) guard.recordFailure(username);
+        assertEquals(60L, guard.recordFailure(username).lockDurationSeconds());
 
-        // Cycle 5 -> max 10m (600s)
+        // Cycle 5 -> 5m (300s)
+        clock.addAndGet(61_000L);
+        for (int i = 1; i <= 4; i++) guard.recordFailure(username);
+        assertEquals(300L, guard.recordFailure(username).lockDurationSeconds());
+
+        // Cycle 6 -> max 10m (600s)
         clock.addAndGet(301_000L);
-        for (int i = 1; i <= 4; i++) guard.recordFailure(uuid, ip);
-        assertEquals(600L, guard.recordFailure(uuid, ip).lockDurationSeconds());
+        for (int i = 1; i <= 4; i++) guard.recordFailure(username);
+        assertEquals(600L, guard.recordFailure(username).lockDurationSeconds());
 
-        // Cycle 6 -> still capped at max 10m (600s)
+        // Cycle 7 -> capped at max 10m (600s)
         clock.addAndGet(601_000L);
-        for (int i = 1; i <= 4; i++) guard.recordFailure(uuid, ip);
-        assertEquals(600L, guard.recordFailure(uuid, ip).lockDurationSeconds());
+        for (int i = 1; i <= 4; i++) guard.recordFailure(username);
+        assertEquals(600L, guard.recordFailure(username).lockDurationSeconds());
     }
 
     @Test
-    void clearsStateOnSuccessfulReset() {
-        AtomicLong clock = new AtomicLong(5_000_000L);
+    void locksByCaseInsensitiveUsernameOnlyAndDoesNotAffectOtherUsernames() {
+        AtomicLong clock = new AtomicLong(2_000_000L);
         ResetCodeGuard guard = new ResetCodeGuard(clock::get);
-        UUID uuid = UUID.randomUUID();
-        String ip = "198.51.100.7";
 
-        for (int i = 0; i < 4; i++) {
-            guard.recordFailure(uuid, ip);
+        for (int i = 0; i < 5; i++) {
+            guard.recordFailure("MYVICE");
         }
-        guard.clearSuccess(uuid, ip);
+        assertTrue(guard.isLocked("myvice"));
+        assertTrue(guard.isLocked("MYVICE"));
+        assertFalse(guard.isLocked("Joselyz"));
+        assertFalse(guard.isLocked("OtherCrack"));
+    }
 
-        var next = guard.recordFailure(uuid, ip);
+    @Test
+    void clearsStateAndEscalationOnSuccess() {
+        AtomicLong clock = new AtomicLong(5_000_000L);
+        UsernameLockoutGuard guard = new UsernameLockoutGuard(clock::get);
+
+        for (int i = 0; i < 5; i++) {
+            guard.recordFailure("MYVICE", 5);
+        }
+        assertTrue(guard.isLocked("MYVICE"));
+        clock.addAndGet(16_000L);
+        guard.clearSuccess("myvice");
+
+        var next = guard.recordFailure("MYVICE", 5);
         assertFalse(next.triggeredKick());
         assertEquals(1, next.attemptsInCycle());
+
+        for (int i = 2; i <= 4; i++) guard.recordFailure("MYVICE", 5);
+        assertEquals(15L, guard.recordFailure("MYVICE", 5).lockDurationSeconds(),
+                "Escalation must reset to 15s after clearSuccess");
     }
 }

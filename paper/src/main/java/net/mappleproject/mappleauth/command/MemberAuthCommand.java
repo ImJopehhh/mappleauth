@@ -328,21 +328,6 @@ public class MemberAuthCommand {
     }
 
     private List<String> handleSuggest(String cmdName, String[] args) {
-        List<String> candidates = new ArrayList<>();
-        String current = TabCompleteUtil.lastArg(args);
-        if (cmdName.equals("mappleauth") || cmdName.equals("mauth")) {
-            if (args.length <= 1) {
-                candidates.add("login");
-                candidates.add("register");
-                candidates.add("logout");
-                candidates.add("changepassword");
-                candidates.add("resetpassword");
-                candidates.add("profile");
-                candidates.add("sync");
-            }
-        } else if (cmdName.equals("sync") && args.length <= 1) {
-            candidates.add("unlink");
-        }
-        return TabCompleteUtil.filterAndSort(candidates, current);
+        return TabCompleteUtil.suggestMemberCommand(cmdName, args);
     }
 }

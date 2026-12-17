@@ -68,6 +68,8 @@ class PaperEnvironmentDetectorTest {
         assertEquals("disconnect", bridgeCfg.getString("proxy.proxy-guard.mode", ""));
         assertNull(bridgeCfg.getString("database.type", null),
                 "Minimal Paper backend config must omit unnecessary database section");
+        assertEquals(250, bridgeCfg.getInt("settings.cracked.timeout-seconds", 0));
+        assertEquals(250, proxyCfg.getInt("settings.cracked.timeout-seconds", 0));
     }
 
     @Test

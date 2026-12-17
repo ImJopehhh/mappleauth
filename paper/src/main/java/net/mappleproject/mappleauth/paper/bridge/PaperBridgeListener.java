@@ -132,6 +132,7 @@ public class PaperBridgeListener implements PluginMessageListener {
             if (state.authenticated()) {
                 plugin.getLimboManager().releaseFromLimbo(player);
                 showAuthenticatedUi(player, state);
+                plugin.notifyAdminIfUpdateAvailable(player);
             } else {
                 boolean dialogEnabled = plugin.getConfig().getBoolean("settings.enable-tos-dialog", true);
                 if (TosDialogPolicy.shouldShowTos(state.registered(), false, state.flaggedOfficial(), dialogEnabled)) {
@@ -157,6 +158,7 @@ public class PaperBridgeListener implements PluginMessageListener {
             } else {
                 PaperAuthWelcomeUI.showCrackedLoginWelcome(target);
             }
+            plugin.notifyAdminIfUpdateAvailable(target);
         });
     }
 

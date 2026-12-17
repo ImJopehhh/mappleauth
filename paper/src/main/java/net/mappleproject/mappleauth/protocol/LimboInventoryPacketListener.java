@@ -44,6 +44,8 @@ public class LimboInventoryPacketListener extends PacketAdapter {
                 PacketType.Play.Client.BLOCK_DIG
         );
         this.plugin = plugin;
+        // Ensure record-updater helper is loaded at registration rather than lazily on Netty send.
+        ContainerPacketRecordUpdater.class.getName();
     }
 
     @Override

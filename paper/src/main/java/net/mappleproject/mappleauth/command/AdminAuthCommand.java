@@ -7,6 +7,7 @@ import net.kyori.adventure.text.event.HoverEvent;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.common.platform.ConfigTemplateInstaller;
+import net.mappleproject.mappleauth.limbo.AuthLimboManager;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.ActivityEventType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
@@ -437,16 +438,25 @@ public class AdminAuthCommand implements BasicCommand {
                         logAdmin(sender, ActivityEventType.ADMIN_PASSWORD_CODE, player.getUuid(), player.getUsername(),
                                 "Expires in " + humanDuration);
                         SchedulerUtil.runSender(plugin, sender, () -> {
-                            PaperChatUI.sendSuccess(sender, "Generated reset code for <yellow>" + player.getUsername()
-                                    + "</yellow> (valid for <aqua>" + humanDuration + "</aqua>):");
-                            var clickable = MiniMessage.miniMessage()
-                                    .deserialize("  <color:#ffa502>»</color> <gray>Code:</gray> <gold><b>" + resetCode
-                                            + "</b></gold> <dark_gray>(Click to copy)</dark_gray>")
+                            boolean bedrock = PaperChatUI.isBedrockAudience(sender);
+                            MiniMessage mm = MiniMessage.miniMessage();
+                            PaperChatUI.sendHeader(sender, "MAPPLEAUTH ADMIN", "PASSWORD RESET CODE");
+                            PaperChatUI.sendItem(sender, "Target", "<yellow>" + ChatUI.escapeMiniMessage(player.getUsername())
+                                    + "</yellow> <dark_gray>•</dark_gray> " + formatAccountType(player.getAccountType()));
+                            var codeLine = mm.deserialize(ChatUI.formatItem("Reset Code",
+                                            "<gold><b>" + resetCode + "</b></gold> <dark_gray>(Click to copy)</dark_gray>", bedrock))
                                     .clickEvent(ClickEvent.copyToClipboard(resetCode))
-                                    .hoverEvent(HoverEvent.showText(MiniMessage.miniMessage()
-                                            .deserialize("<yellow>Click to copy code <white>" + resetCode + "</white></yellow>")));
-                            sender.sendMessage(clickable);
-                            PaperChatUI.sendInfo(sender, "Player command: <yellow>/resetpassword " + resetCode + " &lt;new&gt; &lt;repeat&gt;</yellow>");
+                                    .hoverEvent(HoverEvent.showText(mm.deserialize(
+                                            "<yellow>Click to copy code <white>" + resetCode + "</white></yellow>")));
+                            sender.sendMessage(codeLine);
+                            PaperChatUI.sendItem(sender, "Expires In", "<aqua>" + humanDuration + "</aqua>");
+                            var cmdLine = mm.deserialize(ChatUI.formatItem("Player Command",
+                                            "<yellow>/resetpassword " + resetCode + " \\<new> \\<repeat></yellow> <dark_gray>(Click)</dark_gray>", bedrock))
+                                    .clickEvent(ClickEvent.suggestCommand("/resetpassword " + resetCode + " "))
+                                    .hoverEvent(HoverEvent.showText(mm.deserialize(
+                                            "<yellow>Click to prefill <white>/resetpassword " + resetCode + "</white></yellow>")));
+                            sender.sendMessage(cmdLine);
+                            PaperChatUI.sendFooter(sender);
                         });
                     });
         });
@@ -483,16 +493,32 @@ public class AdminAuthCommand implements BasicCommand {
     private void handleUnregister(CommandSender sender, String target) {
         plugin.getAuthRepository().deleteByUsername(target).thenAccept(success -> {
             if (success) {
-                Player existingOnline = plugin.getServer().getPlayerExact(target);
+                Player online = plugin.getServer().getPlayerExact(target);
                 logAdmin(sender, ActivityEventType.ADMIN_UNREGISTER,
-                        existingOnline != null ? existingOnline.getUniqueId() : null,
+                        online != null ? online.getUniqueId() : null,
                         target, "Unregistered by admin");
                 PaperChatUI.sendSuccess(sender, "Account <yellow>" + target + "</yellow> was successfully removed from the database.");
-                Player online = existingOnline;
                 if (online != null && online.isOnline()) {
+                    UUID onlineUuid = online.getUniqueId();
+                    if (plugin.getPreJoinAuthTicketStore() != null) {
+                        plugin.getPreJoinAuthTicketStore().invalidate(onlineUuid);
+                    }
+                    if (plugin.getBedrockSyncService() != null) {
+                        plugin.getBedrockSyncService().removeActiveLinkedBedrock(onlineUuid, online.getName());
+                    }
+                    if (plugin.getActivityLogService() != null) {
+                        plugin.getActivityLogService().markSkipQuitLogout(onlineUuid);
+                    }
                     SchedulerUtil.runEntity(plugin, online, () -> {
-                        plugin.getLimboManager().putInLimbo(online, false);
-                        PaperChatUI.sendWarning(online, "Your account has been unregistered by an administrator.");
+                        if (plugin.getLimboManager() != null) {
+                            plugin.getLimboManager().releaseFromLimbo(online);
+                        }
+                        AuthLimboManager.clearStaleLimboEffects(online);
+                        online.kick(MiniMessage.miniMessage().deserialize(
+                                "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
+                                        + "<red>Your account has been unregistered by an administrator.</red><newline>"
+                                        + "<white>Please reconnect to register again.</white>"
+                        ));
                     });
                 }
             } else {
@@ -688,84 +714,16 @@ public class AdminAuthCommand implements BasicCommand {
         if (!canUse(sender)) {
             return List.of();
         }
-        String current = TabCompleteUtil.lastArg(args);
-        List<String> candidates = new ArrayList<>();
-
-        if (args.length <= 1) {
-            if (hasPermission(sender, PermissionNodes.ADMIN_LOG_VIEW)) candidates.add("log");
-            if (hasPermission(sender, PermissionNodes.ADMIN_INFO)) {
-                candidates.add("info");
-                candidates.add("profile");
-            }
-            if (hasPermission(sender, PermissionNodes.ADMIN_ALTS_SCAN)) candidates.add("alts");
-            if (hasPermission(sender, PermissionNodes.ADMIN_CHECKIP)) candidates.add("checkip");
-            if (hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_ADD)
-                    || hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_REMOVE)
-                    || hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_LIST)) {
-                candidates.add("exemptalt");
-            }
-            if (hasPermission(sender, PermissionNodes.ADMIN_PASSWORD_SET)
-                    || hasPermission(sender, PermissionNodes.ADMIN_PASSWORD_CODE)) {
-                candidates.add("password");
-            }
-            if (hasPermission(sender, PermissionNodes.ADMIN_UNREGISTER)) candidates.add("unregister");
-            if (hasPermission(sender, PermissionNodes.ADMIN_LOCK)) candidates.add("lock");
-            if (hasPermission(sender, PermissionNodes.ADMIN_UNLOCK)) candidates.add("unlock");
-            if (hasPermission(sender, PermissionNodes.ADMIN_FORCELINK)) candidates.add("forcelink");
-            if (hasPermission(sender, PermissionNodes.ADMIN_UNLINK)) candidates.add("unlink");
-            if (hasPermission(sender, PermissionNodes.ADMIN_RELOAD)) candidates.add("reload");
-        } else if (args.length == 2) {
-            String sub = args[0].toLowerCase(Locale.ROOT);
-            if ("password".equals(sub)) {
-                if (hasPermission(sender, PermissionNodes.ADMIN_PASSWORD_SET)) candidates.add("set");
-                if (hasPermission(sender, PermissionNodes.ADMIN_PASSWORD_CODE)) candidates.add("code");
-            } else if ("exemptalt".equals(sub)) {
-                if (hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_ADD)) candidates.add("add");
-                if (hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_REMOVE)) candidates.add("remove");
-                if (hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_LIST)) candidates.add("list");
-            } else if ("log".equals(sub) || "logs".equals(sub)) {
-                if (hasPermission(sender, PermissionNodes.ADMIN_LOG_VIEW)) {
-                    candidates.add("all");
+        return TabCompleteUtil.suggestAdminCommand(
+                args,
+                () -> {
+                    List<String> names = new ArrayList<>();
                     for (Player p : plugin.getServer().getOnlinePlayers()) {
-                        candidates.add(p.getName());
+                        names.add(p.getName());
                     }
-                }
-            } else if (!"reload".equals(sub) && !"checkip".equals(sub)) {
-                for (Player p : plugin.getServer().getOnlinePlayers()) {
-                    candidates.add(p.getName());
-                }
-            }
-        } else if (args.length == 3) {
-            String sub = args[0].toLowerCase(Locale.ROOT);
-            if ("password".equals(sub) && ("set".equalsIgnoreCase(args[1]) || "code".equalsIgnoreCase(args[1]))) {
-                for (Player p : plugin.getServer().getOnlinePlayers()) {
-                    candidates.add(p.getName());
-                }
-            } else if ("exemptalt".equals(sub) && ("add".equalsIgnoreCase(args[1]) || "remove".equalsIgnoreCase(args[1]))) {
-                for (Player p : plugin.getServer().getOnlinePlayers()) {
-                    candidates.add(p.getName());
-                }
-            } else if (("log".equals(sub) || "logs".equals(sub)) && hasPermission(sender, PermissionNodes.ADMIN_LOG_VIEW)) {
-                candidates.addAll(ActivityEventType.allNames());
-            }
-        } else if (args.length == 4 && "password".equalsIgnoreCase(args[0]) && "code".equalsIgnoreCase(args[1])) {
-            if (hasPermission(sender, PermissionNodes.ADMIN_PASSWORD_CODE)) {
-                candidates.addAll(DurationParser.RESET_EXPIRY_SUGGESTIONS);
-            }
-        } else if (args.length >= 4 && args.length <= 7
-                && ("log".equalsIgnoreCase(args[0]) || "logs".equalsIgnoreCase(args[0]))
-                && hasPermission(sender, PermissionNodes.ADMIN_LOG_VIEW)) {
-            Set<String> selected = new HashSet<>();
-            for (int i = 2; i < args.length - 1; i++) {
-                selected.add(args[i].toUpperCase(Locale.ROOT));
-            }
-            for (String ev : ActivityEventType.allNames()) {
-                if (!selected.contains(ev)) {
-                    candidates.add(ev);
-                }
-            }
-        }
-
-        return TabCompleteUtil.filterAndSort(candidates, current);
+                    return names;
+                },
+                node -> hasPermission(sender, node)
+        );
     }
 }

@@ -5,6 +5,7 @@ import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.common.platform.AuthSessionGateway;
 import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
 import net.mappleproject.mappleauth.limbo.AuthLimboManager;
+import net.mappleproject.mappleauth.service.UsernameLockoutGuard;
 import net.mappleproject.mappleauth.util.PaperAuthWelcomeUI;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.Bukkit;
@@ -31,28 +32,33 @@ public class PaperAuthSessionGateway implements AuthSessionGateway {
     }
 
     @Override
-    public boolean isIpLocked(String ip) {
-        return limboManager.isIpLocked(ip);
+    public boolean isUsernameLocked(String username) {
+        return limboManager.isUsernameLocked(username);
     }
 
     @Override
-    public long getRemainingLockoutSeconds(String ip) {
-        return limboManager.getRemainingLockoutSeconds(ip);
+    public long getRemainingLockoutSeconds(String username) {
+        return limboManager.getRemainingLockoutSeconds(username);
     }
 
     @Override
-    public int recordFailedAttempt(PlatformPlayer platformPlayer, String ip) {
+    public UsernameLockoutGuard.FailureOutcome recordFailedAttempt(PlatformPlayer platformPlayer, String ip) {
         Player player = resolvePlayer(platformPlayer);
         if (player == null) {
-            return 0;
+            int maxAttempts = plugin.getConfig().getInt("settings.cracked.max-failed-attempts", UsernameLockoutGuard.DEFAULT_MAX_ATTEMPTS);
+            return new UsernameLockoutGuard.FailureOutcome(1, Math.max(1, maxAttempts), false, 0L);
         }
-        int attempts = limboManager.recordFailedAttempt(player, ip);
-        int maxAttempts = plugin.getConfig().getInt("settings.cracked.max-failed-attempts", 5);
-        if (attempts < maxAttempts) {
+        UsernameLockoutGuard.FailureOutcome outcome = limboManager.recordFailedAttempt(player, ip);
+        if (!outcome.triggeredKick()) {
             SchedulerUtil.runEntity(plugin, player, () ->
                     player.playSound(player.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 1.0f, 0.8f));
         }
-        return attempts;
+        return outcome;
+    }
+
+    @Override
+    public void clearFailedAttempts(String username) {
+        limboManager.clearFailedAttempts(username);
     }
 
     @Override
@@ -71,6 +77,7 @@ public class PaperAuthSessionGateway implements AuthSessionGateway {
             } else {
                 PaperAuthWelcomeUI.showCrackedLoginWelcome(player);
             }
+            plugin.notifyAdminIfUpdateAvailable(player);
         });
     }
 
@@ -80,9 +87,9 @@ public class PaperAuthSessionGateway implements AuthSessionGateway {
         if (player == null) {
             return;
         }
-        UUID uuid = player.getUniqueId();
         SchedulerUtil.runEntity(plugin, player, () -> {
-            limboManager.cleanup(uuid);
+            limboManager.releaseFromLimbo(player);
+            AuthLimboManager.clearStaleLimboEffects(player);
             String kickMsg = plugin.getConfig().getString("messages.logout-kick",
                     "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
                     "<green>You have successfully logged out from the server.</green><newline>" +

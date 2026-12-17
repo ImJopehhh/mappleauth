@@ -21,6 +21,7 @@ class PermissionNodesTest {
         assertTrue(PermissionNodes.hasHierarchicalPermission(allAdmin::contains, PermissionNodes.ADMIN_RELOAD));
         assertTrue(PermissionNodes.hasHierarchicalPermission(allAdmin::contains, PermissionNodes.ADMIN_LOG_VIEW));
         assertTrue(PermissionNodes.hasHierarchicalPermission(allAdmin::contains, PermissionNodes.ADMIN_EXEMPTALT_ADD));
+        assertTrue(PermissionNodes.hasHierarchicalPermission(allAdmin::contains, PermissionNodes.ADMIN_UPDATE_NOTIFY));
         assertFalse(PermissionNodes.hasHierarchicalPermission(allAdmin::contains, PermissionNodes.PLAYER_LOGIN));
     }
 

@@ -46,13 +46,17 @@ proxy:
 
 settings:
   debug: false
+  update-checker:
+    enabled: true
+    notify-admins: true
+    check-interval-hours: 6
 
   # Shows Paper Native Dialog API (1.21.6+) ToS agreement popup when instructed by Proxy
   enable-tos-dialog: true
 
   cracked:
     # Physical Virtual Limbo timeout (seconds) on this Auth/Lobby backend
-    timeout-seconds: 60
+    timeout-seconds: 250
     # Extra commands allowed while unauthenticated in Limbo (in addition to /login, /register, /resetpassword, /mauth, /help)
     allowed-commands: []
 

@@ -78,6 +78,7 @@ permissions:
       mappleauth.admin.forcelink: true
       mappleauth.admin.unlink: true
       mappleauth.admin.reload: true
+      mappleauth.admin.updatenotify: true
 
   mappleauth.admin.password.*:
     description: Grants access to all admin password management subcommands
@@ -156,4 +157,7 @@ permissions:
     default: op
   mappleauth.admin.reload:
     description: Permission to reload MappleAuth configuration
+    default: op
+  mappleauth.admin.updatenotify:
+    description: Permission to receive MappleAuth update notifications on join
     default: op

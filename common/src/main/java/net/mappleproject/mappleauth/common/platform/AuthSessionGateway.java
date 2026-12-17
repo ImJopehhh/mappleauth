@@ -1,5 +1,7 @@
 package net.mappleproject.mappleauth.common.platform;
 
+import net.mappleproject.mappleauth.service.UsernameLockoutGuard;
+
 import java.util.UUID;
 
 /**
@@ -9,11 +11,13 @@ public interface AuthSessionGateway {
 
     boolean isUnauthenticated(UUID uuid);
 
-    boolean isIpLocked(String ip);
+    boolean isUsernameLocked(String username);
 
-    long getRemainingLockoutSeconds(String ip);
+    long getRemainingLockoutSeconds(String username);
 
-    int recordFailedAttempt(PlatformPlayer player, String ip);
+    UsernameLockoutGuard.FailureOutcome recordFailedAttempt(PlatformPlayer player, String ip);
+
+    void clearFailedAttempts(String username);
 
     void onAuthSuccess(PlatformPlayer player, String ip, boolean registration);
 

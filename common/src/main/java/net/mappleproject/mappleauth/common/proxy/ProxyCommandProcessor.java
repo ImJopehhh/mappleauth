@@ -284,17 +284,7 @@ public class ProxyCommandProcessor {
     }
 
     public List<String> suggestMemberCommand(String rawCmdName, String[] args) {
-        List<String> candidates = new ArrayList<>();
-        String cmdName = rawCmdName.toLowerCase(Locale.ROOT);
-        String current = TabCompleteUtil.lastArg(args);
-        if (cmdName.equals("mappleauth") || cmdName.equals("mauth")) {
-            if (args.length <= 1) {
-                candidates.addAll(List.of("login", "register", "logout", "changepassword", "resetpassword", "profile", "sync"));
-            }
-        } else if (cmdName.equals("sync") && args.length <= 1) {
-            candidates.add("unlink");
-        }
-        return TabCompleteUtil.filterAndSort(candidates, current);
+        return TabCompleteUtil.suggestMemberCommand(rawCmdName, args);
     }
 
     public void executeAdminCommand(PlatformCommandSender sender, String[] args) {
@@ -453,85 +443,17 @@ public class ProxyCommandProcessor {
         if (!canUseAdminCommand(sender)) {
             return List.of();
         }
-        String current = TabCompleteUtil.lastArg(args);
-        List<String> candidates = new ArrayList<>();
-
-        if (args.length <= 1) {
-            if (hasAdminPerm(sender, PermissionNodes.ADMIN_LOG_VIEW)) candidates.add("log");
-            if (hasAdminPerm(sender, PermissionNodes.ADMIN_INFO)) {
-                candidates.add("info");
-                candidates.add("profile");
-            }
-            if (hasAdminPerm(sender, PermissionNodes.ADMIN_ALTS_SCAN)) candidates.add("alts");
-            if (hasAdminPerm(sender, PermissionNodes.ADMIN_CHECKIP)) candidates.add("checkip");
-            if (hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_ADD)
-                    || hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_REMOVE)
-                    || hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_LIST)) {
-                candidates.add("exemptalt");
-            }
-            if (hasAdminPerm(sender, PermissionNodes.ADMIN_PASSWORD_SET)
-                    || hasAdminPerm(sender, PermissionNodes.ADMIN_PASSWORD_CODE)) {
-                candidates.add("password");
-            }
-            if (hasAdminPerm(sender, PermissionNodes.ADMIN_UNREGISTER)) candidates.add("unregister");
-            if (hasAdminPerm(sender, PermissionNodes.ADMIN_LOCK)) candidates.add("lock");
-            if (hasAdminPerm(sender, PermissionNodes.ADMIN_UNLOCK)) candidates.add("unlock");
-            if (hasAdminPerm(sender, PermissionNodes.ADMIN_FORCELINK)) candidates.add("forcelink");
-            if (hasAdminPerm(sender, PermissionNodes.ADMIN_UNLINK)) candidates.add("unlink");
-            if (hasAdminPerm(sender, PermissionNodes.ADMIN_RELOAD)) candidates.add("reload");
-        } else if (args.length == 2) {
-            String sub = args[0].toLowerCase(Locale.ROOT);
-            if ("password".equals(sub)) {
-                if (hasAdminPerm(sender, PermissionNodes.ADMIN_PASSWORD_SET)) candidates.add("set");
-                if (hasAdminPerm(sender, PermissionNodes.ADMIN_PASSWORD_CODE)) candidates.add("code");
-            } else if ("exemptalt".equals(sub)) {
-                if (hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_ADD)) candidates.add("add");
-                if (hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_REMOVE)) candidates.add("remove");
-                if (hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_LIST)) candidates.add("list");
-            } else if ("log".equals(sub) || "logs".equals(sub)) {
-                if (hasAdminPerm(sender, PermissionNodes.ADMIN_LOG_VIEW)) {
-                    candidates.add("all");
+        return TabCompleteUtil.suggestAdminCommand(
+                args,
+                () -> {
+                    List<String> names = new ArrayList<>();
                     for (PlatformPlayer p : plugin.getOnlinePlayers()) {
-                        candidates.add(p.getName());
+                        names.add(p.getName());
                     }
-                }
-            } else if (!"reload".equals(sub) && !"checkip".equals(sub)) {
-                for (PlatformPlayer p : plugin.getOnlinePlayers()) {
-                    candidates.add(p.getName());
-                }
-            }
-        } else if (args.length == 3) {
-            String sub = args[0].toLowerCase(Locale.ROOT);
-            if ("password".equals(sub) && ("set".equalsIgnoreCase(args[1]) || "code".equalsIgnoreCase(args[1]))) {
-                for (PlatformPlayer p : plugin.getOnlinePlayers()) {
-                    candidates.add(p.getName());
-                }
-            } else if ("exemptalt".equals(sub) && ("add".equalsIgnoreCase(args[1]) || "remove".equalsIgnoreCase(args[1]))) {
-                for (PlatformPlayer p : plugin.getOnlinePlayers()) {
-                    candidates.add(p.getName());
-                }
-            } else if (("log".equals(sub) || "logs".equals(sub)) && hasAdminPerm(sender, PermissionNodes.ADMIN_LOG_VIEW)) {
-                candidates.addAll(ActivityEventType.allNames());
-            }
-        } else if (args.length == 4 && "password".equalsIgnoreCase(args[0]) && "code".equalsIgnoreCase(args[1])) {
-            if (hasAdminPerm(sender, PermissionNodes.ADMIN_PASSWORD_CODE)) {
-                candidates.addAll(DurationParser.RESET_EXPIRY_SUGGESTIONS);
-            }
-        } else if (args.length >= 4 && args.length <= 7
-                && ("log".equalsIgnoreCase(args[0]) || "logs".equals(args[0]))
-                && hasAdminPerm(sender, PermissionNodes.ADMIN_LOG_VIEW)) {
-            java.util.Set<String> selected = new java.util.HashSet<>();
-            for (int i = 2; i < args.length - 1; i++) {
-                selected.add(args[i].toUpperCase(Locale.ROOT));
-            }
-            for (String ev : ActivityEventType.allNames()) {
-                if (!selected.contains(ev)) {
-                    candidates.add(ev);
-                }
-            }
-        }
-
-        return TabCompleteUtil.filterAndSort(candidates, current);
+                    return names;
+                },
+                node -> hasAdminPerm(sender, node)
+        );
     }
 
     private void handleSync(PlatformPlayer player, String[] args) {
@@ -787,12 +709,17 @@ public class ProxyCommandProcessor {
                     activityLogService.logAdmin(sender, ActivityEventType.ADMIN_PASSWORD_CODE,
                             player.getUuid(), player.getUsername(), "Expires in " + humanDuration);
                 }
-                ChatUI.sendSuccess(sender, "Generated reset code for <yellow>" + player.getUsername()
-                        + "</yellow> (valid for <aqua>" + humanDuration + "</aqua>):");
-                ChatUI.sendRawLine(sender, "  <color:#ffa502>»</color> <gray>Code:</gray> "
-                        + "<click:copy_to_clipboard:'" + resetCode + "'><hover:show_text:'<yellow>Click to copy code " + resetCode + "</yellow>'><gold><b>"
-                        + resetCode + "</b></gold> <dark_gray>(Click to copy)</dark_gray></hover></click>");
-                ChatUI.sendInfo(sender, "Player command: <yellow>/resetpassword " + resetCode + " &lt;new&gt; &lt;repeat&gt;</yellow>");
+                ChatUI.sendHeader(sender, "MAPPLEAUTH ADMIN", "PASSWORD RESET CODE");
+                ChatUI.sendItem(sender, "Target", "<yellow>" + ChatUI.escapeMiniMessage(player.getUsername())
+                        + "</yellow> <dark_gray>•</dark_gray> " + formatAccountType(player.getAccountType()));
+                ChatUI.sendItem(sender, "Reset Code",
+                        "<click:copy_to_clipboard:'" + resetCode + "'><hover:show_text:'<yellow>Click to copy code " + resetCode + "</yellow>'><gold><b>"
+                                + resetCode + "</b></gold> <dark_gray>(Click to copy)</dark_gray></hover></click>");
+                ChatUI.sendItem(sender, "Expires In", "<aqua>" + humanDuration + "</aqua>");
+                ChatUI.sendItem(sender, "Player Command",
+                        "<click:suggest_command:'/resetpassword " + resetCode + " '><hover:show_text:'<yellow>Click to prefill /resetpassword command</yellow>'><yellow>/resetpassword "
+                                + resetCode + " \\<new> \\<repeat></yellow> <dark_gray>(Click)</dark_gray></hover></click>");
+                ChatUI.sendFooter(sender);
             });
         });
     }

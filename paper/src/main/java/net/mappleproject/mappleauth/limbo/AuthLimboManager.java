@@ -5,6 +5,8 @@ import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.title.Title;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.model.ActivityEventType;
+import net.mappleproject.mappleauth.service.UsernameLockoutGuard;
+import net.mappleproject.mappleauth.util.DurationParser;
 import net.mappleproject.mappleauth.util.PaperChatUI;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.Sound;
@@ -29,8 +31,7 @@ public class AuthLimboManager {
     private final Set<UUID> hideInventoryPlayers = ConcurrentHashMap.newKeySet();
     private final Map<UUID, ScheduledTask> timeoutTasks = new ConcurrentHashMap<>();
     private final Map<UUID, ScheduledTask> reminderTasks = new ConcurrentHashMap<>();
-    private final Map<UUID, Integer> failedAttempts = new ConcurrentHashMap<>();
-    private final Map<String, Long> ipLockouts = new ConcurrentHashMap<>();
+    private final UsernameLockoutGuard passwordLockoutGuard = new UsernameLockoutGuard();
 
     public AuthLimboManager(MappleAuth plugin) {
         this.plugin = plugin;
@@ -52,22 +53,20 @@ public class AuthLimboManager {
         awaitingBridgePlayers.remove(uuid);
     }
 
-    public boolean isIpLocked(String ip) {
-        if (ip == null) return false;
-        Long lockedUntil = ipLockouts.get(ip);
-        if (lockedUntil == null) return false;
-        if (System.currentTimeMillis() > lockedUntil) {
-            ipLockouts.remove(ip);
-            return false;
-        }
-        return true;
+    public UsernameLockoutGuard getPasswordLockoutGuard() {
+        return passwordLockoutGuard;
     }
 
-    public long getRemainingLockoutSeconds(String ip) {
-        Long lockedUntil = ipLockouts.get(ip);
-        if (lockedUntil == null) return 0;
-        long diff = lockedUntil - System.currentTimeMillis();
-        return Math.max(0, diff / 1000);
+    public boolean isUsernameLocked(String username) {
+        return passwordLockoutGuard.isLocked(username);
+    }
+
+    public long getRemainingLockoutSeconds(String username) {
+        return passwordLockoutGuard.getRemainingLockoutSeconds(username);
+    }
+
+    public void clearFailedAttempts(String username) {
+        passwordLockoutGuard.clearSuccess(username);
     }
 
     public void putInLimbo(Player player, boolean isRegistered) {
@@ -112,8 +111,8 @@ public class AuthLimboManager {
         }
         sendLimboTitle(player, isRegistered);
 
-        // Timeout 60s timer (auto-kick)
-        int timeoutSec = plugin.getConfig().getInt("settings.cracked.timeout-seconds", 60);
+        // Timeout timer (auto-kick, default 250s)
+        int timeoutSec = Math.max(10, plugin.getConfig().getInt("settings.cracked.timeout-seconds", 250));
         ScheduledTask timeoutTask = SchedulerUtil.runEntityDelayed(plugin, player, () -> {
             if (isUnauthenticated(uuid) && player.isOnline()) {
                 if (plugin.getActivityLogService() != null) {
@@ -135,7 +134,8 @@ public class AuthLimboManager {
                 String kickMsg = plugin.getConfig().getString("messages.timeout-kick",
                     "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
                     "<gray>Authentication timed out (" + timeoutSec + " seconds).</gray><newline>" +
-                    "<white>Please reconnect and log in promptly.</white>");
+                    "<white>Please reconnect and log in promptly.</white>")
+                        .replace("{timeout}", String.valueOf(timeoutSec));
                 player.kick(MM.deserialize(kickMsg));
             }
         }, timeoutSec * 20L);
@@ -165,7 +165,7 @@ public class AuthLimboManager {
         awaitingBridgePlayers.remove(uuid);
         unauthenticatedPlayers.remove(uuid);
         boolean wasInventoryHidden = hideInventoryPlayers.remove(uuid);
-        failedAttempts.remove(uuid);
+        passwordLockoutGuard.clearSuccess(player.getName());
 
         SchedulerUtil.cancel(timeoutTasks.remove(uuid));
         SchedulerUtil.cancel(reminderTasks.remove(uuid));
@@ -191,31 +191,66 @@ public class AuthLimboManager {
         player.showTitle(Title.title(MM.deserialize(title), MM.deserialize(subtitle), times));
     }
 
-    public int recordFailedAttempt(Player player, String ip) {
-        UUID uuid = player.getUniqueId();
-        int attempts = failedAttempts.getOrDefault(uuid, 0) + 1;
-        failedAttempts.put(uuid, attempts);
-
-        int maxAttempts = plugin.getConfig().getInt("settings.cracked.max-failed-attempts", 5);
-        if (attempts >= maxAttempts) {
-            // Lock IP for 5 minutes
-            if (ip != null) {
-                ipLockouts.put(ip, System.currentTimeMillis() + (5 * 60 * 1000L));
-            }
+    public UsernameLockoutGuard.FailureOutcome recordFailedAttempt(Player player, String ip) {
+        int maxAttempts = plugin.getConfig().getInt(
+                "settings.cracked.max-failed-attempts",
+                UsernameLockoutGuard.DEFAULT_MAX_ATTEMPTS
+        );
+        UsernameLockoutGuard.FailureOutcome outcome = passwordLockoutGuard.recordFailure(player.getName(), maxAttempts);
+        if (outcome.triggeredKick()) {
+            String lockText = DurationParser.formatDuration(outcome.lockDurationSeconds());
             SchedulerUtil.runEntity(plugin, player, () -> player.kick(MM.deserialize(
                 "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
-                "<red>Too many incorrect password attempts (" + attempts + "/" + maxAttempts + ").</red><newline>" +
-                "<gray>Your IP address is suspended for 5 minutes.</gray>"
+                "<red>Too many incorrect password attempts (" + outcome.attemptsInCycle() + "/" + outcome.maxAttempts() + ").</red><newline>" +
+                "<gray>Locked for <yellow>" + lockText + "</yellow>. Please try again later.</gray>"
             )));
         }
-        return attempts;
+        return outcome;
+    }
+
+    public static boolean isStaleLimboEffect(PotionEffect effect) {
+        if (effect == null) {
+            return false;
+        }
+        PotionEffectType type = effect.getType();
+        if (!PotionEffectType.BLINDNESS.equals(type) && !PotionEffectType.SLOWNESS.equals(type)) {
+            return false;
+        }
+        return isStaleLimboEffect(type.getKey().getKey(), effect.getDuration());
+    }
+
+    static boolean isStaleLimboEffect(String effectKey, int duration) {
+        if (effectKey == null) {
+            return false;
+        }
+        boolean isLimboType = "blindness".equalsIgnoreCase(effectKey)
+                || "slowness".equalsIgnoreCase(effectKey)
+                || "minecraft:blindness".equalsIgnoreCase(effectKey)
+                || "minecraft:slowness".equalsIgnoreCase(effectKey);
+        return isLimboType && duration == PotionEffect.INFINITE_DURATION;
+    }
+
+    /**
+     * Removes any leftover infinite Limbo Blindness/Slowness effects persisted in playerdata
+     * (e.g. from an unexpected disconnect in Limbo) without touching normal timed survival potions.
+     */
+    public static void clearStaleLimboEffects(Player player) {
+        if (player == null) {
+            return;
+        }
+        if (isStaleLimboEffect(player.getPotionEffect(PotionEffectType.BLINDNESS))) {
+            player.removePotionEffect(PotionEffectType.BLINDNESS);
+        }
+        if (isStaleLimboEffect(player.getPotionEffect(PotionEffectType.SLOWNESS))) {
+            player.removePotionEffect(PotionEffectType.SLOWNESS);
+        }
     }
 
     public void cleanup(UUID uuid) {
         awaitingBridgePlayers.remove(uuid);
         unauthenticatedPlayers.remove(uuid);
         hideInventoryPlayers.remove(uuid);
-        failedAttempts.remove(uuid);
+        passwordLockoutGuard.pruneExpired();
         SchedulerUtil.cancel(timeoutTasks.remove(uuid));
         SchedulerUtil.cancel(reminderTasks.remove(uuid));
     }

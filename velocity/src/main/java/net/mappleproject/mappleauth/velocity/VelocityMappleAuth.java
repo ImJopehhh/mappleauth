@@ -29,6 +29,7 @@ import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
 import net.mappleproject.mappleauth.service.ResetCodeGuard;
+import net.mappleproject.mappleauth.service.UpdateCheckerService;
 import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.PluginExecutors;
 import net.mappleproject.mappleauth.util.StartupBannerFormatter;
@@ -60,6 +61,7 @@ public class VelocityMappleAuth {
     private ProxySessionManager sessionManager;
     private VelocityPlatformAdapter platformAdapter;
     private VelocitySensitiveCommandFilter logFilter;
+    private UpdateCheckerService updateChecker;
 
     @Inject
     public VelocityMappleAuth(ProxyServer proxy, Logger logger, @DataDirectory Path dataDirectory) {
@@ -237,11 +239,25 @@ public class VelocityMappleAuth {
                 !lockdownMode
         );
         this.logFilter = VelocitySensitiveCommandFilter.install();
+
+        String pluginVersion = VelocityMappleAuth.class.getAnnotation(Plugin.class).version();
+        this.updateChecker = new UpdateCheckerService(
+                pluginVersion,
+                "Velocity Proxy",
+                UpdateCheckerService.resolveCheckIntervalMillis(config)
+        );
+        this.sessionManager.setUpdateChecker(this.updateChecker);
+        this.updateChecker.startWithAdapter(platformAdapter);
+        this.updateChecker.markStartupCompleted(res -> StartupBannerFormatter.logUpdateCheckResult(julLogger, res));
     }
 
     @Subscribe
     public void onProxyShutdown(ProxyShutdownEvent event) {
         ChatUI.setBedrockUuidResolver(null);
+        if (updateChecker != null) {
+            updateChecker.shutdown();
+            updateChecker = null;
+        }
         if (logFilter != null) {
             logFilter.deactivate();
             logFilter = null;

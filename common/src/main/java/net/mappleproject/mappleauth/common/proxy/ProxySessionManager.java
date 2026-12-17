@@ -21,9 +21,12 @@ import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
 import net.mappleproject.mappleauth.service.BedrockSyncService.ReclaimResult;
 import net.mappleproject.mappleauth.service.ResetCodeGuard;
+import net.mappleproject.mappleauth.service.UpdateCheckerService;
+import net.mappleproject.mappleauth.service.UsernameLockoutGuard;
 import net.mappleproject.mappleauth.util.AuthWelcomeTemplates;
 import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.DurationParser;
+import net.mappleproject.mappleauth.util.PermissionNodes;
 import net.mappleproject.mappleauth.util.PluginExecutors;
 
 import java.sql.Timestamp;
@@ -47,7 +50,6 @@ public class ProxySessionManager implements AuthSessionGateway {
     private static final int MAX_PENDING = 10_000;
     private static final long PENDING_TTL_MILLIS = 120_000L;
     private static final long LOGIN_LOCK_TTL_MILLIS = 5_000L;
-    private static final long IP_LOCKOUT_MILLIS = 5 * 60_000L;
     private static final String DEFAULT_THROTTLED_MESSAGE =
             "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
             "<yellow>Connection throttled.</yellow><newline>" +
@@ -121,8 +123,8 @@ public class ProxySessionManager implements AuthSessionGateway {
     private final Map<String, PendingPreLogin> pendingPreLogins = new ConcurrentHashMap<>();
     private final Map<String, Long> activeLoginLocks = new ConcurrentHashMap<>();
     private final Map<UUID, ProxyAuthSession> sessions = new ConcurrentHashMap<>();
-    private final Map<String, Long> ipLockouts = new ConcurrentHashMap<>();
     private final Map<UUID, TransferGuardState> transferGuardStates = new ConcurrentHashMap<>();
+    private final UsernameLockoutGuard passwordLockoutGuard = new UsernameLockoutGuard();
 
     private volatile PreLoginRateLimiter rateLimiter;
     private volatile List<String> authServers = List.of("auth", "lobby");
@@ -133,6 +135,7 @@ public class ProxySessionManager implements AuthSessionGateway {
     private volatile boolean lockdownMode;
     private volatile ActivityLogService activityLogService;
     private volatile ResetCodeGuard resetCodeGuard;
+    private volatile UpdateCheckerService updateChecker;
     private final CancellableTask cleanupTask;
 
     public ProxySessionManager(
@@ -162,7 +165,7 @@ public class ProxySessionManager implements AuthSessionGateway {
             long now = System.currentTimeMillis();
             pendingPreLogins.entrySet().removeIf(e -> e.getValue().isExpired(now));
             activeLoginLocks.entrySet().removeIf(e -> (now - e.getValue()) > LOGIN_LOCK_TTL_MILLIS);
-            ipLockouts.entrySet().removeIf(e -> now > e.getValue());
+            passwordLockoutGuard.pruneExpired();
             if (resetCodeGuard != null) {
                 resetCodeGuard.pruneExpired();
             }
@@ -318,49 +321,62 @@ public class ProxySessionManager implements AuthSessionGateway {
     }
 
     @Override
-    public boolean isIpLocked(String ip) {
-        if (ip == null) {
-            return false;
-        }
-        Long until = ipLockouts.get(ip);
-        if (until == null) {
-            return false;
-        }
-        if (System.currentTimeMillis() > until) {
-            ipLockouts.remove(ip);
-            return false;
-        }
-        return true;
+    public boolean isUsernameLocked(String username) {
+        return passwordLockoutGuard.isLocked(username);
     }
 
     @Override
-    public long getRemainingLockoutSeconds(String ip) {
-        Long until = ipLockouts.get(ip);
-        if (until == null) {
-            return 0;
-        }
-        return Math.max(0L, (until - System.currentTimeMillis()) / 1000L);
+    public long getRemainingLockoutSeconds(String username) {
+        return passwordLockoutGuard.getRemainingLockoutSeconds(username);
     }
 
     @Override
-    public int recordFailedAttempt(PlatformPlayer player, String ip) {
+    public UsernameLockoutGuard.FailureOutcome recordFailedAttempt(PlatformPlayer player, String ip) {
         UUID uuid = player.getUniqueId();
-        ProxyAuthSession session = sessions.get(uuid);
-        int attempts = session != null ? session.incrementFailedAttempts() : 1;
-        int maxAttempts = plugin.getConfig().getInt("settings.cracked.max-failed-attempts", 5);
-        if (attempts >= maxAttempts) {
-            if (ip != null) {
-                ipLockouts.put(ip, System.currentTimeMillis() + IP_LOCKOUT_MILLIS);
-            }
+        int maxAttempts = plugin.getConfig().getInt(
+                "settings.cracked.max-failed-attempts",
+                UsernameLockoutGuard.DEFAULT_MAX_ATTEMPTS
+        );
+        UsernameLockoutGuard.FailureOutcome outcome = passwordLockoutGuard.recordFailure(player.getName(), maxAttempts);
+        if (outcome.triggeredKick()) {
+            String lockText = DurationParser.formatDuration(outcome.lockDurationSeconds());
             String reason = "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
-                    "<red>Too many incorrect password attempts (" + attempts + "/" + maxAttempts + ").</red><newline>" +
-                    "<gray>Your IP address is suspended for 5 minutes.</gray>";
+                    "<red>Too many incorrect password attempts (" + outcome.attemptsInCycle() + "/" + outcome.maxAttempts() + ").</red><newline>" +
+                    "<gray>Locked for <yellow>" + lockText + "</yellow>. Please try again later.</gray>";
             if (isBridgeEnabled()) {
                 dispatchHandoffKick(uuid, reason);
             }
             messenger.disconnectPlayer(uuid, reason);
         }
-        return attempts;
+        return outcome;
+    }
+
+    @Override
+    public void clearFailedAttempts(String username) {
+        passwordLockoutGuard.clearSuccess(username);
+    }
+
+    public void setUpdateChecker(UpdateCheckerService updateChecker) {
+        this.updateChecker = updateChecker;
+    }
+
+    private void notifyAdminIfUpdateAvailable(PlatformPlayer player) {
+        UpdateCheckerService checker = this.updateChecker;
+        if (checker == null || player == null || !player.isOnline()) {
+            return;
+        }
+        PluginConfig config = plugin.getConfig();
+        if (!UpdateCheckerService.isEnabled(config) || !UpdateCheckerService.isNotifyAdminsEnabled(config)) {
+            return;
+        }
+        if (!PermissionNodes.hasHierarchicalPermission(player::hasPermission, PermissionNodes.ADMIN_UPDATE_NOTIFY)) {
+            return;
+        }
+        checker.getAvailableUpdate().ifPresent(result -> {
+            if (checker.tryAcquireNotifyCooldown(player.getUniqueId())) {
+                UpdateCheckerService.sendPlatformAdminNotification(player, result, checker.getNodeLabel());
+            }
+        });
     }
 
     @Override
@@ -397,6 +413,7 @@ public class ProxySessionManager implements AuthSessionGateway {
         }
         plugin.debug("Auth", player.getName() + " authenticated via " + (registration ? "REGISTER" : "LOGIN")
                 + " (bridge=" + isBridgeEnabled() + ", autoSend=" + autoSendServer + ")");
+        notifyAdminIfUpdateAvailable(player);
 
         if (autoSendServer != null && !autoSendServer.isBlank()) {
             messenger.connectPlayer(uuid, autoSendServer);
@@ -656,14 +673,25 @@ public class ProxySessionManager implements AuthSessionGateway {
         if (lockdownMode) {
             return CompletableFuture.completedFuture(LoginOutcome.deny(getServiceUnavailableMessage()));
         }
-        if (resetCodeGuard != null) {
-            long resetLockSec = resetCodeGuard.getRemainingLockoutSeconds(uuid, ip);
-            if (resetLockSec > 0L) {
+        boolean isOfficialVerified = !isFloodgatePlayer && !isFloodgateId && (onlineMode || uuid.version() == 4);
+        if (!isOfficialVerified) {
+            long pwLockSec = passwordLockoutGuard.getRemainingLockoutSeconds(username);
+            if (pwLockSec > 0L) {
                 return CompletableFuture.completedFuture(LoginOutcome.deny(
                         "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
-                                + "<red>Too many invalid password reset code attempts.</red><newline>"
-                                + "<gray>Locked for <yellow>" + DurationParser.formatDuration(resetLockSec) + "</yellow>. Please reconnect later.</gray>"
+                                + "<red>Too many incorrect password attempts.</red><newline>"
+                                + "<gray>Locked for <yellow>" + DurationParser.formatDuration(pwLockSec) + "</yellow>. Please reconnect later.</gray>"
                 ));
+            }
+            if (resetCodeGuard != null) {
+                long resetLockSec = resetCodeGuard.getRemainingLockoutSeconds(username);
+                if (resetLockSec > 0L) {
+                    return CompletableFuture.completedFuture(LoginOutcome.deny(
+                            "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
+                                    + "<red>Too many invalid password reset code attempts.</red><newline>"
+                                    + "<gray>Locked for <yellow>" + DurationParser.formatDuration(resetLockSec) + "</yellow>. Please reconnect later.</gray>"
+                    ));
+                }
             }
         }
 
@@ -933,8 +961,11 @@ public class ProxySessionManager implements AuthSessionGateway {
             if (!isBridgeEnabled()) {
                 sendLimboPrompt(player, session.isRegistered());
             }
-        } else if (!isBridgeEnabled()) {
-            sendStandaloneWelcomeSummary(player, session);
+        } else {
+            if (!isBridgeEnabled()) {
+                sendStandaloneWelcomeSummary(player, session);
+            }
+            notifyAdminIfUpdateAvailable(player);
         }
     }
 
@@ -1019,7 +1050,7 @@ public class ProxySessionManager implements AuthSessionGateway {
 
     private void scheduleLimboTimers(PlatformPlayer player, ProxyAuthSession session) {
         UUID uuid = player.getUniqueId();
-        int timeoutSeconds = Math.max(10, plugin.getConfig().getInt("settings.cracked.timeout-seconds", 60));
+        int timeoutSeconds = Math.max(10, plugin.getConfig().getInt("settings.cracked.timeout-seconds", 250));
 
         CancellableTask reminderTask = null;
         if (!isBridgeEnabled()) {
@@ -1039,7 +1070,8 @@ public class ProxySessionManager implements AuthSessionGateway {
         final String timeoutKickMsg = plugin.getConfig().getString("messages.timeout-kick",
                 "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>" +
                 "<gray>Authentication timed out (" + timeoutSeconds + " seconds).</gray><newline>" +
-                "<white>Please reconnect and log in promptly.</white>");
+                "<white>Please reconnect and log in promptly.</white>")
+                .replace("{timeout}", String.valueOf(timeoutSeconds));
 
         CancellableTask timeoutTask = plugin.runAsyncTimer(() -> {
             if (!isUnauthenticated(uuid) || !player.isOnline()) {

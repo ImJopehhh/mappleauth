@@ -6,7 +6,9 @@ import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.title.Title;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository.BedrockLink;
+import net.mappleproject.mappleauth.dialog.PreJoinAuthTicketStore.AuthAction;
 import net.mappleproject.mappleauth.dialog.TosDialogPolicy;
+import net.mappleproject.mappleauth.limbo.AuthLimboManager;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.ActivityEventType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
@@ -51,8 +53,22 @@ public class PlayerJoinListener implements Listener {
         UUID uuid = event.getUniqueId();
         String name = event.getName();
         String ip = event.getAddress() != null ? event.getAddress().getHostAddress() : null;
-        if (plugin.getResetCodeGuard() != null) {
-            long resetLockSec = plugin.getResetCodeGuard().getRemainingLockoutSeconds(uuid, ip);
+        if (plugin.getPreJoinAuthTicketStore() != null) {
+            plugin.getPreJoinAuthTicketStore().invalidate(uuid);
+        }
+        boolean isOfficialV4 = uuid.version() == 4;
+        if (!isOfficialV4 && plugin.getLimboManager() != null) {
+            long pwLockSec = plugin.getLimboManager().getRemainingLockoutSeconds(name);
+            if (pwLockSec > 0L) {
+                event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
+                        miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
+                                + "<red>Too many incorrect password attempts.</red><newline>"
+                                + "<gray>Locked for <yellow>" + DurationParser.formatDuration(pwLockSec) + "</yellow>. Please try again later.</gray>"));
+                return;
+            }
+        }
+        if (!isOfficialV4 && plugin.getResetCodeGuard() != null) {
+            long resetLockSec = plugin.getResetCodeGuard().getRemainingLockoutSeconds(name);
             if (resetLockSec > 0L) {
                 event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
                         miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
@@ -148,6 +164,7 @@ public class PlayerJoinListener implements Listener {
         }
 
         if (plugin.isProxyGuardOnlyMode()) {
+            plugin.notifyAdminIfUpdateAvailable(player);
             return;
         }
 
@@ -261,7 +278,31 @@ public class PlayerJoinListener implements Listener {
             return;
         }
 
-        // 3. JAVA CRACKED Player Handling
+        // 3. JAVA CRACKED Player Handling (check Pre-Join Configuration Dialog ticket first)
+        if (plugin.getPreJoinAuthTicketStore() != null) {
+            Optional<AuthAction> preJoinAuth = plugin.getPreJoinAuthTicketStore().consume(uuid, ip);
+            if (preJoinAuth.isPresent()) {
+                trackPostAuthAltJoin(player, ip);
+                boolean registeredNow = preJoinAuth.get() == AuthAction.REGISTER;
+                SchedulerUtil.runEntity(plugin, player, () -> {
+                    if (plugin.getLimboManager() != null) {
+                        plugin.getLimboManager().releaseFromLimbo(player);
+                    }
+                    AuthLimboManager.clearStaleLimboEffects(player);
+                    if (registeredNow) {
+                        PaperAuthWelcomeUI.showCrackedRegisterWelcome(player);
+                    } else {
+                        PaperAuthWelcomeUI.showCrackedLoginWelcome(player);
+                    }
+                    plugin.notifyAdminIfUpdateAvailable(player);
+                });
+                if (address != null && plugin.getProtocolListener() != null) {
+                    plugin.getProtocolListener().removeSession(address);
+                }
+                return;
+            }
+        }
+
         handleCrackedJoin(player, ip, session);
         if (address != null && plugin.getProtocolListener() != null) {
             plugin.getProtocolListener().removeSession(address);
@@ -299,7 +340,9 @@ public class PlayerJoinListener implements Listener {
         }
 
         SchedulerUtil.runEntity(plugin, player, () -> {
+            AuthLimboManager.clearStaleLimboEffects(player);
             showBedrockWelcome(player);
+            plugin.notifyAdminIfUpdateAvailable(player);
         });
     }
 
@@ -332,7 +375,9 @@ public class PlayerJoinListener implements Listener {
         }
 
         SchedulerUtil.runEntity(plugin, player, () -> {
+            AuthLimboManager.clearStaleLimboEffects(player);
             showOfficialWelcome(player);
+            plugin.notifyAdminIfUpdateAvailable(player);
         });
     }
 
@@ -378,7 +423,9 @@ public class PlayerJoinListener implements Listener {
             SchedulerUtil.runEntity(plugin, player, () -> {
                 if (hasActiveSession) {
                     // Auto-login aktif!
+                    AuthLimboManager.clearStaleLimboEffects(player);
                     showSessionRestoredWelcome(player);
+                    plugin.notifyAdminIfUpdateAvailable(player);
                 } else {
                     // Masukkan ke limbo (freeze + godmode + blind)
                     plugin.getLimboManager().putInLimbo(player, isRegistered, hideInventory);
@@ -473,7 +520,9 @@ public class PlayerJoinListener implements Listener {
                                 "OFFICIAL"
                         );
                     }
+                    AuthLimboManager.clearStaleLimboEffects(player);
                     showLinkedBedrockWelcome(player, link, true);
+                    plugin.notifyAdminIfUpdateAvailable(player);
                 } else if (hasActiveSession) {
                     // Cracked Java account with active session on this IP
                     if (plugin.getActivityLogService() != null) {
@@ -487,8 +536,10 @@ public class PlayerJoinListener implements Listener {
                                 "CRACK Auto-Login"
                         );
                     }
+                    AuthLimboManager.clearStaleLimboEffects(player);
                     showLinkedBedrockWelcome(player, link, false);
                     showSessionRestoredWelcome(player);
+                    plugin.notifyAdminIfUpdateAvailable(player);
                 } else {
                     // Cracked Java account without session: Must enter password of Java account
                     showLinkedBedrockWelcome(player, link, false);
@@ -534,8 +585,15 @@ public class PlayerJoinListener implements Listener {
         if (plugin.getDialogRenderer() != null) {
             plugin.getDialogRenderer().removePending(player.getUniqueId());
         }
+        if (plugin.getPreJoinAuthTicketStore() != null) {
+            plugin.getPreJoinAuthTicketStore().invalidate(player.getUniqueId());
+        }
         if (plugin.getLimboManager() != null) {
-            plugin.getLimboManager().cleanup(player.getUniqueId());
+            if (plugin.getLimboManager().isUnauthenticated(uuid)) {
+                plugin.getLimboManager().releaseFromLimbo(player);
+            } else {
+                plugin.getLimboManager().cleanup(uuid);
+            }
         }
         if (plugin.getBedrockSyncService() != null) {
             plugin.getBedrockSyncService().removeActiveLinkedBedrock(player.getUniqueId(), player.getName());

@@ -52,4 +52,19 @@ class ChatUiFormatTest {
         assertTrue(header.contains("<gold><b>MAPPLEAUTH</b></gold>"));
         assertTrue(header.contains("<white><b>SYNCHRONIZED IDENTITY</b></white>"));
     }
+
+    @Test
+    void escapedAngleBracketsRenderLiterallyInMiniMessageWithoutHtmlEntities() {
+        var mm = net.kyori.adventure.text.minimessage.MiniMessage.miniMessage();
+        String resetCmd = "Player command: <yellow>/resetpassword 8KVEKKJH \\<new> \\<repeat></yellow>";
+        String resetDone = "Your password has been reset! Please log in with <yellow><b>/login \\<newpassword></b></yellow>.";
+
+        String plainCmd = PlainTextComponentSerializer.plainText().serialize(mm.deserialize(resetCmd));
+        String plainDone = PlainTextComponentSerializer.plainText().serialize(mm.deserialize(resetDone));
+
+        assertEquals("Player command: /resetpassword 8KVEKKJH <new> <repeat>", plainCmd);
+        assertEquals("Your password has been reset! Please log in with /login <newpassword>.", plainDone);
+        assertFalse(plainCmd.contains("&lt;"));
+        assertFalse(plainDone.contains("&lt;"));
+    }
 }

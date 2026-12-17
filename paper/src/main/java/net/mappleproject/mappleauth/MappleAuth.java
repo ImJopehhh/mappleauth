@@ -19,6 +19,8 @@ import net.mappleproject.mappleauth.database.DatabaseManager;
 import net.mappleproject.mappleauth.database.MojangCacheRepository;
 import net.mappleproject.mappleauth.database.PasswordResetRepository;
 import net.mappleproject.mappleauth.dialog.AuthDialogRenderer;
+import net.mappleproject.mappleauth.dialog.PreJoinAuthTicketStore;
+import net.mappleproject.mappleauth.dialog.PreJoinDialogAuthListener;
 import net.mappleproject.mappleauth.floodgate.FloodgateService;
 import net.mappleproject.mappleauth.limbo.AuthLimboListener;
 import net.mappleproject.mappleauth.limbo.AuthLimboManager;
@@ -30,6 +32,7 @@ import net.mappleproject.mappleauth.paper.PaperPlatformPlayer;
 import net.mappleproject.mappleauth.paper.bridge.PaperBridgeListener;
 import net.mappleproject.mappleauth.paper.config.PaperEnvironmentDetector;
 import net.mappleproject.mappleauth.paper.config.PaperEnvironmentDetector.EnvironmentDiagnostics;
+import net.mappleproject.mappleauth.paper.metrics.BackendMetricsProvider;
 import net.mappleproject.mappleauth.paper.security.ProxyGuardService;
 import net.mappleproject.mappleauth.protocol.ProtocolAuthHook;
 import net.mappleproject.mappleauth.protocol.ProtocolLibRegistrar;
@@ -38,20 +41,30 @@ import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
 import net.mappleproject.mappleauth.service.ResetCodeGuard;
+import net.mappleproject.mappleauth.service.UpdateCheckerService;
 import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.Log4jSensitiveCommandFilter;
+import net.mappleproject.mappleauth.util.PaperChatUI;
+import net.mappleproject.mappleauth.util.PermissionNodes;
 import net.mappleproject.mappleauth.util.PluginExecutors;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import net.mappleproject.mappleauth.util.StartupBannerFormatter;
 import org.bstats.bukkit.Metrics;
+import org.bstats.charts.AdvancedPie;
 import org.bstats.charts.SimplePie;
+import org.bstats.charts.SingleLineChart;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
+import org.bukkit.event.EventHandler;
+import org.bukkit.event.Listener;
+import org.bukkit.event.server.ServerLoadEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.logging.Level;
 
@@ -83,12 +96,14 @@ public final class MappleAuth extends JavaPlugin {
     private AuthLimboManager limboManager;
     private AuthService authService;
     private AuthDialogRenderer dialogRenderer;
+    private PreJoinAuthTicketStore preJoinAuthTicketStore;
     private ProtocolAuthHook protocolListener;
     private PaperBridgeListener bridgeListener;
     private ProxyGuardService proxyGuardService;
     private PluginExecutors executors;
     private Metrics metrics;
     private Log4jSensitiveCommandFilter logFilter;
+    private UpdateCheckerService updateChecker;
     private volatile boolean proxyBridgeMode = false;
     private volatile boolean proxyGuardOnlyMode = false;
     private volatile boolean bridgeLockdown = false;
@@ -157,6 +172,7 @@ public final class MappleAuth extends JavaPlugin {
 
         if (this.proxyBridgeMode) {
             initializeMetrics();
+            initializeUpdateChecker("Auth-Lobby");
             initializeBridgeMode(platform, proxyGuardEnabled, bungeeForwardingOnly);
             return;
         }
@@ -164,6 +180,7 @@ public final class MappleAuth extends JavaPlugin {
         if (proxyGuardEnabled && diagnostics.isProxyForwardingEnabled()) {
             this.proxyGuardOnlyMode = true;
             initializeMetrics();
+            initializeUpdateChecker("ProxyGuard-Only");
             initializeProxyGuardOnlyMode(platform, bungeeForwardingOnly);
             return;
         }
@@ -180,7 +197,55 @@ public final class MappleAuth extends JavaPlugin {
         }
 
         initializeMetrics();
+        initializeUpdateChecker("Standalone");
         initializeStandaloneMode(platform, proxyGuardEnabled, bungeeForwardingOnly);
+    }
+
+    private void initializeUpdateChecker(String nodeLabel) {
+        if (!UpdateCheckerService.isEnabled(platformAdapter.getConfig())) {
+            return;
+        }
+        String version = getPluginMeta().getVersion();
+        this.updateChecker = new UpdateCheckerService(
+                version,
+                nodeLabel,
+                UpdateCheckerService.resolveCheckIntervalMillis(platformAdapter.getConfig())
+        );
+        getServer().getPluginManager().registerEvents(new Listener() {
+            @EventHandler
+            public void onServerLoad(ServerLoadEvent event) {
+                if (updateChecker != null) {
+                    updateChecker.markStartupCompleted(
+                            res -> StartupBannerFormatter.logUpdateCheckResult(getLogger(), res)
+                    );
+                }
+            }
+        }, this);
+        this.updateChecker.startWithAdapter(platformAdapter);
+    }
+
+    public void notifyAdminIfUpdateAvailable(Player player) {
+        UpdateCheckerService checker = this.updateChecker;
+        if (checker == null || player == null || !player.isOnline()) {
+            return;
+        }
+        if (!UpdateCheckerService.isEnabled(platformAdapter.getConfig())
+                || !UpdateCheckerService.isNotifyAdminsEnabled(platformAdapter.getConfig())) {
+            return;
+        }
+        if (!player.isOp() && !PermissionNodes.hasHierarchicalPermission(
+                player::hasPermission, PermissionNodes.ADMIN_UPDATE_NOTIFY)) {
+            return;
+        }
+        checker.getAvailableUpdate().ifPresent(result -> {
+            if (checker.tryAcquireNotifyCooldown(player.getUniqueId())) {
+                SchedulerUtil.runEntityDelayed(this, player, () -> {
+                    if (player.isOnline()) {
+                        PaperChatUI.sendUpdateNotification(player, result, checker.getNodeLabel());
+                    }
+                }, 20L);
+            }
+        });
     }
 
     private boolean hasAnyProxySection() {
@@ -191,9 +256,28 @@ public final class MappleAuth extends JavaPlugin {
 
     private void initializeMetrics() {
         try {
+            BackendMetricsProvider provider = new BackendMetricsProvider(
+                    () -> proxyBridgeMode,
+                    () -> proxyGuardOnlyMode,
+                    this::isDatabaseLockdown,
+                    () -> databaseManager != null
+                            ? databaseManager.getDatabaseType().name()
+                            : getConfig().getString("database.type", "SQLITE"),
+                    () -> (proxyGuardService != null && proxyGuardService.getPolicy().isEnabled())
+                            ? proxyGuardService.getPolicy().getMode().name().toLowerCase(Locale.ROOT)
+                            : null,
+                    () -> floodgateService != null && floodgateService.isSjbAvailable(),
+                    () -> getConfig().getString("settings.bedrock.sjb-mode", "OFFICIAL"),
+                    () -> authRepository != null ? authRepository.countAccountTypesBlocking() : Map.of(),
+                    System::currentTimeMillis,
+                    BackendMetricsProvider.DEFAULT_CACHE_TTL_MILLIS
+            );
             Metrics bstats = new Metrics(this, BSTATS_PLUGIN_ID);
-            bstats.addCustomChart(new SimplePie("backend_mode", () ->
-                    proxyBridgeMode ? "Auth-Lobby" : (proxyGuardOnlyMode ? "ProxyGuard-Only" : "Standalone")));
+            bstats.addCustomChart(new SimplePie("database_type", provider::getDatabaseType));
+            bstats.addCustomChart(new SimplePie("proxy_guard", provider::getProxyGuardStatus));
+            bstats.addCustomChart(new SimplePie("sjb_mode", provider::getSjbMode));
+            bstats.addCustomChart(new SingleLineChart("registered_players", provider::getRegisteredPlayersCount));
+            bstats.addCustomChart(new AdvancedPie("registered_account_types", provider::getRegisteredAccountTypes));
             this.metrics = bstats;
         } catch (Throwable t) {
             getLogger().log(Level.WARNING, "Failed initializing bStats Metrics", t);
@@ -346,6 +430,7 @@ public final class MappleAuth extends JavaPlugin {
         }
         this.altDetectionService = new AltDetectionService(platformAdapter, altRepository, bedrockSyncService);
         this.dialogRenderer = new AuthDialogRenderer(this);
+        this.preJoinAuthTicketStore = new PreJoinAuthTicketStore();
         this.limboManager = new AuthLimboManager(this);
         this.authService = new AuthService(platformAdapter, authRepository, new PaperAuthSessionGateway(this, limboManager));
         this.authService.setActivityLogService(this.activityLogService);
@@ -357,6 +442,7 @@ public final class MappleAuth extends JavaPlugin {
             this.proxyGuardService.register();
         }
 
+        getServer().getPluginManager().registerEvents(new PreJoinDialogAuthListener(this, preJoinAuthTicketStore), this);
         getServer().getPluginManager().registerEvents(new PlayerJoinListener(this), this);
         getServer().getPluginManager().registerEvents(new AuthLimboListener(this, limboManager), this);
         registerLifecycleCommands();
@@ -405,6 +491,11 @@ public final class MappleAuth extends JavaPlugin {
 
         if (proxyGuardService != null) {
             proxyGuardService.shutdown();
+        }
+
+        if (updateChecker != null) {
+            updateChecker.shutdown();
+            updateChecker = null;
         }
 
         if (bridgeListener != null) {
@@ -573,6 +664,10 @@ public final class MappleAuth extends JavaPlugin {
 
     public AuthDialogRenderer getDialogRenderer() {
         return dialogRenderer;
+    }
+
+    public PreJoinAuthTicketStore getPreJoinAuthTicketStore() {
+        return preJoinAuthTicketStore;
     }
 
     public ProtocolAuthHook getProtocolListener() {

@@ -22,6 +22,7 @@ import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
 import net.mappleproject.mappleauth.service.ResetCodeGuard;
+import net.mappleproject.mappleauth.service.UpdateCheckerService;
 import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.PluginExecutors;
 import net.mappleproject.mappleauth.util.StartupBannerFormatter;
@@ -44,6 +45,7 @@ public class BungeeMappleAuth extends Plugin {
     private ProxySessionManager sessionManager;
     private BungeePlatformAdapter platformAdapter;
     private BungeeSensitiveCommandFilter logFilter;
+    private UpdateCheckerService updateChecker;
 
     @Override
     public void onEnable() {
@@ -218,11 +220,24 @@ public class BungeeMappleAuth extends Plugin {
                 !lockdownMode
         );
         this.logFilter = BungeeSensitiveCommandFilter.install(proxy.getLogger());
+
+        this.updateChecker = new UpdateCheckerService(
+                getDescription().getVersion(),
+                "BungeeCord Proxy",
+                UpdateCheckerService.resolveCheckIntervalMillis(config)
+        );
+        this.sessionManager.setUpdateChecker(this.updateChecker);
+        this.updateChecker.startWithAdapter(platformAdapter);
+        this.updateChecker.markStartupCompleted(res -> StartupBannerFormatter.logUpdateCheckResult(logger, res));
     }
 
     @Override
     public void onDisable() {
         ChatUI.setBedrockUuidResolver(null);
+        if (updateChecker != null) {
+            updateChecker.shutdown();
+            updateChecker = null;
+        }
         if (logFilter != null) {
             logFilter.uninstall(getProxy().getLogger());
             logFilter = null;

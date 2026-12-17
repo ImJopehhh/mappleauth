@@ -113,15 +113,17 @@ public class AuthService {
     public CompletableFuture<Boolean> login(PlatformPlayer player, String password) {
         UUID uuid = player.getUniqueId();
         String ip = player.getIp();
+        String username = player.getName();
 
         if (!gateway.isUnauthenticated(uuid)) {
             ChatUI.sendInfo(player, "You are already authenticated and in the game.");
             return CompletableFuture.completedFuture(true);
         }
 
-        if (gateway.isIpLocked(ip)) {
-            long remaining = gateway.getRemainingLockoutSeconds(ip);
-            ChatUI.sendError(player, "Your IP is suspended due to too many failed attempts. Remaining: " + remaining + " seconds.");
+        long remaining = gateway.getRemainingLockoutSeconds(username);
+        if (remaining > 0L) {
+            ChatUI.sendError(player, "Too many incorrect password attempts. Please wait <yellow>"
+                    + DurationParser.formatDuration(remaining) + "</yellow> before trying again.");
             return CompletableFuture.completedFuture(false);
         }
 
@@ -147,38 +149,40 @@ public class AuthService {
                 }
             }, PluginExecutors.safeBcryptExecutor(plugin)).thenCompose(passwordMatches -> {
                 if (!passwordMatches) {
-                    int attempts = gateway.recordFailedAttempt(player, ip);
-                    int maxAttempts = plugin.getConfig().getInt("settings.cracked.max-failed-attempts", 5);
+                    UsernameLockoutGuard.FailureOutcome outcome = gateway.recordFailedAttempt(player, ip);
                     boolean isSjb = gateway.isSjbSession(uuid);
                     if (activityLogService != null) {
                         activityLogService.log(
                                 isSjb ? ActivityEventType.SJB_PASSWORD_FAIL_ATTEMPT : ActivityEventType.PASSWORD_FAIL_ATTEMPT,
                                 uuid,
-                                player.getName(),
+                                username,
                                 null,
                                 null,
                                 ip,
-                                "Attempt " + attempts + "/" + maxAttempts
+                                "Attempt " + outcome.attemptsInCycle() + "/" + outcome.maxAttempts()
                         );
-                        if (attempts >= maxAttempts) {
+                        if (outcome.triggeredKick()) {
                             activityLogService.markSkipQuitLogout(uuid);
                             activityLogService.log(
                                     isSjb ? ActivityEventType.SJB_LOGIN_LOCKOUT : ActivityEventType.LOGIN_LOCKOUT,
                                     uuid,
-                                    player.getName(),
+                                    username,
                                     null,
                                     null,
                                     ip,
-                                    "IP suspended (" + maxAttempts + " attempts)"
+                                    "Locked for " + DurationParser.formatDuration(outcome.lockDurationSeconds())
+                                            + " (" + outcome.attemptsInCycle() + " attempts)"
                             );
                         }
                     }
-                    if (attempts < maxAttempts) {
-                        ChatUI.sendError(player, "Incorrect password! Attempts: " + attempts + "/" + maxAttempts + ".");
+                    if (!outcome.triggeredKick()) {
+                        ChatUI.sendError(player, "Incorrect password! Attempts: <yellow>"
+                                + outcome.attemptsInCycle() + "/" + outcome.maxAttempts() + "</yellow>.");
                     }
                     return CompletableFuture.completedFuture(false);
                 }
 
+                gateway.clearFailedAttempts(username);
                 int sessionHours = plugin.getConfig().getInt("settings.cracked.session-duration-hours", 3);
                 Timestamp sessionExpiry = new Timestamp(System.currentTimeMillis() + (sessionHours * 3600 * 1000L));
 
@@ -296,7 +300,7 @@ public class AuthService {
             return CompletableFuture.completedFuture(false);
         }
 
-        long lockedSec = resetCodeGuard.getRemainingLockoutSeconds(uuid, ip);
+        long lockedSec = resetCodeGuard.getRemainingLockoutSeconds(username);
         if (lockedSec > 0L) {
             ChatUI.sendError(player, "Too many invalid reset attempts. Please wait <yellow>"
                     + DurationParser.formatDuration(lockedSec) + "</yellow> before trying again.");
@@ -331,7 +335,7 @@ public class AuthService {
 
             return passwordResetRepository.consumeValidCode(uuid, rawCode).thenCompose(validCode -> {
                 if (!validCode) {
-                    ResetCodeGuard.FailureOutcome outcome = resetCodeGuard.recordFailure(uuid, ip);
+                    UsernameLockoutGuard.FailureOutcome outcome = resetCodeGuard.recordFailure(username);
                     if (activityLogService != null) {
                         activityLogService.log(
                                 ActivityEventType.RESET_CODE_FAIL_ATTEMPT,
@@ -376,7 +380,8 @@ public class AuthService {
                 ).thenCompose(hash -> authRepository.updatePassword(uuid, hash)
                         .thenCompose(v -> authRepository.clearSession(uuid))
                 ).thenApply(v -> {
-                    resetCodeGuard.clearSuccess(uuid, ip);
+                    resetCodeGuard.clearSuccess(username);
+                    gateway.clearFailedAttempts(username);
                     if (activityLogService != null) {
                         activityLogService.log(
                                 ActivityEventType.RESET_PASSWORD,
@@ -389,14 +394,14 @@ public class AuthService {
                         );
                     }
                     gateway.onPasswordChanged(player);
-                    ChatUI.sendSuccess(player, "Your password has been reset! Please log in with <yellow><b>/login &lt;newpassword&gt;</b></yellow>.");
+                    ChatUI.sendSuccess(player, "Your password has been reset! Please log in with <yellow><b>/login \\<newpassword></b></yellow>.");
                     return true;
                 });
             });
         });
     }
 
-    private java.util.Optional<String> validateNewPassword(String password, String username) {
+    public java.util.Optional<String> validateNewPassword(String password, String username) {
         boolean blockUsername = plugin.getConfig().getBoolean("settings.cracked.block-username-as-password", true);
         java.util.List<String> blocked = plugin.getConfig().getStringList("settings.cracked.blocked-passwords");
         return PasswordSecurityValidator.validate(password, username, blockUsername, blocked);

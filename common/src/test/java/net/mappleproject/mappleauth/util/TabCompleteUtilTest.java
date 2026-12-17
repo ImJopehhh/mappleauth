@@ -21,4 +21,14 @@ class TabCompleteUtilTest {
         assertEquals(List.of(),
                 TabCompleteUtil.filterAndSort(commands, "zzz"));
     }
+
+    @Test
+    void showsPlaceholderHintsOnlyWhenInputIsBlankOrStartsWithBracket() {
+        assertEquals(List.of("<code>"),
+                TabCompleteUtil.hintSuggestions("", "<code>"));
+        assertEquals(List.of("<code>"),
+                TabCompleteUtil.hintSuggestions("<co", "<code>"));
+        assertEquals(List.of(),
+                TabCompleteUtil.hintSuggestions("8KVE", "<code>"));
+    }
 }

@@ -36,12 +36,16 @@ class PaperPluginDescriptorTest {
                     "paper-plugin.yml must declare mappleauth.admin.password.code");
             assertNotNull(yaml.getConfigurationSection("permissions").getConfigurationSection("mappleauth.admin.log.view"),
                     "paper-plugin.yml must declare mappleauth.admin.log.view");
+            assertNotNull(yaml.getConfigurationSection("permissions").getConfigurationSection("mappleauth.admin.updatenotify"),
+                    "paper-plugin.yml must declare mappleauth.admin.updatenotify");
             var adminWildcard = yaml.getConfigurationSection("permissions").getConfigurationSection("mappleauth.admin.*");
             assertNotNull(adminWildcard, "paper-plugin.yml must declare mappleauth.admin.*");
             var children = adminWildcard.getConfigurationSection("children");
             assertNotNull(children);
             assertEquals(Boolean.TRUE, children.get("mappleauth.admin.reload"),
                     "mappleauth.admin.* must include mappleauth.admin.reload");
+            assertEquals(Boolean.TRUE, children.get("mappleauth.admin.updatenotify"),
+                    "mappleauth.admin.* must include mappleauth.admin.updatenotify");
             assertEquals(Boolean.TRUE, children.get("mappleauth.admin.password.*"),
                     "mappleauth.admin.* must include mappleauth.admin.password.*");
             assertEquals(Boolean.TRUE, children.get("mappleauth.admin.log.*"),

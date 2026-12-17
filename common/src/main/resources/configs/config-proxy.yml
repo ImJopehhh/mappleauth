@@ -57,6 +57,10 @@ proxy:
 
 settings:
   debug: false
+  update-checker:
+    enabled: true
+    notify-admins: true
+    check-interval-hours: 6
   mojang-cache-hours: 24
   title-duration-seconds: 5
 
@@ -83,7 +87,7 @@ settings:
   cracked:
     session-duration-hours: 3
     max-failed-attempts: 5
-    timeout-seconds: 60
+    timeout-seconds: 250
     # Visually hide inventory on Paper Auth/Lobby backends while unauthenticated (requires ProtocolLib on backend)
     # Default false for lobby servers that only hold server selector items
     hide-inventory: false
@@ -142,7 +146,7 @@ messages:
   service-unavailable: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><gray>The authentication service is temporarily unavailable.</gray><newline><white>Please wait a moment and try reconnecting.</white>"
   connection-throttled: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><yellow>Connection throttled.</yellow><newline><gray>Please wait a few moments before reconnecting.</gray>"
   logout-kick: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><green>You have successfully logged out from the server.</green><newline><gray>Your auto-login session has been terminated.<newline><white>Please reconnect to log in again.</white>"
-  timeout-kick: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><gray>Authentication timed out (60 seconds).</gray><newline><white>Please reconnect and log in promptly.</white>"
+  timeout-kick: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><gray>Authentication timed out ({timeout} seconds).</gray><newline><white>Please reconnect and log in promptly.</white>"
 
   title:
     official:

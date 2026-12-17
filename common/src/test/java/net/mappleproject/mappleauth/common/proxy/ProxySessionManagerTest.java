@@ -15,6 +15,7 @@ import net.mappleproject.mappleauth.floodgate.FloodgateService;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.mojang.MojangService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
+import net.mappleproject.mappleauth.service.ResetCodeGuard;
 import net.mappleproject.mappleauth.util.PluginExecutors;
 import org.junit.jupiter.api.Test;
 
@@ -354,5 +355,106 @@ class ProxySessionManagerTest {
         assertEquals(1, kickedMessages.size());
         assertFalse(kickedMessages.get(0).contains("<gradient:"), "Bedrock kick message must avoid gradients");
         assertTrue(kickedMessages.get(0).contains("Joselyz"));
+    }
+
+    @Test
+    void failedPasswordAndResetAttemptsBlockOnlyTargetUsernameNotSameIpPlayers() {
+        List<String> disconnected = new ArrayList<>();
+        UUID myviceUuid = UUID.nameUUIDFromBytes("OfflinePlayer:MYVICE".getBytes(StandardCharsets.UTF_8));
+        UUID otherCrackUuid = UUID.nameUUIDFromBytes("OfflinePlayer:OtherCrack".getBytes(StandardCharsets.UTF_8));
+        UUID joselyzOfficialUuid = UUID.randomUUID();
+
+        PluginConfig config = new PluginConfig() {
+            @Override public void reload() {}
+            @Override public boolean getBoolean(String path, boolean def) { return def; }
+            @Override public int getInt(String path, int def) { return def; }
+            @Override public long getLong(String path, long def) { return def; }
+            @Override public String getString(String path, String def) {
+                return "settings.cracked.timeout-seconds".equals(path) ? "250" : def;
+            }
+            @Override public List<String> getStringList(String path) { return List.of(); }
+        };
+        PlatformAdapter platform = new PlatformAdapter() {
+            @Override public Logger getLogger() { return Logger.getLogger("ProxySessionManagerTest"); }
+            @Override public Path getDataDirectory() { return Path.of("."); }
+            @Override public PluginConfig getConfig() { return config; }
+            @Override public PluginExecutors getExecutors() { return null; }
+            @Override public boolean isProxy() { return true; }
+            @Override public boolean isPluginEnabled(String pluginName) { return false; }
+            @Override public Optional<PlatformPlayer> getPlayer(UUID uuid) { return Optional.empty(); }
+            @Override public Optional<PlatformPlayer> getPlayer(String username) { return Optional.empty(); }
+            @Override public Collection<? extends PlatformPlayer> getOnlinePlayers() { return List.of(); }
+            @Override public void runAsync(Runnable task) { task.run(); }
+            @Override public CancellableTask runAsyncTimer(Runnable task, long delaySeconds, long periodSeconds) { return () -> {}; }
+            @Override public void broadcastWithPermission(String permission, String miniMessage) {}
+        };
+        DatabaseManager db = new DatabaseManager(platform);
+        AuthRepository authRepo = new AuthRepository(platform, db) {
+            @Override
+            public CompletableFuture<Optional<net.mappleproject.mappleauth.model.AuthPlayer>> findByUuid(UUID uuid) {
+                return CompletableFuture.completedFuture(Optional.empty());
+            }
+
+            @Override
+            public CompletableFuture<Void> saveOrUpdate(net.mappleproject.mappleauth.model.AuthPlayer player) {
+                return CompletableFuture.completedFuture(null);
+            }
+        };
+        MojangService mojangService = new MojangService(platform, null) {
+            @Override
+            public CompletableFuture<MojangLookupResult> lookupOfficialProfile(String username) {
+                return CompletableFuture.completedFuture(MojangLookupResult.notFound());
+            }
+        };
+        FloodgateService floodgate = new FloodgateService(platform);
+        ProxyBridgeMessenger messenger = new ProxyBridgeMessenger() {
+            @Override public void sendToCurrentBackend(UUID playerUuid, byte[] signedPayload) {}
+            @Override public void connectPlayer(UUID playerUuid, String serverName) {}
+            @Override public void disconnectPlayer(UUID playerUuid, String miniMessageReason) {
+                disconnected.add(miniMessageReason);
+            }
+        };
+        ProxySessionManager manager = new ProxySessionManager(
+                platform, authRepo, mojangService, floodgate, null, null, null, messenger, false
+        );
+        ResetCodeGuard resetGuard = new ResetCodeGuard();
+        manager.setResetCodeGuard(resetGuard);
+
+        PlatformPlayer myvice = new PlatformPlayer() {
+            @Override public UUID getUniqueId() { return myviceUuid; }
+            @Override public String getIp() { return "127.0.0.1"; }
+            @Override public boolean isOnline() { return true; }
+            @Override public void kickMiniMessage(String miniMessage) {}
+            @Override public String getName() { return "MYVICE"; }
+            @Override public boolean hasPermission(String permission) { return false; }
+            @Override public void sendMiniMessage(String miniMessage) {}
+        };
+
+        // Fail password 5x for MYVICE on 127.0.0.1 -> kicks & locks MYVICE for 15 seconds
+        for (int i = 0; i < 5; i++) {
+            manager.recordFailedAttempt(myvice, "127.0.0.1");
+        }
+        assertEquals(1, disconnected.size());
+        assertTrue(disconnected.get(0).contains("15 seconds"));
+
+        // Reconnect MYVICE even from another IP -> blocked
+        var myviceReconnect = manager.prepareSessionOnLogin(myviceUuid, "myvice", "198.51.100.55", false, false, false).join();
+        assertFalse(myviceReconnect.allowed());
+        assertTrue(myviceReconnect.denyReason().contains("Too many incorrect password attempts"));
+
+        // Same IP 127.0.0.1 different usernames (Official Joselyz & Cracked OtherCrack) -> MUST NOT BE BLOCKED
+        var joselyzSameIp = manager.prepareSessionOnLogin(joselyzOfficialUuid, "Joselyz", "127.0.0.1", true, false, false).join();
+        assertTrue(joselyzSameIp.allowed(), "Official player on same IP must not be blocked");
+
+        var otherCrackSameIp = manager.prepareSessionOnLogin(otherCrackUuid, "OtherCrack", "127.0.0.1", false, false, false).join();
+        assertTrue(otherCrackSameIp.allowed(), "Other player on same IP must not be blocked");
+
+        // Also test ResetCodeGuard lockout on 127.0.0.1 for AnotherUser does not block Joselyz
+        for (int i = 0; i < 5; i++) {
+            resetGuard.recordFailure("AnotherUser");
+        }
+        assertFalse(manager.prepareSessionOnLogin(UUID.nameUUIDFromBytes("OfflinePlayer:AnotherUser".getBytes(StandardCharsets.UTF_8)),
+                "AnotherUser", "127.0.0.1", false, false, false).join().allowed());
+        assertTrue(manager.prepareSessionOnLogin(joselyzOfficialUuid, "Joselyz", "127.0.0.1", true, false, false).join().allowed());
     }
 }

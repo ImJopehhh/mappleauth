@@ -5,6 +5,8 @@ import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.floodgate.FloodgateService;
+import net.mappleproject.mappleauth.service.UpdateCheckerService;
+import net.mappleproject.mappleauth.service.UpdateCheckerService.UpdateCheckResult;
 import org.bukkit.entity.Player;
 
 /**
@@ -64,5 +66,15 @@ public final class PaperChatUI {
 
     public static void sendInfo(Audience sender, String message) {
         sender.sendMessage(MM.deserialize(ChatUI.formatInfo(message, isBedrockAudience(sender))));
+    }
+
+    public static void sendUpdateNotification(Player player, UpdateCheckResult result, String nodeLabel) {
+        if (player == null || !player.isOnline()) {
+            return;
+        }
+        boolean bedrock = isBedrockAudience(player);
+        for (String line : UpdateCheckerService.buildAdminNotificationLines(result, nodeLabel, bedrock)) {
+            player.sendMessage(MM.deserialize(line));
+        }
     }
 }

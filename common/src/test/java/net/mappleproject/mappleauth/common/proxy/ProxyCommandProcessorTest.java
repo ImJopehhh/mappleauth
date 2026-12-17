@@ -83,6 +83,37 @@ class ProxyCommandProcessorTest {
                 List.of("10m", "15m", "1h")));
         assertEquals(List.of("register", "resetpassword"),
                 processor.suggestMemberCommand("mauth", new String[]{"re"}));
+
+        // Placeholder hints on /resetpassword, /login, /register, /changepassword, and admin commands
+        assertEquals(List.of("<code>"),
+                processor.suggestMemberCommand("resetpassword", new String[]{""}));
+        assertEquals(List.of(),
+                processor.suggestMemberCommand("resetpassword", new String[]{"8KVE"}));
+        assertEquals(List.of("<newPassword>"),
+                processor.suggestMemberCommand("resetpassword", new String[]{"8KVE", ""}));
+        assertEquals(List.of("<repeatPassword>"),
+                processor.suggestMemberCommand("resetpassword", new String[]{"8KVE", "myPass123", ""}));
+        assertEquals(List.of("<password>"),
+                processor.suggestMemberCommand("login", new String[]{""}));
+        assertEquals(List.of("<confirmPassword>"),
+                processor.suggestMemberCommand("register", new String[]{"pass123", ""}));
+        assertEquals(List.of("<newPassword>"),
+                processor.suggestMemberCommand("mauth", new String[]{"resetpassword", "8KVE", ""}));
+
+        // /sync is explicitly excluded from placeholder hints
+        assertEquals(List.of("unlink"),
+                processor.suggestMemberCommand("sync", new String[]{""}));
+        assertEquals(List.of(),
+                processor.suggestMemberCommand("mauth", new String[]{"sync", "12"}));
+
+        assertEquals(List.of("<ipAddress>"),
+                processor.suggestAdminCommand(admin, new String[]{"checkip", ""}));
+        assertEquals(List.of("<bedrockXuid>"),
+                processor.suggestAdminCommand(admin, new String[]{"forcelink", "Steve", ""}));
+        assertEquals(List.of("[gamertag]"),
+                processor.suggestAdminCommand(admin, new String[]{"forcelink", "Steve", "123456", ""}));
+        assertEquals(List.of("<newPassword>"),
+                processor.suggestAdminCommand(admin, new String[]{"password", "set", "Steve", ""}));
     }
 
     private ProxyCommandProcessor createProcessor(AtomicBoolean reloaded) {

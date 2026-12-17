@@ -42,6 +42,7 @@ public final class PermissionNodes {
     public static final String ADMIN_FORCELINK = "mappleauth.admin.forcelink";
     public static final String ADMIN_UNLINK = "mappleauth.admin.unlink";
     public static final String ADMIN_RELOAD = "mappleauth.admin.reload";
+    public static final String ADMIN_UPDATE_NOTIFY = "mappleauth.admin.updatenotify";
 
     private static final List<String> ALL_ADMIN_COMMAND_NODES = List.of(
             ADMIN_PASSWORD_SET,

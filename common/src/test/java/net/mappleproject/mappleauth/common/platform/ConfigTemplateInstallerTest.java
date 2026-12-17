@@ -81,6 +81,8 @@ class ConfigTemplateInstallerTest {
         String config = Files.readString(tempDir.resolve("config.yml"), StandardCharsets.UTF_8);
         assertTrue(config.contains("tab-heads-mode: OFFICIAL_ONLY"), "Standalone config must default tab-heads-mode to OFFICIAL_ONLY");
         assertTrue(config.contains("max-rows: 150000"), "Standalone config must include activity-log max-rows: 150000 under database");
+        YamlPluginConfig parsed = new YamlPluginConfig(tempDir.resolve("config.yml"));
+        assertEquals(250, parsed.getInt("settings.cracked.timeout-seconds", 0));
     }
 
     @Test

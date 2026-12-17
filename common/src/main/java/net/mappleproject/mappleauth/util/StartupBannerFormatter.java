@@ -1,5 +1,8 @@
 package net.mappleproject.mappleauth.util;
 
+import net.mappleproject.mappleauth.service.UpdateCheckerService.UpdateCheckResult;
+import net.mappleproject.mappleauth.service.UpdateCheckerService.UpdateStatus;
+
 import java.util.List;
 import java.util.logging.Logger;
 
@@ -63,5 +66,38 @@ public final class StartupBannerFormatter {
         logger.warning(GRAY + "  Players connecting via Velocity will fail verification until" + RESET);
         logger.warning(GRAY + "  you paste forwarding.secret into config/paper-global.yml." + RESET);
         logger.warning(RED + BOLD + "============================================================" + RESET);
+    }
+
+    public static void logUpdateCheckStarted(Logger logger, String currentVersion) {
+        if (logger == null) {
+            return;
+        }
+        logger.info(CYAN + "[UpdateChecker] " + RESET
+                + "Checking for MappleAuth updates (current: " + GOLD + "v" + currentVersion + RESET + ")...");
+    }
+
+    public static void logUpdateCheckResult(Logger logger, UpdateCheckResult result) {
+        if (logger == null || result == null) {
+            return;
+        }
+        if (result.status() == UpdateStatus.UPDATE_AVAILABLE) {
+            logger.warning(YELLOW + BOLD + "============================================================" + RESET);
+            logger.warning("  " + GOLD + BOLD + "MAPPLE" + CORAL + BOLD + "AUTH" + RESET
+                    + "  " + YELLOW + BOLD + "NEW UPDATE AVAILABLE!" + RESET);
+            logger.warning("  " + GRAY + "Installed : " + RESET + YELLOW + "v" + result.currentVersion() + RESET);
+            logger.warning("  " + GRAY + "Latest    : " + RESET + GREEN + BOLD + "v" + result.latestVersion() + RESET);
+            logger.warning("  " + GRAY + "Download  : " + RESET + CYAN + result.releaseUrl() + RESET);
+            logger.warning(YELLOW + BOLD + "============================================================" + RESET);
+            return;
+        }
+        if (result.status() == UpdateStatus.UP_TO_DATE) {
+            logger.info(GREEN + "[UpdateChecker] " + RESET
+                    + "You are running the latest version (" + GREEN + "v" + result.currentVersion() + RESET + ").");
+            return;
+        }
+        String reason = (result.errorMessage() == null || result.errorMessage().isBlank())
+                ? "Unknown error"
+                : result.errorMessage();
+        logger.warning(YELLOW + "[UpdateChecker] Could not check for updates: " + reason + RESET);
     }
 }

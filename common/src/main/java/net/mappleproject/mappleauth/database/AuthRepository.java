@@ -6,6 +6,8 @@ import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.util.PluginExecutors;
 
 import java.sql.*;
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -240,6 +242,35 @@ public class AuthRepository {
                 plugin.getLogger().log(Level.SEVERE, "Error updating tos_accepted for: " + uuid, e);
             }
         }, dbExec());
+    }
+
+    /**
+     * Counts stored accounts grouped by {@link AccountType} for metrics aggregation.
+     * Returns an empty map if the database is locked down or unreachable.
+     */
+    public Map<AccountType, Integer> countAccountTypesBlocking() {
+        Map<AccountType, Integer> counts = new EnumMap<>(AccountType.class);
+        if (databaseManager == null || databaseManager.isLockdownMode()) {
+            return counts;
+        }
+        String query = "SELECT account_type, COUNT(*) AS total FROM mappleauth_users GROUP BY account_type;";
+        try (Connection conn = databaseManager.getConnection();
+             PreparedStatement stmt = conn.prepareStatement(query);
+             ResultSet rs = stmt.executeQuery()) {
+            while (rs.next()) {
+                String rawType = rs.getString("account_type");
+                long total = rs.getLong("total");
+                if (rawType == null || total <= 0L) {
+                    continue;
+                }
+                AccountType type = AccountType.fromString(rawType);
+                int clamped = (int) Math.min(Integer.MAX_VALUE, total);
+                counts.merge(type, clamped, (a, b) -> (int) Math.min(Integer.MAX_VALUE, (long) a + b));
+            }
+        } catch (SQLException e) {
+            plugin.getLogger().log(Level.WARNING, "Failed counting registered accounts for metrics", e);
+        }
+        return counts;
     }
 
     private AuthPlayer mapResultSet(ResultSet rs) throws SQLException {
