@@ -48,10 +48,13 @@ public class BungeePlatformPlayer implements PlatformPlayer {
 
     @Override
     public boolean hasPermission(String permission) {
-        if (player.hasPermission(permission)) {
+        if (permission == null || permission.isBlank()) {
+            return false;
+        }
+        if (net.mappleproject.mappleauth.util.PermissionNodes.hasHierarchicalPermission(player::hasPermission, permission)) {
             return true;
         }
-        if (permission != null && permission.startsWith("mappleauth.player.")) {
+        if (permission.startsWith("mappleauth.player.")) {
             PermissionCheckEvent event = new PermissionCheckEvent(player, permission, true);
             ProxyServer.getInstance().getPluginManager().callEvent(event);
             return event.hasPermission();

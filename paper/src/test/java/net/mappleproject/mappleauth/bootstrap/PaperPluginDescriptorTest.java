@@ -28,12 +28,24 @@ class PaperPluginDescriptorTest {
             assertTrue(yaml.getBoolean("dependencies.server.floodgate.join-classpath"));
             assertNull(yaml.get("dependencies.server.Geyser-Spigot"), "Geyser must not be in plugin dependencies");
             assertNull(yaml.get("commands"), "paper-plugin.yml must not declare legacy commands block");
-            assertTrue(yaml.getBoolean("permissions.mappleauth\\.admin\\.*.children.mappleauth\\.admin\\.log", false)
-                    || Boolean.TRUE.equals(yaml.getConfigurationSection("permissions.mappleauth.admin.*.children") != null
-                    ? yaml.getConfigurationSection("permissions.mappleauth.admin.*.children").get("mappleauth.admin.log") : null),
-                    "paper-plugin.yml must expose mappleauth.admin.log under mappleauth.admin.*");
-            assertNotNull(yaml.getConfigurationSection("permissions").getConfigurationSection("mappleauth.admin.log"),
-                    "paper-plugin.yml must declare mappleauth.admin.log permission");
+            assertNotNull(yaml.getConfigurationSection("permissions").getConfigurationSection("mappleauth.player.resetpassword"),
+                    "paper-plugin.yml must declare mappleauth.player.resetpassword");
+            assertNotNull(yaml.getConfigurationSection("permissions").getConfigurationSection("mappleauth.admin.password.set"),
+                    "paper-plugin.yml must declare mappleauth.admin.password.set");
+            assertNotNull(yaml.getConfigurationSection("permissions").getConfigurationSection("mappleauth.admin.password.code"),
+                    "paper-plugin.yml must declare mappleauth.admin.password.code");
+            assertNotNull(yaml.getConfigurationSection("permissions").getConfigurationSection("mappleauth.admin.log.view"),
+                    "paper-plugin.yml must declare mappleauth.admin.log.view");
+            var adminWildcard = yaml.getConfigurationSection("permissions").getConfigurationSection("mappleauth.admin.*");
+            assertNotNull(adminWildcard, "paper-plugin.yml must declare mappleauth.admin.*");
+            var children = adminWildcard.getConfigurationSection("children");
+            assertNotNull(children);
+            assertEquals(Boolean.TRUE, children.get("mappleauth.admin.reload"),
+                    "mappleauth.admin.* must include mappleauth.admin.reload");
+            assertEquals(Boolean.TRUE, children.get("mappleauth.admin.password.*"),
+                    "mappleauth.admin.* must include mappleauth.admin.password.*");
+            assertEquals(Boolean.TRUE, children.get("mappleauth.admin.log.*"),
+                    "mappleauth.admin.* must include mappleauth.admin.log.*");
         } catch (Exception e) {
             fail("Failed reading paper-plugin.yml", e);
         }

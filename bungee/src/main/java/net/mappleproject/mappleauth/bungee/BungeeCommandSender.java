@@ -18,7 +18,7 @@ public class BungeeCommandSender implements PlatformCommandSender {
 
     @Override
     public boolean hasPermission(String permission) {
-        return sender.hasPermission(permission);
+        return net.mappleproject.mappleauth.util.PermissionNodes.hasHierarchicalPermission(sender::hasPermission, permission);
     }
 
     @Override

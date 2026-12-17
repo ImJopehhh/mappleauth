@@ -14,14 +14,17 @@ import net.mappleproject.mappleauth.database.AuthRepository;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository;
 import net.mappleproject.mappleauth.database.DatabaseManager;
 import net.mappleproject.mappleauth.database.MojangCacheRepository;
+import net.mappleproject.mappleauth.database.PasswordResetRepository;
 import net.mappleproject.mappleauth.floodgate.FloodgateService;
 import net.mappleproject.mappleauth.mojang.MojangService;
 import net.mappleproject.mappleauth.service.ActivityLogService;
 import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
+import net.mappleproject.mappleauth.service.ResetCodeGuard;
 import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.PluginExecutors;
+import net.mappleproject.mappleauth.util.StartupBannerFormatter;
 import net.md_5.bungee.api.ProxyServer;
 import net.md_5.bungee.api.config.ServerInfo;
 import net.md_5.bungee.api.connection.ProxiedPlayer;
@@ -67,9 +70,9 @@ public class BungeeMappleAuth extends Plugin {
 
         PluginConfig config = new YamlPluginConfig(dataDir.resolve("config.yml"));
         if (generatedSecret) {
-            String secret = config.getString("proxy.bridge.shared-secret", "");
+            String secret = config.getString("proxy.auth-lobby.shared-secret", config.getString("proxy.bridge.shared-secret", ""));
             logger.info("========================================================");
-            logger.info("  Generated a new proxy.bridge.shared-secret in config.yml");
+            logger.info("  Generated a new proxy.auth-lobby.shared-secret in config.yml");
             logger.info("  Copy this exact secret to your Auth/Lobby Paper config.yml:");
             logger.info("  " + secret);
             logger.info("========================================================");
@@ -101,6 +104,7 @@ public class BungeeMappleAuth extends Plugin {
         BedrockSyncRepository bedrockSyncRepository = new BedrockSyncRepository(platformAdapter, databaseManager);
         AltRepository altRepository = new AltRepository(platformAdapter, databaseManager);
         ActivityLogRepository activityLogRepository = new ActivityLogRepository(platformAdapter, databaseManager);
+        PasswordResetRepository passwordResetRepository = new PasswordResetRepository(platformAdapter, databaseManager);
 
         MojangService mojangService = new MojangService(platformAdapter, mojangCacheRepository);
         FloodgateService floodgateService = new FloodgateService(platformAdapter);
@@ -116,6 +120,7 @@ public class BungeeMappleAuth extends Plugin {
         if (this.bedrockSyncService != null) {
             this.bedrockSyncService.setActivityLogService(this.activityLogService);
         }
+        ResetCodeGuard resetCodeGuard = new ResetCodeGuard();
 
         BridgeCodec bridgeCodec = BridgeCodec.fromConfig(config);
         ProxyServer proxy = getProxy();
@@ -163,7 +168,9 @@ public class BungeeMappleAuth extends Plugin {
         );
         AuthService authService = new AuthService(platformAdapter, authRepository, sessionManager);
         this.sessionManager.setActivityLogService(this.activityLogService);
+        this.sessionManager.setResetCodeGuard(resetCodeGuard);
         authService.setActivityLogService(this.activityLogService);
+        authService.setPasswordResetSupport(passwordResetRepository, resetCodeGuard);
 
         ProxyCommandProcessor commandProcessor = new ProxyCommandProcessor(
                 platformAdapter,
@@ -191,13 +198,25 @@ public class BungeeMappleAuth extends Plugin {
                 }
         );
         commandProcessor.setActivityLogService(this.activityLogService);
+        commandProcessor.setPasswordResetRepository(passwordResetRepository);
 
         proxy.registerChannel(BridgeConstants.CHANNEL);
         proxy.getPluginManager().registerListener(this, new BungeePreLoginListener(this, platformAdapter, sessionManager, floodgateService));
         proxy.getPluginManager().registerListener(this, new BungeeServerGuard(platformAdapter, proxy, sessionManager));
         BungeeCommands.registerAll(this, platformAdapter, commandProcessor);
 
-        logger.info("MappleAuth Proxy v1.2.0 initialized (BungeeCord, Floodgate=" + floodgateService.isFloodgateInstalled() + ", Bridge=" + sessionManager.isBridgeEnabled() + ")");
+        StartupBannerFormatter.logStartupBanner(
+                logger,
+                getDescription().getVersion(),
+                "BungeeCord Proxy",
+                "BUNGEECORD PROXY",
+                java.util.List.of(
+                        "Storage: " + databaseManager.getDatabaseType().name(),
+                        "Floodgate / SJB: " + (floodgateService.isFloodgateInstalled() ? "ENABLED" : "Java-only"),
+                        "Auth-Lobby Sync: " + (sessionManager.isBridgeEnabled() ? "ENABLED" : "DISABLED")
+                ),
+                !lockdownMode
+        );
         this.logFilter = BungeeSensitiveCommandFilter.install(proxy.getLogger());
     }
 

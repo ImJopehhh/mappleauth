@@ -19,7 +19,8 @@ public final class SensitiveCommandLogFilter {
     private static final Set<String> DIRECT_SENSITIVE_COMMANDS = Set.of(
             "login", "l",
             "register", "reg",
-            "changepassword", "changepw"
+            "changepassword", "changepw",
+            "resetpassword", "resetpw"
     );
 
     private static final Set<String> MEMBER_ROOT_COMMANDS = Set.of(
@@ -58,7 +59,8 @@ public final class SensitiveCommandLogFilter {
             if (MEMBER_ROOT_COMMANDS.contains(root) && DIRECT_SENSITIVE_COMMANDS.contains(sub)) {
                 return true;
             }
-            if (ADMIN_ROOT_COMMANDS.contains(root) && "setpassword".equals(sub)) {
+            if (ADMIN_ROOT_COMMANDS.contains(root) && ("setpassword".equals(sub)
+                    || ("password".equals(sub) && tokens.length >= 3 && "set".equals(tokens[2])))) {
                 return true;
             }
         }

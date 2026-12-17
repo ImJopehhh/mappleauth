@@ -23,6 +23,7 @@ public final class VelocityCommands {
         registerMember(cm, plugin, platform, processor, "register", "reg");
         registerMember(cm, plugin, platform, processor, "logout");
         registerMember(cm, plugin, platform, processor, "changepassword", "changepw");
+        registerMember(cm, plugin, platform, processor, "resetpassword", "resetpw");
         registerMember(cm, plugin, platform, processor, "sync");
         registerMember(cm, plugin, platform, processor, "mappleauth", "mauth");
 

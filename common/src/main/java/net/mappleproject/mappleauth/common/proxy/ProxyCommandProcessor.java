@@ -6,6 +6,7 @@ import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
 import net.mappleproject.mappleauth.database.AltRepository;
 import net.mappleproject.mappleauth.database.AuthRepository;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository.BedrockLink;
+import net.mappleproject.mappleauth.database.PasswordResetRepository;
 import net.mappleproject.mappleauth.floodgate.FloodgateService;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.ActivityEventType;
@@ -15,7 +16,10 @@ import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
 import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.DurationParser;
+import net.mappleproject.mappleauth.util.PermissionNodes;
 import net.mappleproject.mappleauth.util.PluginExecutors;
+import net.mappleproject.mappleauth.util.TabCompleteUtil;
 import org.mindrot.jbcrypt.BCrypt;
 
 import java.util.ArrayList;
@@ -41,9 +45,14 @@ public class ProxyCommandProcessor {
     private final ProxySessionManager sessionManager;
     private final Runnable onReloadCallback;
     private volatile ActivityLogService activityLogService;
+    private volatile PasswordResetRepository passwordResetRepository;
 
     public void setActivityLogService(ActivityLogService activityLogService) {
         this.activityLogService = activityLogService;
+    }
+
+    public void setPasswordResetRepository(PasswordResetRepository passwordResetRepository) {
+        this.passwordResetRepository = passwordResetRepository;
     }
 
     public ProxyCommandProcessor(
@@ -69,9 +78,26 @@ public class ProxyCommandProcessor {
     }
 
     private static final java.util.Set<String> ADMIN_SUBCOMMANDS = java.util.Set.of(
-            "reload", "info", "log", "logs", "setpassword", "unregister", "lock", "unlock",
+            "reload", "info", "log", "logs", "password", "unregister", "lock", "unlock",
             "forcelink", "unlink", "alts", "checkip", "exemptalt"
     );
+
+    public boolean canUseMemberCommand(PlatformCommandSender sender, String rawCmdName) {
+        if (!(sender instanceof PlatformPlayer player)) {
+            return true;
+        }
+        String cmd = rawCmdName != null ? rawCmdName.toLowerCase(Locale.ROOT) : "";
+        return switch (cmd) {
+            case "login", "l" -> hasPlayerPerm(player, PermissionNodes.PLAYER_LOGIN);
+            case "register", "reg" -> hasPlayerPerm(player, PermissionNodes.PLAYER_REGISTER);
+            case "logout" -> hasPlayerPerm(player, PermissionNodes.PLAYER_LOGOUT);
+            case "changepassword", "changepw" -> hasPlayerPerm(player, PermissionNodes.PLAYER_CHANGEPASSWORD);
+            case "resetpassword", "resetpw" -> hasPlayerPerm(player, PermissionNodes.PLAYER_RESETPASSWORD);
+            case "sync" -> hasPlayerPerm(player, PermissionNodes.PLAYER_SYNC_LINK)
+                    || hasPlayerPerm(player, PermissionNodes.PLAYER_SYNC_UNLINK);
+            default -> true;
+        };
+    }
 
     public void executeMemberCommand(PlatformCommandSender sender, String rawCmdName, String[] args) {
         String cmdName = rawCmdName.toLowerCase(Locale.ROOT);
@@ -109,7 +135,7 @@ public class ProxyCommandProcessor {
             return;
         }
         if (cmdName.equals("login") || cmdName.equals("l")) {
-            if (!hasPlayerPerm(player, "mappleauth.player.login")) {
+            if (!hasPlayerPerm(player, PermissionNodes.PLAYER_LOGIN)) {
                 ChatUI.sendError(player, "You do not have permission to use this command!");
                 return;
             }
@@ -122,7 +148,7 @@ public class ProxyCommandProcessor {
         }
 
         if (cmdName.equals("register") || cmdName.equals("reg")) {
-            if (!hasPlayerPerm(player, "mappleauth.player.register")) {
+            if (!hasPlayerPerm(player, PermissionNodes.PLAYER_REGISTER)) {
                 ChatUI.sendError(player, "You do not have permission to use this command!");
                 return;
             }
@@ -135,7 +161,7 @@ public class ProxyCommandProcessor {
         }
 
         if (cmdName.equals("logout")) {
-            if (!hasPlayerPerm(player, "mappleauth.player.logout")) {
+            if (!hasPlayerPerm(player, PermissionNodes.PLAYER_LOGOUT)) {
                 ChatUI.sendError(player, "You do not have permission to use this command!");
                 return;
             }
@@ -144,7 +170,7 @@ public class ProxyCommandProcessor {
         }
 
         if (cmdName.equals("changepassword") || cmdName.equals("changepw")) {
-            if (!hasPlayerPerm(player, "mappleauth.player.changepassword")) {
+            if (!hasPlayerPerm(player, PermissionNodes.PLAYER_CHANGEPASSWORD)) {
                 ChatUI.sendError(player, "You do not have permission to use this command!");
                 return;
             }
@@ -156,8 +182,22 @@ public class ProxyCommandProcessor {
             return;
         }
 
+        if (cmdName.equals("resetpassword") || cmdName.equals("resetpw")) {
+            if (!hasPlayerPerm(player, PermissionNodes.PLAYER_RESETPASSWORD)) {
+                ChatUI.sendError(player, "You do not have permission to use this command!");
+                return;
+            }
+            if (args.length < 3) {
+                ChatUI.sendError(player, "Usage: /resetpassword <code> <newpassword> <repeatpassword>");
+                return;
+            }
+            authService.resetPasswordWithCode(player, args[0], args[1], args[2]);
+            return;
+        }
+
         if (cmdName.equals("sync")) {
-            if (!hasPlayerPerm(player, "mappleauth.player.sync")) {
+            boolean wantsUnlink = args.length > 0 && args[0].equalsIgnoreCase("unlink");
+            if (!hasPlayerPerm(player, wantsUnlink ? PermissionNodes.PLAYER_SYNC_UNLINK : PermissionNodes.PLAYER_SYNC_LINK)) {
                 ChatUI.sendError(player, "You do not have permission to use this command!");
                 return;
             }
@@ -173,7 +213,7 @@ public class ProxyCommandProcessor {
         String sub = args[0].toLowerCase(Locale.ROOT);
         switch (sub) {
             case "login" -> {
-                if (!hasPlayerPerm(player, "mappleauth.player.login")) {
+                if (!hasPlayerPerm(player, PermissionNodes.PLAYER_LOGIN)) {
                     ChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
@@ -184,7 +224,7 @@ public class ProxyCommandProcessor {
                 authService.login(player, args[1]);
             }
             case "register" -> {
-                if (!hasPlayerPerm(player, "mappleauth.player.register")) {
+                if (!hasPlayerPerm(player, PermissionNodes.PLAYER_REGISTER)) {
                     ChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
@@ -195,14 +235,14 @@ public class ProxyCommandProcessor {
                 authService.register(player, args[1], args[2]);
             }
             case "logout" -> {
-                if (!hasPlayerPerm(player, "mappleauth.player.logout")) {
+                if (!hasPlayerPerm(player, PermissionNodes.PLAYER_LOGOUT)) {
                     ChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
                 authService.logout(player);
             }
             case "changepassword", "changepw" -> {
-                if (!hasPlayerPerm(player, "mappleauth.player.changepassword")) {
+                if (!hasPlayerPerm(player, PermissionNodes.PLAYER_CHANGEPASSWORD)) {
                     ChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
@@ -212,19 +252,31 @@ public class ProxyCommandProcessor {
                 }
                 authService.changePassword(player, args[1], args[2]);
             }
+            case "resetpassword", "resetpw" -> {
+                if (!hasPlayerPerm(player, PermissionNodes.PLAYER_RESETPASSWORD)) {
+                    ChatUI.sendError(player, "You do not have permission to use this command!");
+                    return;
+                }
+                if (args.length < 4) {
+                    ChatUI.sendError(player, "Usage: /mauth resetpassword <code> <newpassword> <repeatpassword>");
+                    return;
+                }
+                authService.resetPasswordWithCode(player, args[1], args[2], args[3]);
+            }
             case "profile" -> {
-                if (!hasPlayerPerm(player, "mappleauth.player.profile")) {
+                if (!hasPlayerPerm(player, PermissionNodes.PLAYER_PROFILE)) {
                     ChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
                 handleProfile(player);
             }
             case "sync" -> {
-                if (!hasPlayerPerm(player, "mappleauth.player.sync")) {
+                String[] syncArgs = args.length > 1 ? Arrays.copyOfRange(args, 1, args.length) : new String[0];
+                boolean wantsUnlink = syncArgs.length > 0 && syncArgs[0].equalsIgnoreCase("unlink");
+                if (!hasPlayerPerm(player, wantsUnlink ? PermissionNodes.PLAYER_SYNC_UNLINK : PermissionNodes.PLAYER_SYNC_LINK)) {
                     ChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
-                String[] syncArgs = args.length > 1 ? Arrays.copyOfRange(args, 1, args.length) : new String[0];
                 handleSync(player, syncArgs);
             }
             default -> sendMemberHelp(player);
@@ -232,16 +284,17 @@ public class ProxyCommandProcessor {
     }
 
     public List<String> suggestMemberCommand(String rawCmdName, String[] args) {
-        List<String> completions = new ArrayList<>();
+        List<String> candidates = new ArrayList<>();
         String cmdName = rawCmdName.toLowerCase(Locale.ROOT);
+        String current = TabCompleteUtil.lastArg(args);
         if (cmdName.equals("mappleauth") || cmdName.equals("mauth")) {
             if (args.length <= 1) {
-                completions.addAll(List.of("login", "register", "logout", "changepassword", "profile", "sync"));
+                candidates.addAll(List.of("login", "register", "logout", "changepassword", "resetpassword", "profile", "sync"));
             }
         } else if (cmdName.equals("sync") && args.length <= 1) {
-            completions.add("unlink");
+            candidates.add("unlink");
         }
-        return completions;
+        return TabCompleteUtil.filterAndSort(candidates, current);
     }
 
     public void executeAdminCommand(PlatformCommandSender sender, String[] args) {
@@ -262,7 +315,7 @@ public class ProxyCommandProcessor {
 
         switch (sub) {
             case "reload" -> {
-                if (!hasAdminPerm(sender, "mappleauth.admin.reload")) {
+                if (!hasAdminPerm(sender, PermissionNodes.ADMIN_RELOAD)) {
                     ChatUI.sendError(sender, "You do not have permission to reload configuration!");
                     return;
                 }
@@ -284,14 +337,14 @@ public class ProxyCommandProcessor {
                 ChatUI.sendSuccess(sender, "MappleAuth proxy configuration & caches successfully reloaded!");
             }
             case "log", "logs" -> {
-                if (!hasAdminPerm(sender, "mappleauth.admin.log") && !hasAdminPerm(sender, "mappleauth.admin.logs")) {
+                if (!hasAdminPerm(sender, PermissionNodes.ADMIN_LOG_VIEW)) {
                     ChatUI.sendError(sender, "You do not have permission to view MappleAuth activity logs!");
                     return;
                 }
                 handleAdminLogs(sender, Arrays.copyOfRange(args, 1, args.length));
             }
             case "info", "profile" -> {
-                if (!hasAdminPerm(sender, "mappleauth.admin.info") && !hasAdminPerm(sender, "mappleauth.admin.profile")) {
+                if (!hasAdminPerm(sender, PermissionNodes.ADMIN_INFO)) {
                     ChatUI.sendError(sender, "You do not have permission to view account profile information!");
                     return;
                 }
@@ -301,19 +354,16 @@ public class ProxyCommandProcessor {
                 }
                 handleAdminInfo(sender, args[1]);
             }
-            case "setpassword" -> {
-                if (!hasAdminPerm(sender, "mappleauth.admin.setpassword")) {
-                    ChatUI.sendError(sender, "You do not have permission to change account passwords!");
+            case "password" -> {
+                if (!hasAdminPerm(sender, PermissionNodes.ADMIN_PASSWORD_SET)
+                        && !hasAdminPerm(sender, PermissionNodes.ADMIN_PASSWORD_CODE)) {
+                    ChatUI.sendError(sender, "You do not have permission to manage account passwords!");
                     return;
                 }
-                if (args.length < 3) {
-                    ChatUI.sendError(sender, "Usage: /mauthadmin setpassword <player> <newPassword>");
-                    return;
-                }
-                handleAdminSetPassword(sender, args[1], args[2]);
+                handleAdminPasswordCommand(sender, args);
             }
             case "unregister" -> {
-                if (!hasAdminPerm(sender, "mappleauth.admin.unregister")) {
+                if (!hasAdminPerm(sender, PermissionNodes.ADMIN_UNREGISTER)) {
                     ChatUI.sendError(sender, "You do not have permission to delete accounts!");
                     return;
                 }
@@ -324,7 +374,7 @@ public class ProxyCommandProcessor {
                 handleAdminUnregister(sender, args[1]);
             }
             case "lock" -> {
-                if (!hasAdminPerm(sender, "mappleauth.admin.lock")) {
+                if (!hasAdminPerm(sender, PermissionNodes.ADMIN_LOCK)) {
                     ChatUI.sendError(sender, "You do not have permission to modify official account status!");
                     return;
                 }
@@ -335,7 +385,7 @@ public class ProxyCommandProcessor {
                 handleAdminLock(sender, args[1], true);
             }
             case "unlock" -> {
-                if (!hasAdminPerm(sender, "mappleauth.admin.unlock")) {
+                if (!hasAdminPerm(sender, PermissionNodes.ADMIN_UNLOCK)) {
                     ChatUI.sendError(sender, "You do not have permission to modify official account status!");
                     return;
                 }
@@ -346,7 +396,7 @@ public class ProxyCommandProcessor {
                 handleAdminLock(sender, args[1], false);
             }
             case "forcelink" -> {
-                if (!hasAdminPerm(sender, "mappleauth.admin.forcelink")) {
+                if (!hasAdminPerm(sender, PermissionNodes.ADMIN_FORCELINK)) {
                     ChatUI.sendError(sender, "You do not have permission to force link Bedrock accounts!");
                     return;
                 }
@@ -358,7 +408,7 @@ public class ProxyCommandProcessor {
                 handleAdminForceLink(sender, args[1], args[2], tag);
             }
             case "unlink" -> {
-                if (!hasAdminPerm(sender, "mappleauth.admin.unlink")) {
+                if (!hasAdminPerm(sender, PermissionNodes.ADMIN_UNLINK)) {
                     ChatUI.sendError(sender, "You do not have permission to unlink accounts!");
                     return;
                 }
@@ -369,7 +419,7 @@ public class ProxyCommandProcessor {
                 handleAdminUnlink(sender, args[1]);
             }
             case "alts" -> {
-                if (!hasAdminPerm(sender, "mappleauth.admin.alts")) {
+                if (!hasAdminPerm(sender, PermissionNodes.ADMIN_ALTS_SCAN)) {
                     ChatUI.sendError(sender, "You do not have permission to inspect alt accounts!");
                     return;
                 }
@@ -380,7 +430,7 @@ public class ProxyCommandProcessor {
                 handleAdminAlts(sender, args[1]);
             }
             case "checkip" -> {
-                if (!hasAdminPerm(sender, "mappleauth.admin.checkip")) {
+                if (!hasAdminPerm(sender, PermissionNodes.ADMIN_CHECKIP)) {
                     ChatUI.sendError(sender, "You do not have permission to check IP addresses!");
                     return;
                 }
@@ -390,96 +440,98 @@ public class ProxyCommandProcessor {
                 }
                 handleAdminCheckIp(sender, args[1]);
             }
-            case "exemptalt" -> {
-                if (!hasAdminPerm(sender, "mappleauth.admin.exemptalt")) {
-                    ChatUI.sendError(sender, "You do not have permission to manage alt exemptions!");
-                    return;
-                }
-                if (args.length < 2) {
-                    ChatUI.sendError(sender, "Usage: /mauthadmin exemptalt <add|remove|list> [target] [reason]");
-                    return;
-                }
-                handleAdminExemptAlt(sender, args);
-            }
+            case "exemptalt" -> handleAdminExemptAlt(sender, args);
             default -> sendAdminHelp(sender);
         }
     }
 
     public boolean canUseAdminCommand(PlatformCommandSender sender) {
-        return sender.hasPermission("mappleauth.admin.*")
-                || sender.hasPermission("mappleauth.admin.reload")
-                || sender.hasPermission("mappleauth.admin.log")
-                || sender.hasPermission("mappleauth.admin.logs")
-                || sender.hasPermission("mappleauth.admin.info")
-                || sender.hasPermission("mappleauth.admin.profile")
-                || sender.hasPermission("mappleauth.admin.alts")
-                || sender.hasPermission("mappleauth.admin.checkip")
-                || sender.hasPermission("mappleauth.admin.exemptalt")
-                || sender.hasPermission("mappleauth.admin.setpassword")
-                || sender.hasPermission("mappleauth.admin.unregister")
-                || sender.hasPermission("mappleauth.admin.lock")
-                || sender.hasPermission("mappleauth.admin.unlock")
-                || sender.hasPermission("mappleauth.admin.forcelink")
-                || sender.hasPermission("mappleauth.admin.unlink");
+        return PermissionNodes.canUseAnyAdminCommand(sender::hasPermission);
     }
 
     public List<String> suggestAdminCommand(PlatformCommandSender sender, String[] args) {
-        List<String> completions = new ArrayList<>();
         if (!canUseAdminCommand(sender)) {
-            return completions;
+            return List.of();
         }
+        String current = TabCompleteUtil.lastArg(args);
+        List<String> candidates = new ArrayList<>();
+
         if (args.length <= 1) {
-            if (hasAdminPerm(sender, "mappleauth.admin.log") || hasAdminPerm(sender, "mappleauth.admin.logs")) {
-                completions.add("log");
+            if (hasAdminPerm(sender, PermissionNodes.ADMIN_LOG_VIEW)) candidates.add("log");
+            if (hasAdminPerm(sender, PermissionNodes.ADMIN_INFO)) {
+                candidates.add("info");
+                candidates.add("profile");
             }
-            if (hasAdminPerm(sender, "mappleauth.admin.info") || hasAdminPerm(sender, "mappleauth.admin.profile")) {
-                completions.add("info");
-                completions.add("profile");
+            if (hasAdminPerm(sender, PermissionNodes.ADMIN_ALTS_SCAN)) candidates.add("alts");
+            if (hasAdminPerm(sender, PermissionNodes.ADMIN_CHECKIP)) candidates.add("checkip");
+            if (hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_ADD)
+                    || hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_REMOVE)
+                    || hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_LIST)) {
+                candidates.add("exemptalt");
             }
-            if (hasAdminPerm(sender, "mappleauth.admin.alts")) completions.add("alts");
-            if (hasAdminPerm(sender, "mappleauth.admin.checkip")) completions.add("checkip");
-            if (hasAdminPerm(sender, "mappleauth.admin.exemptalt")) completions.add("exemptalt");
-            if (hasAdminPerm(sender, "mappleauth.admin.setpassword")) completions.add("setpassword");
-            if (hasAdminPerm(sender, "mappleauth.admin.unregister")) completions.add("unregister");
-            if (hasAdminPerm(sender, "mappleauth.admin.lock")) completions.add("lock");
-            if (hasAdminPerm(sender, "mappleauth.admin.unlock")) completions.add("unlock");
-            if (hasAdminPerm(sender, "mappleauth.admin.forcelink")) completions.add("forcelink");
-            if (hasAdminPerm(sender, "mappleauth.admin.unlink")) completions.add("unlink");
-            if (sender.hasPermission("mappleauth.admin.reload")) {
-                completions.add("reload");
+            if (hasAdminPerm(sender, PermissionNodes.ADMIN_PASSWORD_SET)
+                    || hasAdminPerm(sender, PermissionNodes.ADMIN_PASSWORD_CODE)) {
+                candidates.add("password");
             }
+            if (hasAdminPerm(sender, PermissionNodes.ADMIN_UNREGISTER)) candidates.add("unregister");
+            if (hasAdminPerm(sender, PermissionNodes.ADMIN_LOCK)) candidates.add("lock");
+            if (hasAdminPerm(sender, PermissionNodes.ADMIN_UNLOCK)) candidates.add("unlock");
+            if (hasAdminPerm(sender, PermissionNodes.ADMIN_FORCELINK)) candidates.add("forcelink");
+            if (hasAdminPerm(sender, PermissionNodes.ADMIN_UNLINK)) candidates.add("unlink");
+            if (hasAdminPerm(sender, PermissionNodes.ADMIN_RELOAD)) candidates.add("reload");
         } else if (args.length == 2) {
-            if ("exemptalt".equalsIgnoreCase(args[0])) {
-                if (hasAdminPerm(sender, "mappleauth.admin.exemptalt")) {
-                    completions.addAll(List.of("add", "remove", "list"));
-                }
-            } else if ("log".equalsIgnoreCase(args[0]) || "logs".equalsIgnoreCase(args[0])) {
-                if (hasAdminPerm(sender, "mappleauth.admin.log") || hasAdminPerm(sender, "mappleauth.admin.logs")) {
-                    completions.add("all");
+            String sub = args[0].toLowerCase(Locale.ROOT);
+            if ("password".equals(sub)) {
+                if (hasAdminPerm(sender, PermissionNodes.ADMIN_PASSWORD_SET)) candidates.add("set");
+                if (hasAdminPerm(sender, PermissionNodes.ADMIN_PASSWORD_CODE)) candidates.add("code");
+            } else if ("exemptalt".equals(sub)) {
+                if (hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_ADD)) candidates.add("add");
+                if (hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_REMOVE)) candidates.add("remove");
+                if (hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_LIST)) candidates.add("list");
+            } else if ("log".equals(sub) || "logs".equals(sub)) {
+                if (hasAdminPerm(sender, PermissionNodes.ADMIN_LOG_VIEW)) {
+                    candidates.add("all");
                     for (PlatformPlayer p : plugin.getOnlinePlayers()) {
-                        completions.add(p.getName());
+                        candidates.add(p.getName());
                     }
                 }
-            } else {
+            } else if (!"reload".equals(sub) && !"checkip".equals(sub)) {
                 for (PlatformPlayer p : plugin.getOnlinePlayers()) {
-                    completions.add(p.getName());
+                    candidates.add(p.getName());
                 }
             }
-        } else if (args.length >= 3 && args.length <= 7
-                && ("log".equalsIgnoreCase(args[0]) || "logs".equalsIgnoreCase(args[0]))) {
-            if (hasAdminPerm(sender, "mappleauth.admin.log") || hasAdminPerm(sender, "mappleauth.admin.logs")) {
-                java.util.Set<String> selected = new java.util.HashSet<>();
-                for (int i = 2; i < args.length - 1; i++) {
-                    selected.add(args[i].toUpperCase(Locale.ROOT));
+        } else if (args.length == 3) {
+            String sub = args[0].toLowerCase(Locale.ROOT);
+            if ("password".equals(sub) && ("set".equalsIgnoreCase(args[1]) || "code".equalsIgnoreCase(args[1]))) {
+                for (PlatformPlayer p : plugin.getOnlinePlayers()) {
+                    candidates.add(p.getName());
                 }
-                for (String ev : ActivityEventType.allNames()) {
-                    if (!selected.contains(ev)) {
-                        completions.add(ev);
-                    }
+            } else if ("exemptalt".equals(sub) && ("add".equalsIgnoreCase(args[1]) || "remove".equalsIgnoreCase(args[1]))) {
+                for (PlatformPlayer p : plugin.getOnlinePlayers()) {
+                    candidates.add(p.getName());
+                }
+            } else if (("log".equals(sub) || "logs".equals(sub)) && hasAdminPerm(sender, PermissionNodes.ADMIN_LOG_VIEW)) {
+                candidates.addAll(ActivityEventType.allNames());
+            }
+        } else if (args.length == 4 && "password".equalsIgnoreCase(args[0]) && "code".equalsIgnoreCase(args[1])) {
+            if (hasAdminPerm(sender, PermissionNodes.ADMIN_PASSWORD_CODE)) {
+                candidates.addAll(DurationParser.RESET_EXPIRY_SUGGESTIONS);
+            }
+        } else if (args.length >= 4 && args.length <= 7
+                && ("log".equalsIgnoreCase(args[0]) || "logs".equals(args[0]))
+                && hasAdminPerm(sender, PermissionNodes.ADMIN_LOG_VIEW)) {
+            java.util.Set<String> selected = new java.util.HashSet<>();
+            for (int i = 2; i < args.length - 1; i++) {
+                selected.add(args[i].toUpperCase(Locale.ROOT));
+            }
+            for (String ev : ActivityEventType.allNames()) {
+                if (!selected.contains(ev)) {
+                    candidates.add(ev);
                 }
             }
         }
-        return completions;
+
+        return TabCompleteUtil.filterAndSort(candidates, current);
     }
 
     private void handleSync(PlatformPlayer player, String[] args) {
@@ -655,6 +707,96 @@ public class ProxyCommandProcessor {
         });
     }
 
+    private void handleAdminPasswordCommand(PlatformCommandSender sender, String[] args) {
+        if (args.length < 2) {
+            ChatUI.sendError(sender, "Usage: /mauthadmin password <set|code> <player> [newPassword|expiry]");
+            return;
+        }
+        String mode = args[1].toLowerCase(Locale.ROOT);
+        switch (mode) {
+            case "set" -> {
+                if (!hasAdminPerm(sender, PermissionNodes.ADMIN_PASSWORD_SET)) {
+                    ChatUI.sendError(sender, "You do not have permission to directly set passwords!");
+                    return;
+                }
+                if (args.length < 4) {
+                    ChatUI.sendError(sender, "Usage: /mauthadmin password set <player> <newPassword>");
+                    return;
+                }
+                handleAdminSetPassword(sender, args[2], args[3]);
+            }
+            case "code" -> {
+                if (!hasAdminPerm(sender, PermissionNodes.ADMIN_PASSWORD_CODE)) {
+                    ChatUI.sendError(sender, "You do not have permission to generate password reset codes!");
+                    return;
+                }
+                if (args.length < 3) {
+                    ChatUI.sendError(sender, "Usage: /mauthadmin password code <player> [expiry]");
+                    return;
+                }
+                String rawExpiry = args.length >= 4
+                        ? String.join(" ", Arrays.copyOfRange(args, 3, args.length))
+                        : null;
+                handleAdminGenerateResetCode(sender, args[2], rawExpiry);
+            }
+            default -> ChatUI.sendError(sender, "Usage: /mauthadmin password <set|code> <player> [newPassword|expiry]");
+        }
+    }
+
+    private void handleAdminGenerateResetCode(PlatformCommandSender sender, String target, String rawExpiry) {
+        if (passwordResetRepository == null) {
+            ChatUI.sendError(sender, "Password reset repository is not initialized.");
+            return;
+        }
+        long expirySeconds;
+        try {
+            expirySeconds = DurationParser.parseResetExpirySeconds(rawExpiry);
+        } catch (IllegalArgumentException ex) {
+            ChatUI.sendError(sender, ex.getMessage());
+            return;
+        }
+
+        authRepository.findByUsername(target).thenAccept(optPlayer -> {
+            if (optPlayer.isEmpty() || !optPlayer.get().isRegistered()) {
+                ChatUI.sendError(sender, "Player <yellow>" + target + "</yellow> is not registered!");
+                return;
+            }
+            AuthPlayer player = optPlayer.get();
+            if (player.isOfficial()) {
+                ChatUI.sendError(sender, "Official accounts do not have a password!");
+                return;
+            }
+            String resetCode = AuthService.generateResetCode();
+            UUID actorUuid = (sender instanceof PlatformPlayer p) ? p.getUniqueId() : null;
+            String actorName = (sender instanceof PlatformPlayer p) ? p.getName() : "CONSOLE";
+            String humanDuration = DurationParser.formatDuration(expirySeconds);
+
+            passwordResetRepository.saveResetCode(
+                    player.getUuid(),
+                    player.getUsername(),
+                    resetCode,
+                    actorUuid,
+                    actorName,
+                    expirySeconds
+            ).thenAccept(saved -> {
+                if (!saved) {
+                    ChatUI.sendError(sender, "Failed storing password reset code for <yellow>" + player.getUsername() + "</yellow>.");
+                    return;
+                }
+                if (activityLogService != null) {
+                    activityLogService.logAdmin(sender, ActivityEventType.ADMIN_PASSWORD_CODE,
+                            player.getUuid(), player.getUsername(), "Expires in " + humanDuration);
+                }
+                ChatUI.sendSuccess(sender, "Generated reset code for <yellow>" + player.getUsername()
+                        + "</yellow> (valid for <aqua>" + humanDuration + "</aqua>):");
+                ChatUI.sendRawLine(sender, "  <color:#ffa502>»</color> <gray>Code:</gray> "
+                        + "<click:copy_to_clipboard:'" + resetCode + "'><hover:show_text:'<yellow>Click to copy code " + resetCode + "</yellow>'><gold><b>"
+                        + resetCode + "</b></gold> <dark_gray>(Click to copy)</dark_gray></hover></click>");
+                ChatUI.sendInfo(sender, "Player command: <yellow>/resetpassword " + resetCode + " &lt;new&gt; &lt;repeat&gt;</yellow>");
+            });
+        });
+    }
+
     private void handleAdminSetPassword(PlatformCommandSender sender, String target, String newPassword) {
         if (newPassword.length() < 6 || newPassword.length() > 32) {
             ChatUI.sendError(sender, "Password length must be between 6 and 32 characters!");
@@ -666,13 +808,17 @@ public class ProxyCommandProcessor {
                 return;
             }
             AuthPlayer player = optPlayer.get();
+            if (player.isOfficial()) {
+                ChatUI.sendError(sender, "Official accounts do not have a password!");
+                return;
+            }
             CompletableFuture.supplyAsync(
                     () -> BCrypt.hashpw(newPassword, BCrypt.gensalt(10)),
                     PluginExecutors.safeBcryptExecutor(plugin)
             ).thenCompose(hash -> authRepository.updatePassword(player.getUuid(), hash))
                     .thenRun(() -> {
                         if (activityLogService != null) {
-                            activityLogService.logAdmin(sender, ActivityEventType.ADMIN_SETPASSWORD, player.getUuid(), player.getUsername(), "Password reset by admin");
+                            activityLogService.logAdmin(sender, ActivityEventType.ADMIN_PASSWORD_SET, player.getUuid(), player.getUsername(), "Password set by admin");
                         }
                         ChatUI.sendSuccess(sender, "Password for <yellow>" + player.getUsername() + "</yellow> was successfully updated!");
                     });
@@ -773,9 +919,23 @@ public class ProxyCommandProcessor {
     }
 
     private void handleAdminExemptAlt(PlatformCommandSender sender, String[] args) {
+        if (args.length < 2) {
+            if (!hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_ADD)
+                    && !hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_REMOVE)
+                    && !hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_LIST)) {
+                ChatUI.sendError(sender, "You do not have permission to manage alt exemptions!");
+                return;
+            }
+            ChatUI.sendError(sender, "Usage: /mauthadmin exemptalt <add|remove|list> [target] [reason]");
+            return;
+        }
         String action = args[1].toLowerCase(Locale.ROOT);
         switch (action) {
             case "add" -> {
+                if (!hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_ADD)) {
+                    ChatUI.sendError(sender, "You do not have permission to add alt exemptions!");
+                    return;
+                }
                 if (args.length < 3) {
                     ChatUI.sendError(sender, "Usage: /mauthadmin exemptalt add <player|ip> [reason]");
                     return;
@@ -795,6 +955,10 @@ public class ProxyCommandProcessor {
                 });
             }
             case "remove", "del" -> {
+                if (!hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_REMOVE)) {
+                    ChatUI.sendError(sender, "You do not have permission to remove alt exemptions!");
+                    return;
+                }
                 if (args.length < 3) {
                     ChatUI.sendError(sender, "Usage: /mauthadmin exemptalt remove <player|ip>");
                     return;
@@ -811,17 +975,23 @@ public class ProxyCommandProcessor {
                     }
                 });
             }
-            case "list" -> altRepository.getExemptions().thenAccept(list -> {
-                ChatUI.sendHeader(sender, "MAPPLEAUTH", "ALT EXEMPTIONS LIST");
-                if (list.isEmpty()) {
-                    ChatUI.sendInfo(sender, "No active alt exemptions found.");
-                } else {
-                    for (var ex : list) {
-                        ChatUI.sendRawLine(sender, "  <color:#ffa502>»</color> <yellow>" + ex.targetValue() + "</yellow> <dark_gray>(" + ex.targetType() + ")</dark_gray> <gray>- " + ex.reason() + " (by " + ex.exemptedBy() + ")</gray>");
-                    }
+            case "list" -> {
+                if (!hasAdminPerm(sender, PermissionNodes.ADMIN_EXEMPTALT_LIST)) {
+                    ChatUI.sendError(sender, "You do not have permission to list alt exemptions!");
+                    return;
                 }
-                ChatUI.sendFooter(sender);
-            });
+                altRepository.getExemptions().thenAccept(list -> {
+                    ChatUI.sendHeader(sender, "MAPPLEAUTH", "ALT EXEMPTIONS LIST");
+                    if (list.isEmpty()) {
+                        ChatUI.sendInfo(sender, "No active alt exemptions found.");
+                    } else {
+                        for (var ex : list) {
+                            ChatUI.sendRawLine(sender, "  <color:#ffa502>»</color> <yellow>" + ex.targetValue() + "</yellow> <dark_gray>(" + ex.targetType() + ")</dark_gray> <gray>- " + ex.reason() + " (by " + ex.exemptedBy() + ")</gray>");
+                        }
+                    }
+                    ChatUI.sendFooter(sender);
+                });
+            }
             default -> ChatUI.sendError(sender, "Usage: /mauthadmin exemptalt <add|remove|list> [target] [reason]");
         }
     }
@@ -838,14 +1008,11 @@ public class ProxyCommandProcessor {
     }
 
     private static boolean hasPlayerPerm(PlatformPlayer player, String subPerm) {
-        return player.hasPermission("mappleauth.player.*") || player.hasPermission(subPerm);
+        return PermissionNodes.hasHierarchicalPermission(player::hasPermission, subPerm);
     }
 
     private static boolean hasAdminPerm(PlatformCommandSender sender, String subPerm) {
-        if ("mappleauth.admin.reload".equals(subPerm)) {
-            return sender.hasPermission("mappleauth.admin.reload");
-        }
-        return sender.hasPermission("mappleauth.admin.*") || sender.hasPermission(subPerm);
+        return PermissionNodes.hasHierarchicalPermission(sender::hasPermission, subPerm);
     }
 
     private static void sendMemberHelp(PlatformPlayer player) {
@@ -854,6 +1021,7 @@ public class ProxyCommandProcessor {
         ChatUI.sendItem(player, "/register <pw> <pw>", "<gray>Register a new account</gray>");
         ChatUI.sendItem(player, "/logout", "<gray>Log out and end active session</gray>");
         ChatUI.sendItem(player, "/changepassword <old> <new>", "<gray>Change your account password</gray>");
+        ChatUI.sendItem(player, "/resetpassword <code> <new> <repeat>", "<gray>Reset forgotten password with reset code</gray>");
         ChatUI.sendItem(player, "/sync [code|name|unlink]", "<gray>Synchronize Bedrock and Java accounts</gray>");
         ChatUI.sendItem(player, "/mauth profile", "<gray>View your account profile</gray>");
         ChatUI.sendFooter(player);
@@ -866,7 +1034,7 @@ public class ProxyCommandProcessor {
         ChatUI.sendItem(sender, "/mauthadmin alts <player>", "<gray>Scan all associated alt accounts</gray>");
         ChatUI.sendItem(sender, "/mauthadmin checkip <ip>", "<gray>Audit accounts seen on an IP address</gray>");
         ChatUI.sendItem(sender, "/mauthadmin exemptalt <add|rem|list>", "<gray>Manage alt account exemptions</gray>");
-        ChatUI.sendItem(sender, "/mauthadmin setpassword <player> <pw>", "<gray>Reset player account password</gray>");
+        ChatUI.sendItem(sender, "/mauthadmin password <set|code> <player> [pw|expiry]", "<gray>Set password or generate temporary reset code</gray>");
         ChatUI.sendItem(sender, "/mauthadmin unregister <player>", "<gray>Delete player account from database</gray>");
         ChatUI.sendItem(sender, "/mauthadmin lock <player>", "<gray>Designate account as Official Account</gray>");
         ChatUI.sendItem(sender, "/mauthadmin unlock <player>", "<gray>Unlock official account designation</gray>");

@@ -40,8 +40,8 @@ database:
     max-queue-size: 2000
 
 proxy:
-  bridge:
-    # Enables signed Proxy <-> Paper Auth Backend communication on mappleauth:bridge
+  auth-lobby:
+    # Enables signed Proxy <-> Paper Auth/Lobby synchronization (ToS Dialog, Virtual Limbo, Hide Inventory)
     enabled: true
     # Automatically generated on first startup; copy this EXACT secret into your Auth/Lobby Paper backend config.yml
     shared-secret: ""

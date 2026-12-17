@@ -17,6 +17,9 @@ class LimboCommandWhitelistTest {
         assertTrue(AuthLimboListener.isAllowedLimboCommand("/mauth login secret123"));
         assertTrue(AuthLimboListener.isAllowedLimboCommand("/mappleauth:login secret123"));
         assertTrue(AuthLimboListener.isAllowedLimboCommand("/mappleauth:register pass123 pass123"));
+        assertTrue(AuthLimboListener.isAllowedLimboCommand("/resetpassword ABC12345 newPass1 newPass1"));
+        assertTrue(AuthLimboListener.isAllowedLimboCommand("/resetpw ABC12345 newPass1 newPass1"));
+        assertTrue(AuthLimboListener.isAllowedLimboCommand("/mappleauth:resetpassword ABC12345 newPass1 newPass1"));
         assertTrue(AuthLimboListener.isAllowedLimboCommand("/help"));
     }
 

@@ -1,16 +1,20 @@
 # =====================================================================
-#     MappleAuth - Paper Auth/Lobby Backend Configuration
+#     MappleAuth - Paper Backend Configuration (Auth/Lobby & ProxyGuard)
 #   Generated automatically because Proxy forwarding was detected.
 #  Database, ProtocolLib, and Floodgate are NOT required on this server.
 # =====================================================================
 
 proxy:
-  bridge:
-    # Enables signed communication with your MappleAuth Proxy plugin
+  # Synchronizes ToS Dialog, Virtual Limbo, and packet inventory hiding
+  # from the Proxy to Auth/Lobby Paper servers.
+  # Set enabled: false on Gameplay backends (Survival, Skyblock, etc.)
+  # that only need ProxyGuard anti-direct-connect protection.
+  auth-lobby:
     enabled: true
 
-    # REQUIRED: Paste the exact shared-secret from your Proxy's plugins/MappleAuth/config.yml
-    # Minimum 32 characters. Backend enforces Fail-Closed Lockdown until configured.
+    # REQUIRED when auth-lobby.enabled is true:
+    # Paste the exact shared-secret from your Proxy's plugins/MappleAuth/config.yml.
+    # Minimum 32 characters. Enforces Fail-Closed Lockdown until configured.
     shared-secret: ""
 
     # Replay-protection clock tolerance (seconds)
@@ -18,6 +22,27 @@ proxy:
 
     # Disconnect timeout if no valid signed Proxy signal arrives after join (seconds)
     backend-handshake-timeout-seconds: 5
+
+  # Anti-direct-connect firewall for ALL backend servers (Lobby & Gameplay).
+  # Complements BungeeGuard and Velocity forwarding before player data is created.
+  proxy-guard:
+    enabled: true
+
+    # Action when direct connection / unauthorized access is detected:
+    # - disconnect : Reject direct connection with a redirect message before player data is created
+    # - drop       : Silently drop incoming connection/packets so the backend cannot be detected by outsiders
+    mode: disconnect
+
+    # Direct TCP IP addresses / CIDR ranges of your trusted Velocity or BungeeCord proxies
+    trusted-proxies:
+      - "127.0.0.1"
+      - "::1"
+
+    # Block/hide Server List Ping (Status) from outside trusted-proxies
+    protect-status-ping: true
+
+    # Message shown when mode is disconnect
+    disconnect-message: "<gradient:#f5af19:#e17055><b>MappleAuth ProxyGuard</b></gradient><newline><newline><red>Direct connections to this backend server are not permitted.</red><newline><white>Please join through the main server proxy.</white>"
 
 settings:
   debug: false
@@ -28,7 +53,7 @@ settings:
   cracked:
     # Physical Virtual Limbo timeout (seconds) on this Auth/Lobby backend
     timeout-seconds: 60
-    # Extra commands allowed while unauthenticated in Limbo (in addition to /login, /register, /mauth, /help)
+    # Extra commands allowed while unauthenticated in Limbo (in addition to /login, /register, /resetpassword, /mauth, /help)
     allowed-commands: []
 
 messages:

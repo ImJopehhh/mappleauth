@@ -23,7 +23,7 @@ public class VelocityCommandSender implements PlatformCommandSender {
 
     @Override
     public boolean hasPermission(String permission) {
-        return source.hasPermission(permission);
+        return net.mappleproject.mappleauth.util.PermissionNodes.hasHierarchicalPermission(source::hasPermission, permission);
     }
 
     @Override

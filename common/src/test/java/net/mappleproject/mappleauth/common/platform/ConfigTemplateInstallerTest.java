@@ -36,17 +36,18 @@ class ConfigTemplateInstallerTest {
         Path backupPath = ConfigTemplateInstaller.backupAndReplaceWithProfile(
                 tempDir,
                 ConfigTemplateInstaller.EnvironmentProfile.PAPER_BRIDGE,
-                "config.standalone.bak.yml",
+                "config-standalone-old.yml",
                 getClass().getClassLoader()
         );
 
-        assertEquals(tempDir.resolve("config.standalone.bak.yml"), backupPath);
+        assertEquals(tempDir.resolve("config-standalone-old.yml"), backupPath);
         assertTrue(Files.exists(backupPath));
         assertEquals(legacyStandalone, Files.readString(backupPath, StandardCharsets.UTF_8));
 
         String newConfig = Files.readString(config, StandardCharsets.UTF_8);
         assertTrue(newConfig.contains("proxy:"));
-        assertTrue(newConfig.contains("bridge:"));
+        assertTrue(newConfig.contains("auth-lobby:"));
+        assertTrue(newConfig.contains("proxy-guard:"));
         assertTrue(newConfig.contains("enabled: true"));
         assertTrue(newConfig.contains("shared-secret: \"\""));
     }
@@ -54,14 +55,14 @@ class ConfigTemplateInstallerTest {
     @Test
     void backupAndReplaceUsesUniqueNameWhenBackupAlreadyExists(@TempDir Path tempDir) throws Exception {
         Path config = tempDir.resolve("config.yml");
-        Path existingBackup = tempDir.resolve("config.standalone.bak.yml");
+        Path existingBackup = tempDir.resolve("config-standalone-old.yml");
         Files.writeString(existingBackup, "first-backup", StandardCharsets.UTF_8);
         Files.writeString(config, "second-config", StandardCharsets.UTF_8);
 
         Path secondBackup = ConfigTemplateInstaller.backupAndReplaceWithProfile(
                 tempDir,
                 ConfigTemplateInstaller.EnvironmentProfile.PAPER_BRIDGE,
-                "config.standalone.bak.yml",
+                "config-standalone-old.yml",
                 getClass().getClassLoader()
         );
 
@@ -131,5 +132,27 @@ class ConfigTemplateInstallerTest {
                 ConfigTemplateInstaller.EnvironmentProfile.STANDALONE,
                 getClass().getClassLoader()
         ), "Second sync must be a no-op");
+    }
+
+    @Test
+    void syncMissingDefaultsPreservesLegacyBridgeKeyWithoutAddingDuplicateAuthLobby(@TempDir Path tempDir) throws Exception {
+        Path config = tempDir.resolve("config.yml");
+        String legacyBackend = """
+                proxy:
+                  bridge:
+                    enabled: true
+                    shared-secret: "0123456789abcdef0123456789abcdef"
+                """;
+        Files.writeString(config, legacyBackend, StandardCharsets.UTF_8);
+
+        assertTrue(ConfigTemplateInstaller.syncMissingDefaults(
+                tempDir,
+                ConfigTemplateInstaller.EnvironmentProfile.PAPER_BRIDGE,
+                getClass().getClassLoader()
+        ));
+
+        String synced = Files.readString(config, StandardCharsets.UTF_8);
+        assertTrue(synced.contains("proxy-guard:"), "Missing proxy-guard section must be synced");
+        assertFalse(synced.contains("auth-lobby:"), "Legacy proxy.bridge must not receive a duplicate auth-lobby block");
     }
 }

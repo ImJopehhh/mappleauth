@@ -287,7 +287,7 @@ public class AltDetectionService {
                 "<gold><b>[Alt Alert]</b></gold> <yellow>" + player.getName() + "</yellow> joined with <aqua>" +
                 altNames.size() + "+</aqua> associated accounts: " + String.join("<dark_gray>, </dark_gray>", altNames);
 
-        plugin.broadcastWithPermission("mappleauth.admin.notify", alertMsg);
+        plugin.broadcastWithPermission(net.mappleproject.mappleauth.util.PermissionNodes.ADMIN_ALTS_NOTIFY, alertMsg);
         plugin.getLogger().info("[Alt Alert] " + player.getName() + " joined with " + report.alts().size() + " associated accounts.");
     }
 

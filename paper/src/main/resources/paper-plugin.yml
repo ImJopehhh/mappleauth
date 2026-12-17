@@ -27,8 +27,9 @@ permissions:
       mappleauth.player.register: true
       mappleauth.player.logout: true
       mappleauth.player.changepassword: true
+      mappleauth.player.resetpassword: true
       mappleauth.player.profile: true
-      mappleauth.player.sync: true
+      mappleauth.player.sync.*: true
 
   mappleauth.player.login:
     description: Permission to log in
@@ -40,54 +41,118 @@ permissions:
     description: Permission to log out from the server
     default: true
   mappleauth.player.changepassword:
-    description: Permission to change account password
+    description: Permission to change own account password
+    default: true
+  mappleauth.player.resetpassword:
+    description: Permission to reset forgotten password using a temporary code
     default: true
   mappleauth.player.profile:
     description: Permission to view own account profile
     default: true
-  mappleauth.player.sync:
-    description: Permission to synchronize Bedrock and Java accounts
+  mappleauth.player.sync.*:
+    description: Grants access to all Java-Bedrock sync subcommands
+    default: true
+    children:
+      mappleauth.player.sync.link: true
+      mappleauth.player.sync.unlink: true
+  mappleauth.player.sync.link:
+    description: Permission to initiate or confirm Java-Bedrock account linking
+    default: true
+  mappleauth.player.sync.unlink:
+    description: Permission to unlink Java-Bedrock account connection
     default: true
 
   mappleauth.admin.*:
-    description: Grants access to MappleAuth administrator commands (excluding reload)
+    description: Grants access to all MappleAuth administrator commands and notifications
     default: op
     children:
+      mappleauth.admin.password.*: true
+      mappleauth.admin.log.*: true
       mappleauth.admin.info: true
-      mappleauth.admin.profile: true
-      mappleauth.admin.alts: true
+      mappleauth.admin.alts.*: true
       mappleauth.admin.checkip: true
-      mappleauth.admin.exemptalt: true
-      mappleauth.admin.notify: true
-      mappleauth.admin.setpassword: true
+      mappleauth.admin.exemptalt.*: true
       mappleauth.admin.unregister: true
       mappleauth.admin.lock: true
       mappleauth.admin.unlock: true
       mappleauth.admin.forcelink: true
       mappleauth.admin.unlink: true
-      mappleauth.admin.log: true
-      mappleauth.admin.stats: true
+      mappleauth.admin.reload: true
 
-  mappleauth.admin.alts:
+  mappleauth.admin.password.*:
+    description: Grants access to all admin password management subcommands
+    default: op
+    children:
+      mappleauth.admin.password.set: true
+      mappleauth.admin.password.code: true
+  mappleauth.admin.password.set:
+    description: Permission to directly set a player's password
+    default: op
+  mappleauth.admin.password.code:
+    description: Permission to generate temporary password reset codes
+    default: op
+
+  mappleauth.admin.log.*:
+    description: Grants access to view all MappleAuth admin activity logs
+    default: op
+    children:
+      mappleauth.admin.log.view: true
+  mappleauth.admin.log.view:
+    description: Permission to query MappleAuth admin activity logs
+    default: op
+
+  mappleauth.admin.info:
+    description: Permission to inspect player account profiles
+    default: op
+
+  mappleauth.admin.alts.*:
+    description: Grants access to alt account scanning and join alerts
+    default: op
+    children:
+      mappleauth.admin.alts.scan: true
+      mappleauth.admin.alts.notify: true
+  mappleauth.admin.alts.scan:
     description: Permission to scan alt accounts of a player
     default: op
+  mappleauth.admin.alts.notify:
+    description: Permission to receive alt detection alerts when players join
+    default: op
+
   mappleauth.admin.checkip:
     description: Permission to audit accounts registered on an IP address
     default: op
-  mappleauth.admin.exemptalt:
-    description: Permission to manage alt account exemptions
+
+  mappleauth.admin.exemptalt.*:
+    description: Grants full access to manage alt account exemptions
     default: op
-  mappleauth.admin.notify:
-    description: Permission to receive alt detection alerts when players join
+    children:
+      mappleauth.admin.exemptalt.add: true
+      mappleauth.admin.exemptalt.remove: true
+      mappleauth.admin.exemptalt.list: true
+  mappleauth.admin.exemptalt.add:
+    description: Permission to add alt account exemptions
+    default: op
+  mappleauth.admin.exemptalt.remove:
+    description: Permission to remove alt account exemptions
+    default: op
+  mappleauth.admin.exemptalt.list:
+    description: Permission to list alt account exemptions
+    default: op
+
+  mappleauth.admin.unregister:
+    description: Permission to delete accounts from the database
+    default: op
+  mappleauth.admin.lock:
+    description: Permission to lock accounts as Official
+    default: op
+  mappleauth.admin.unlock:
+    description: Permission to unlock Official account mode
     default: op
   mappleauth.admin.forcelink:
-    description: Permission to force link accounts
+    description: Permission to force link Bedrock accounts
     default: op
   mappleauth.admin.unlink:
-    description: Permission to unlink accounts
-    default: op
-  mappleauth.admin.log:
-    description: Permission to inspect MappleAuth admin activity logs
+    description: Permission to unlink Bedrock accounts
     default: op
   mappleauth.admin.reload:
     description: Permission to reload MappleAuth configuration

@@ -16,7 +16,7 @@ import java.util.function.Predicate;
 public final class ProxyRoutingPolicy {
 
     private static final Set<String> ALLOWED_LIMBO_COMMANDS = Set.of(
-            "login", "l", "register", "reg", "mappleauth", "mauth", "help"
+            "login", "l", "register", "reg", "resetpassword", "resetpw", "mappleauth", "mauth", "help"
     );
 
     private ProxyRoutingPolicy() {

@@ -2,16 +2,23 @@ package net.mappleproject.mappleauth.command;
 
 import io.papermc.paper.command.brigadier.BasicCommand;
 import io.papermc.paper.command.brigadier.CommandSourceStack;
+import net.kyori.adventure.text.event.ClickEvent;
+import net.kyori.adventure.text.event.HoverEvent;
+import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.common.platform.ConfigTemplateInstaller;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.ActivityEventType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.service.ActivityLogService;
+import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.DurationParser;
 import net.mappleproject.mappleauth.util.PaperChatUI;
+import net.mappleproject.mappleauth.util.PermissionNodes;
 import net.mappleproject.mappleauth.util.PluginExecutors;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
+import net.mappleproject.mappleauth.util.TabCompleteUtil;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
@@ -37,30 +44,12 @@ public class AdminAuthCommand implements BasicCommand {
     }
 
     private boolean hasPermission(CommandSender sender, String subPerm) {
-        if (subPerm.equals("mappleauth.admin.reload")) {
-            return sender.hasPermission("mappleauth.admin.reload") || sender.isOp();
-        }
-        return sender.hasPermission("mappleauth.admin.*") || sender.hasPermission(subPerm) || sender.isOp();
+        return sender.isOp() || PermissionNodes.hasHierarchicalPermission(sender::hasPermission, subPerm);
     }
 
     @Override
     public boolean canUse(@NotNull CommandSender sender) {
-        return sender.hasPermission("mappleauth.admin.*")
-                || sender.hasPermission("mappleauth.admin.reload")
-                || sender.hasPermission("mappleauth.admin.log")
-                || sender.hasPermission("mappleauth.admin.logs")
-                || sender.hasPermission("mappleauth.admin.info")
-                || sender.hasPermission("mappleauth.admin.profile")
-                || sender.hasPermission("mappleauth.admin.alts")
-                || sender.hasPermission("mappleauth.admin.checkip")
-                || sender.hasPermission("mappleauth.admin.exemptalt")
-                || sender.hasPermission("mappleauth.admin.setpassword")
-                || sender.hasPermission("mappleauth.admin.unregister")
-                || sender.hasPermission("mappleauth.admin.lock")
-                || sender.hasPermission("mappleauth.admin.unlock")
-                || sender.hasPermission("mappleauth.admin.forcelink")
-                || sender.hasPermission("mappleauth.admin.unlink")
-                || sender.isOp();
+        return sender.isOp() || PermissionNodes.canUseAnyAdminCommand(sender::hasPermission);
     }
 
     @Override
@@ -78,26 +67,26 @@ public class AdminAuthCommand implements BasicCommand {
             return;
         }
 
-        String sub = args[0].toLowerCase();
+        String sub = args[0].toLowerCase(Locale.ROOT);
         if (plugin.isDatabaseLockdown() && !sub.equals("reload")) {
             PaperChatUI.sendError(sender, "Authentication database is currently in lockdown. Fix config.yml and restart the server (or check console logs).");
             return;
         }
-        if (plugin.isProxyBridgeMode() && !sub.equals("reload")) {
-            PaperChatUI.sendInfo(sender, "This backend runs in Proxy Bridge mode. Execute administration commands on the Proxy.");
+        if ((plugin.isProxyBridgeMode() || plugin.isProxyGuardOnlyMode()) && !sub.equals("reload")) {
+            PaperChatUI.sendInfo(sender, "This backend runs in Proxy mode. Execute administration commands on the Proxy.");
             return;
         }
         switch (sub) {
             case "reload" -> executeReload(sender);
             case "log", "logs" -> {
-                if (!hasPermission(sender, "mappleauth.admin.log") && !hasPermission(sender, "mappleauth.admin.logs")) {
+                if (!hasPermission(sender, PermissionNodes.ADMIN_LOG_VIEW)) {
                     PaperChatUI.sendError(sender, "You do not have permission to view MappleAuth activity logs!");
                     return;
                 }
                 handleLogs(sender, Arrays.copyOfRange(args, 1, args.length));
             }
             case "info", "profile" -> {
-                if (!hasPermission(sender, "mappleauth.admin.info") && !hasPermission(sender, "mappleauth.admin.profile")) {
+                if (!hasPermission(sender, PermissionNodes.ADMIN_INFO)) {
                     PaperChatUI.sendError(sender, "You do not have permission to view account profile information!");
                     return;
                 }
@@ -107,19 +96,16 @@ public class AdminAuthCommand implements BasicCommand {
                 }
                 handleInfo(sender, args[1]);
             }
-            case "setpassword" -> {
-                if (!hasPermission(sender, "mappleauth.admin.setpassword")) {
-                    PaperChatUI.sendError(sender, "You do not have permission to change account passwords!");
+            case "password" -> {
+                if (!hasPermission(sender, PermissionNodes.ADMIN_PASSWORD_SET)
+                        && !hasPermission(sender, PermissionNodes.ADMIN_PASSWORD_CODE)) {
+                    PaperChatUI.sendError(sender, "You do not have permission to manage account passwords!");
                     return;
                 }
-                if (args.length < 3) {
-                    PaperChatUI.sendError(sender, "Usage: /mauthadmin setpassword <player> <newPassword>");
-                    return;
-                }
-                handleSetPassword(sender, args[1], args[2]);
+                handlePasswordCommand(sender, args);
             }
             case "unregister" -> {
-                if (!hasPermission(sender, "mappleauth.admin.unregister")) {
+                if (!hasPermission(sender, PermissionNodes.ADMIN_UNREGISTER)) {
                     PaperChatUI.sendError(sender, "You do not have permission to delete accounts!");
                     return;
                 }
@@ -130,7 +116,7 @@ public class AdminAuthCommand implements BasicCommand {
                 handleUnregister(sender, args[1]);
             }
             case "lock" -> {
-                if (!hasPermission(sender, "mappleauth.admin.lock")) {
+                if (!hasPermission(sender, PermissionNodes.ADMIN_LOCK)) {
                     PaperChatUI.sendError(sender, "You do not have permission to modify official account status!");
                     return;
                 }
@@ -141,7 +127,7 @@ public class AdminAuthCommand implements BasicCommand {
                 handleLock(sender, args[1], true);
             }
             case "unlock" -> {
-                if (!hasPermission(sender, "mappleauth.admin.unlock")) {
+                if (!hasPermission(sender, PermissionNodes.ADMIN_UNLOCK)) {
                     PaperChatUI.sendError(sender, "You do not have permission to modify official account status!");
                     return;
                 }
@@ -152,7 +138,7 @@ public class AdminAuthCommand implements BasicCommand {
                 handleLock(sender, args[1], false);
             }
             case "forcelink" -> {
-                if (!hasPermission(sender, "mappleauth.admin.forcelink")) {
+                if (!hasPermission(sender, PermissionNodes.ADMIN_FORCELINK)) {
                     PaperChatUI.sendError(sender, "You do not have permission to force link Bedrock accounts!");
                     return;
                 }
@@ -164,7 +150,7 @@ public class AdminAuthCommand implements BasicCommand {
                 handleForceLink(sender, args[1], args[2], tag);
             }
             case "unlink" -> {
-                if (!hasPermission(sender, "mappleauth.admin.unlink")) {
+                if (!hasPermission(sender, PermissionNodes.ADMIN_UNLINK)) {
                     PaperChatUI.sendError(sender, "You do not have permission to unlink accounts!");
                     return;
                 }
@@ -175,7 +161,7 @@ public class AdminAuthCommand implements BasicCommand {
                 handleAdminUnlink(sender, args[1]);
             }
             case "alts" -> {
-                if (!hasPermission(sender, "mappleauth.admin.alts")) {
+                if (!hasPermission(sender, PermissionNodes.ADMIN_ALTS_SCAN)) {
                     PaperChatUI.sendError(sender, "You do not have permission to inspect alt accounts!");
                     return;
                 }
@@ -186,7 +172,7 @@ public class AdminAuthCommand implements BasicCommand {
                 handleAlts(sender, args[1]);
             }
             case "checkip" -> {
-                if (!hasPermission(sender, "mappleauth.admin.checkip")) {
+                if (!hasPermission(sender, PermissionNodes.ADMIN_CHECKIP)) {
                     PaperChatUI.sendError(sender, "You do not have permission to check IP addresses!");
                     return;
                 }
@@ -196,34 +182,28 @@ public class AdminAuthCommand implements BasicCommand {
                 }
                 handleCheckIp(sender, args[1]);
             }
-            case "exemptalt" -> {
-                if (!hasPermission(sender, "mappleauth.admin.exemptalt")) {
-                    PaperChatUI.sendError(sender, "You do not have permission to manage alt exemptions!");
-                    return;
-                }
-                if (args.length < 2) {
-                    PaperChatUI.sendError(sender, "Usage: /mauthadmin exemptalt <add|remove|list> [target] [reason]");
-                    return;
-                }
-                handleExemptAlt(sender, args);
-            }
+            case "exemptalt" -> handleExemptAlt(sender, args);
             default -> sendAdminHelp(sender);
         }
     }
 
     public void executeReload(CommandSender sender) {
-        if (!hasPermission(sender, "mappleauth.admin.reload")) {
+        if (!hasPermission(sender, PermissionNodes.ADMIN_RELOAD)) {
             PaperChatUI.sendError(sender, "You do not have permission to reload configuration!");
             return;
         }
         try {
-            ConfigTemplateInstaller.EnvironmentProfile activeProfile = plugin.isProxyBridgeMode()
-                    ? ConfigTemplateInstaller.EnvironmentProfile.PAPER_BRIDGE
-                    : ConfigTemplateInstaller.EnvironmentProfile.STANDALONE;
+            ConfigTemplateInstaller.EnvironmentProfile activeProfile =
+                    (plugin.isProxyBridgeMode() || plugin.isProxyGuardOnlyMode())
+                            ? ConfigTemplateInstaller.EnvironmentProfile.PAPER_BRIDGE
+                            : ConfigTemplateInstaller.EnvironmentProfile.STANDALONE;
             ConfigTemplateInstaller.syncMissingDefaults(plugin.getDataFolder().toPath(), activeProfile, plugin.getClass().getClassLoader());
         } catch (Exception ignored) {
         }
         plugin.reloadConfig();
+        if (plugin.getProxyGuardService() != null) {
+            plugin.getProxyGuardService().reload();
+        }
         if (plugin.getAltDetectionService() != null) {
             plugin.getAltDetectionService().reload();
         }
@@ -383,6 +363,95 @@ public class AdminAuthCommand implements BasicCommand {
         });
     }
 
+    private void handlePasswordCommand(CommandSender sender, String[] args) {
+        if (args.length < 2) {
+            PaperChatUI.sendError(sender, "Usage: /mauthadmin password <set|code> <player> [newPassword|expiry]");
+            return;
+        }
+        String mode = args[1].toLowerCase(Locale.ROOT);
+        switch (mode) {
+            case "set" -> {
+                if (!hasPermission(sender, PermissionNodes.ADMIN_PASSWORD_SET)) {
+                    PaperChatUI.sendError(sender, "You do not have permission to directly set passwords!");
+                    return;
+                }
+                if (args.length < 4) {
+                    PaperChatUI.sendError(sender, "Usage: /mauthadmin password set <player> <newPassword>");
+                    return;
+                }
+                handleSetPassword(sender, args[2], args[3]);
+            }
+            case "code" -> {
+                if (!hasPermission(sender, PermissionNodes.ADMIN_PASSWORD_CODE)) {
+                    PaperChatUI.sendError(sender, "You do not have permission to generate password reset codes!");
+                    return;
+                }
+                if (args.length < 3) {
+                    PaperChatUI.sendError(sender, "Usage: /mauthadmin password code <player> [expiry]");
+                    return;
+                }
+                String rawExpiry = args.length >= 4
+                        ? String.join(" ", Arrays.copyOfRange(args, 3, args.length))
+                        : null;
+                handleGenerateResetCode(sender, args[2], rawExpiry);
+            }
+            default -> PaperChatUI.sendError(sender, "Usage: /mauthadmin password <set|code> <player> [newPassword|expiry]");
+        }
+    }
+
+    private void handleGenerateResetCode(CommandSender sender, String target, String rawExpiry) {
+        if (plugin.getPasswordResetRepository() == null) {
+            PaperChatUI.sendError(sender, "Password reset repository is not initialized.");
+            return;
+        }
+        long expirySeconds;
+        try {
+            expirySeconds = DurationParser.parseResetExpirySeconds(rawExpiry);
+        } catch (IllegalArgumentException ex) {
+            PaperChatUI.sendError(sender, ex.getMessage());
+            return;
+        }
+
+        plugin.getAuthRepository().findByUsername(target).thenAccept(optPlayer -> {
+            if (optPlayer.isEmpty() || !optPlayer.get().isRegistered()) {
+                PaperChatUI.sendError(sender, "Player <yellow>" + target + "</yellow> is not registered!");
+                return;
+            }
+            AuthPlayer player = optPlayer.get();
+            if (player.isOfficial()) {
+                PaperChatUI.sendError(sender, "Official accounts do not have a password!");
+                return;
+            }
+            String resetCode = AuthService.generateResetCode();
+            UUID actorUuid = (sender instanceof Player p) ? p.getUniqueId() : null;
+            String actorName = (sender instanceof Player p) ? p.getName() : "CONSOLE";
+            String humanDuration = DurationParser.formatDuration(expirySeconds);
+
+            plugin.getPasswordResetRepository()
+                    .saveResetCode(player.getUuid(), player.getUsername(), resetCode, actorUuid, actorName, expirySeconds)
+                    .thenAccept(saved -> {
+                        if (!saved) {
+                            PaperChatUI.sendError(sender, "Failed storing password reset code for <yellow>" + player.getUsername() + "</yellow>.");
+                            return;
+                        }
+                        logAdmin(sender, ActivityEventType.ADMIN_PASSWORD_CODE, player.getUuid(), player.getUsername(),
+                                "Expires in " + humanDuration);
+                        SchedulerUtil.runSender(plugin, sender, () -> {
+                            PaperChatUI.sendSuccess(sender, "Generated reset code for <yellow>" + player.getUsername()
+                                    + "</yellow> (valid for <aqua>" + humanDuration + "</aqua>):");
+                            var clickable = MiniMessage.miniMessage()
+                                    .deserialize("  <color:#ffa502>»</color> <gray>Code:</gray> <gold><b>" + resetCode
+                                            + "</b></gold> <dark_gray>(Click to copy)</dark_gray>")
+                                    .clickEvent(ClickEvent.copyToClipboard(resetCode))
+                                    .hoverEvent(HoverEvent.showText(MiniMessage.miniMessage()
+                                            .deserialize("<yellow>Click to copy code <white>" + resetCode + "</white></yellow>")));
+                            sender.sendMessage(clickable);
+                            PaperChatUI.sendInfo(sender, "Player command: <yellow>/resetpassword " + resetCode + " &lt;new&gt; &lt;repeat&gt;</yellow>");
+                        });
+                    });
+        });
+    }
+
     private void handleSetPassword(CommandSender sender, String target, String newPassword) {
         if (newPassword.length() < 6 || newPassword.length() > 32) {
             PaperChatUI.sendError(sender, "Password length must be between 6 and 32 characters!");
@@ -396,12 +465,16 @@ public class AdminAuthCommand implements BasicCommand {
             }
 
             AuthPlayer player = optPlayer.get();
+            if (player.isOfficial()) {
+                PaperChatUI.sendError(sender, "Official accounts do not have a password!");
+                return;
+            }
             CompletableFuture.supplyAsync(
                     () -> BCrypt.hashpw(newPassword, BCrypt.gensalt(10)),
                     PluginExecutors.safeBcryptExecutor(plugin.getPlatformAdapter())
             ).thenCompose(hash -> plugin.getAuthRepository().updatePassword(player.getUuid(), hash))
              .thenRun(() -> {
-                 logAdmin(sender, ActivityEventType.ADMIN_SETPASSWORD, player.getUuid(), player.getUsername(), "Password reset by admin");
+                 logAdmin(sender, ActivityEventType.ADMIN_PASSWORD_SET, player.getUuid(), player.getUsername(), "Password set by admin");
                  PaperChatUI.sendSuccess(sender, "Password for <yellow>" + player.getUsername() + "</yellow> was successfully updated!");
              });
         });
@@ -517,9 +590,23 @@ public class AdminAuthCommand implements BasicCommand {
     }
 
     private void handleExemptAlt(CommandSender sender, String[] args) {
-        String action = args[1].toLowerCase();
+        if (args.length < 2) {
+            if (!hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_ADD)
+                    && !hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_REMOVE)
+                    && !hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_LIST)) {
+                PaperChatUI.sendError(sender, "You do not have permission to manage alt exemptions!");
+                return;
+            }
+            PaperChatUI.sendError(sender, "Usage: /mauthadmin exemptalt <add|remove|list> [target] [reason]");
+            return;
+        }
+        String action = args[1].toLowerCase(Locale.ROOT);
         switch (action) {
             case "add" -> {
+                if (!hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_ADD)) {
+                    PaperChatUI.sendError(sender, "You do not have permission to add alt exemptions!");
+                    return;
+                }
                 if (args.length < 3) {
                     PaperChatUI.sendError(sender, "Usage: /mauthadmin exemptalt add <player|ip> [reason]");
                     return;
@@ -537,6 +624,10 @@ public class AdminAuthCommand implements BasicCommand {
                 });
             }
             case "remove", "del" -> {
+                if (!hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_REMOVE)) {
+                    PaperChatUI.sendError(sender, "You do not have permission to remove alt exemptions!");
+                    return;
+                }
                 if (args.length < 3) {
                     PaperChatUI.sendError(sender, "Usage: /mauthadmin exemptalt remove <player|ip>");
                     return;
@@ -552,6 +643,10 @@ public class AdminAuthCommand implements BasicCommand {
                 });
             }
             case "list" -> {
+                if (!hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_LIST)) {
+                    PaperChatUI.sendError(sender, "You do not have permission to list alt exemptions!");
+                    return;
+                }
                 plugin.getAltRepository().getExemptions().thenAccept(list -> {
                     SchedulerUtil.runSender(plugin, sender, () -> {
                         PaperChatUI.sendHeader(sender, "MAPPLEAUTH", "ALT EXEMPTIONS LIST");
@@ -577,7 +672,7 @@ public class AdminAuthCommand implements BasicCommand {
         PaperChatUI.sendItem(sender, "/mauthadmin alts <player>", "<gray>Scan all associated alt accounts</gray>");
         PaperChatUI.sendItem(sender, "/mauthadmin checkip <ip>", "<gray>Audit accounts seen on an IP address</gray>");
         PaperChatUI.sendItem(sender, "/mauthadmin exemptalt <add|rem|list>", "<gray>Manage alt account exemptions</gray>");
-        PaperChatUI.sendItem(sender, "/mauthadmin setpassword <player> <pw>", "<gray>Reset player account password</gray>");
+        PaperChatUI.sendItem(sender, "/mauthadmin password <set|code> <player> [pw|expiry]", "<gray>Set password or generate temporary reset code</gray>");
         PaperChatUI.sendItem(sender, "/mauthadmin unregister <player>", "<gray>Delete player account from database</gray>");
         PaperChatUI.sendItem(sender, "/mauthadmin lock <player>", "<gray>Designate account as Official Account</gray>");
         PaperChatUI.sendItem(sender, "/mauthadmin unlock <player>", "<gray>Unlock official account designation</gray>");
@@ -590,63 +685,87 @@ public class AdminAuthCommand implements BasicCommand {
     @Override
     public @NotNull Collection<String> suggest(@NotNull CommandSourceStack source, @NotNull String[] args) {
         CommandSender sender = source.getSender();
-        List<String> completions = new ArrayList<>();
-        if (!canUse(sender)) return completions;
+        if (!canUse(sender)) {
+            return List.of();
+        }
+        String current = TabCompleteUtil.lastArg(args);
+        List<String> candidates = new ArrayList<>();
 
         if (args.length <= 1) {
-            if (hasPermission(sender, "mappleauth.admin.log") || hasPermission(sender, "mappleauth.admin.logs")) {
-                completions.add("log");
+            if (hasPermission(sender, PermissionNodes.ADMIN_LOG_VIEW)) candidates.add("log");
+            if (hasPermission(sender, PermissionNodes.ADMIN_INFO)) {
+                candidates.add("info");
+                candidates.add("profile");
             }
-            if (hasPermission(sender, "mappleauth.admin.info") || hasPermission(sender, "mappleauth.admin.profile")) {
-                completions.add("info");
-                completions.add("profile");
+            if (hasPermission(sender, PermissionNodes.ADMIN_ALTS_SCAN)) candidates.add("alts");
+            if (hasPermission(sender, PermissionNodes.ADMIN_CHECKIP)) candidates.add("checkip");
+            if (hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_ADD)
+                    || hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_REMOVE)
+                    || hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_LIST)) {
+                candidates.add("exemptalt");
             }
-            if (hasPermission(sender, "mappleauth.admin.alts")) completions.add("alts");
-            if (hasPermission(sender, "mappleauth.admin.checkip")) completions.add("checkip");
-            if (hasPermission(sender, "mappleauth.admin.exemptalt")) completions.add("exemptalt");
-            if (hasPermission(sender, "mappleauth.admin.setpassword")) completions.add("setpassword");
-            if (hasPermission(sender, "mappleauth.admin.unregister")) completions.add("unregister");
-            if (hasPermission(sender, "mappleauth.admin.lock")) completions.add("lock");
-            if (hasPermission(sender, "mappleauth.admin.unlock")) completions.add("unlock");
-            if (hasPermission(sender, "mappleauth.admin.forcelink")) completions.add("forcelink");
-            if (hasPermission(sender, "mappleauth.admin.unlink")) completions.add("unlink");
-            if (sender.hasPermission("mappleauth.admin.reload") || sender.isOp()) {
-                completions.add("reload");
+            if (hasPermission(sender, PermissionNodes.ADMIN_PASSWORD_SET)
+                    || hasPermission(sender, PermissionNodes.ADMIN_PASSWORD_CODE)) {
+                candidates.add("password");
             }
+            if (hasPermission(sender, PermissionNodes.ADMIN_UNREGISTER)) candidates.add("unregister");
+            if (hasPermission(sender, PermissionNodes.ADMIN_LOCK)) candidates.add("lock");
+            if (hasPermission(sender, PermissionNodes.ADMIN_UNLOCK)) candidates.add("unlock");
+            if (hasPermission(sender, PermissionNodes.ADMIN_FORCELINK)) candidates.add("forcelink");
+            if (hasPermission(sender, PermissionNodes.ADMIN_UNLINK)) candidates.add("unlink");
+            if (hasPermission(sender, PermissionNodes.ADMIN_RELOAD)) candidates.add("reload");
         } else if (args.length == 2) {
-            if (args[0].equalsIgnoreCase("exemptalt")) {
-                if (hasPermission(sender, "mappleauth.admin.exemptalt")) {
-                    completions.add("add");
-                    completions.add("remove");
-                    completions.add("list");
-                }
-            } else if (args[0].equalsIgnoreCase("log") || args[0].equalsIgnoreCase("logs")) {
-                if (hasPermission(sender, "mappleauth.admin.log") || hasPermission(sender, "mappleauth.admin.logs")) {
-                    completions.add("all");
+            String sub = args[0].toLowerCase(Locale.ROOT);
+            if ("password".equals(sub)) {
+                if (hasPermission(sender, PermissionNodes.ADMIN_PASSWORD_SET)) candidates.add("set");
+                if (hasPermission(sender, PermissionNodes.ADMIN_PASSWORD_CODE)) candidates.add("code");
+            } else if ("exemptalt".equals(sub)) {
+                if (hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_ADD)) candidates.add("add");
+                if (hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_REMOVE)) candidates.add("remove");
+                if (hasPermission(sender, PermissionNodes.ADMIN_EXEMPTALT_LIST)) candidates.add("list");
+            } else if ("log".equals(sub) || "logs".equals(sub)) {
+                if (hasPermission(sender, PermissionNodes.ADMIN_LOG_VIEW)) {
+                    candidates.add("all");
                     for (Player p : plugin.getServer().getOnlinePlayers()) {
-                        completions.add(p.getName());
+                        candidates.add(p.getName());
                     }
                 }
-            } else {
+            } else if (!"reload".equals(sub) && !"checkip".equals(sub)) {
                 for (Player p : plugin.getServer().getOnlinePlayers()) {
-                    completions.add(p.getName());
+                    candidates.add(p.getName());
                 }
             }
-        } else if (args.length >= 3 && args.length <= 7
-                && (args[0].equalsIgnoreCase("log") || args[0].equalsIgnoreCase("logs"))) {
-            if (hasPermission(sender, "mappleauth.admin.log") || hasPermission(sender, "mappleauth.admin.logs")) {
-                Set<String> selected = new HashSet<>();
-                for (int i = 2; i < args.length - 1; i++) {
-                    selected.add(args[i].toUpperCase(Locale.ROOT));
+        } else if (args.length == 3) {
+            String sub = args[0].toLowerCase(Locale.ROOT);
+            if ("password".equals(sub) && ("set".equalsIgnoreCase(args[1]) || "code".equalsIgnoreCase(args[1]))) {
+                for (Player p : plugin.getServer().getOnlinePlayers()) {
+                    candidates.add(p.getName());
                 }
-                for (String ev : ActivityEventType.allNames()) {
-                    if (!selected.contains(ev)) {
-                        completions.add(ev);
-                    }
+            } else if ("exemptalt".equals(sub) && ("add".equalsIgnoreCase(args[1]) || "remove".equalsIgnoreCase(args[1]))) {
+                for (Player p : plugin.getServer().getOnlinePlayers()) {
+                    candidates.add(p.getName());
+                }
+            } else if (("log".equals(sub) || "logs".equals(sub)) && hasPermission(sender, PermissionNodes.ADMIN_LOG_VIEW)) {
+                candidates.addAll(ActivityEventType.allNames());
+            }
+        } else if (args.length == 4 && "password".equalsIgnoreCase(args[0]) && "code".equalsIgnoreCase(args[1])) {
+            if (hasPermission(sender, PermissionNodes.ADMIN_PASSWORD_CODE)) {
+                candidates.addAll(DurationParser.RESET_EXPIRY_SUGGESTIONS);
+            }
+        } else if (args.length >= 4 && args.length <= 7
+                && ("log".equalsIgnoreCase(args[0]) || "logs".equalsIgnoreCase(args[0]))
+                && hasPermission(sender, PermissionNodes.ADMIN_LOG_VIEW)) {
+            Set<String> selected = new HashSet<>();
+            for (int i = 2; i < args.length - 1; i++) {
+                selected.add(args[i].toUpperCase(Locale.ROOT));
+            }
+            for (String ev : ActivityEventType.allNames()) {
+                if (!selected.contains(ev)) {
+                    candidates.add(ev);
                 }
             }
         }
 
-        return completions;
+        return TabCompleteUtil.filterAndSort(candidates, current);
     }
 }

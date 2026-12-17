@@ -21,14 +21,17 @@ import net.mappleproject.mappleauth.database.AuthRepository;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository;
 import net.mappleproject.mappleauth.database.DatabaseManager;
 import net.mappleproject.mappleauth.database.MojangCacheRepository;
+import net.mappleproject.mappleauth.database.PasswordResetRepository;
 import net.mappleproject.mappleauth.floodgate.FloodgateService;
 import net.mappleproject.mappleauth.mojang.MojangService;
 import net.mappleproject.mappleauth.service.ActivityLogService;
 import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
+import net.mappleproject.mappleauth.service.ResetCodeGuard;
 import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.PluginExecutors;
+import net.mappleproject.mappleauth.util.StartupBannerFormatter;
 import org.slf4j.Logger;
 
 import java.nio.file.Path;
@@ -37,7 +40,7 @@ import java.util.UUID;
 @Plugin(
         id = "mappleauth",
         name = "MappleAuth",
-        version = "1.2.0",
+        version = "1.3.0",
         description = "Modern Hybrid Authentication System for Velocity, BungeeCord, and Paper",
         authors = {"MappleProject"},
         dependencies = {
@@ -89,9 +92,9 @@ public class VelocityMappleAuth {
 
         PluginConfig config = new YamlPluginConfig(dataDirectory.resolve("config.yml"));
         if (generatedSecret) {
-            String secret = config.getString("proxy.bridge.shared-secret", "");
+            String secret = config.getString("proxy.auth-lobby.shared-secret", config.getString("proxy.bridge.shared-secret", ""));
             julLogger.info("========================================================");
-            julLogger.info("  Generated a new proxy.bridge.shared-secret in config.yml");
+            julLogger.info("  Generated a new proxy.auth-lobby.shared-secret in config.yml");
             julLogger.info("  Copy this exact secret to your Auth/Lobby Paper config.yml:");
             julLogger.info("  " + secret);
             julLogger.info("========================================================");
@@ -126,6 +129,7 @@ public class VelocityMappleAuth {
         BedrockSyncRepository bedrockSyncRepository = new BedrockSyncRepository(platformAdapter, databaseManager);
         AltRepository altRepository = new AltRepository(platformAdapter, databaseManager);
         ActivityLogRepository activityLogRepository = new ActivityLogRepository(platformAdapter, databaseManager);
+        PasswordResetRepository passwordResetRepository = new PasswordResetRepository(platformAdapter, databaseManager);
 
         MojangService mojangService = new MojangService(platformAdapter, mojangCacheRepository);
         FloodgateService floodgateService = new FloodgateService(platformAdapter);
@@ -141,6 +145,7 @@ public class VelocityMappleAuth {
         if (this.bedrockSyncService != null) {
             this.bedrockSyncService.setActivityLogService(this.activityLogService);
         }
+        ResetCodeGuard resetCodeGuard = new ResetCodeGuard();
 
         BridgeCodec bridgeCodec = BridgeCodec.fromConfig(config);
         ProxyBridgeMessenger messenger = new ProxyBridgeMessenger() {
@@ -182,7 +187,9 @@ public class VelocityMappleAuth {
         );
         AuthService authService = new AuthService(platformAdapter, authRepository, sessionManager);
         this.sessionManager.setActivityLogService(this.activityLogService);
+        this.sessionManager.setResetCodeGuard(resetCodeGuard);
         authService.setActivityLogService(this.activityLogService);
+        authService.setPasswordResetSupport(passwordResetRepository, resetCodeGuard);
 
         ProxyCommandProcessor commandProcessor = new ProxyCommandProcessor(
                 platformAdapter,
@@ -210,13 +217,25 @@ public class VelocityMappleAuth {
                 }
         );
         commandProcessor.setActivityLogService(this.activityLogService);
+        commandProcessor.setPasswordResetRepository(passwordResetRepository);
 
         proxy.getChannelRegistrar().register(VelocityServerGuard.BRIDGE_CHANNEL);
         proxy.getEventManager().register(this, new VelocityPreLoginListener(platformAdapter, sessionManager, floodgateService));
         proxy.getEventManager().register(this, new VelocityServerGuard(platformAdapter, proxy, sessionManager));
         VelocityCommands.registerAll(this, platformAdapter, commandProcessor);
 
-        julLogger.info("MappleAuth Proxy v1.2.0 initialized (Velocity, Floodgate=" + floodgateService.isFloodgateInstalled() + ", Bridge=" + sessionManager.isBridgeEnabled() + ")");
+        StartupBannerFormatter.logStartupBanner(
+                julLogger,
+                "1.3.0",
+                "Velocity Proxy",
+                "VELOCITY PROXY",
+                java.util.List.of(
+                        "Storage: " + databaseManager.getDatabaseType().name(),
+                        "Floodgate / SJB: " + (floodgateService.isFloodgateInstalled() ? "ENABLED" : "Java-only"),
+                        "Auth-Lobby Sync: " + (sessionManager.isBridgeEnabled() ? "ENABLED" : "DISABLED")
+                ),
+                !lockdownMode
+        );
         this.logFilter = VelocitySensitiveCommandFilter.install();
     }
 

@@ -17,9 +17,9 @@ class UniversalJarPackageVerifyTest {
 
     @Test
     void shadedUniversalJarContainsAllPlatformsRelocationsAndNoForbiddenPlatformApis() throws Exception {
-        Path jarPath = Files.exists(Path.of("..", "target", "MappleAuth-1.2.0.jar"))
-                ? Path.of("..", "target", "MappleAuth-1.2.0.jar")
-                : Path.of("target", "MappleAuth-1.2.0.jar");
+        Path jarPath = Files.exists(Path.of("..", "target", "MappleAuth-1.3.0.jar"))
+                ? Path.of("..", "target", "MappleAuth-1.3.0.jar")
+                : Path.of("target", "MappleAuth-1.3.0.jar");
         assertTrue(Files.isRegularFile(jarPath), "Expected shaded universal JAR at " + jarPath.toAbsolutePath());
 
         Set<String> names = new HashSet<>();
@@ -54,7 +54,7 @@ class UniversalJarPackageVerifyTest {
             assertTrue(names.contains("bungee.yml"));
             assertTrue(names.contains("configs/config-standalone.yml"));
             assertTrue(names.contains("configs/config-proxy.yml"));
-            assertTrue(names.contains("configs/config-paper-bridge.yml"));
+            assertTrue(names.contains("configs/config-auth-lobby.yml"));
             assertTrue(hasHikari, "Relocated HikariCP classes missing");
             assertTrue(hasBcrypt, "Relocated jBCrypt classes missing");
             assertTrue(hasSnakeyaml, "Relocated SnakeYAML classes missing");
@@ -64,9 +64,9 @@ class UniversalJarPackageVerifyTest {
             String bungeeYml = new String(jar.getInputStream(jar.getEntry("bungee.yml")).readAllBytes(), StandardCharsets.UTF_8);
             String velocityJson = new String(jar.getInputStream(jar.getEntry("velocity-plugin.json")).readAllBytes(), StandardCharsets.UTF_8);
 
-            assertTrue(paperYml.contains("version: '1.2.0'") || paperYml.contains("version: 1.2.0"), paperYml);
-            assertTrue(bungeeYml.contains("version: '1.2.0'") || bungeeYml.contains("version: 1.2.0"), bungeeYml);
-            assertTrue(velocityJson.contains("\"version\":\"1.2.0\"") || velocityJson.contains("\"version\": \"1.2.0\""), velocityJson);
+            assertTrue(paperYml.contains("version: '1.3.0'") || paperYml.contains("version: 1.3.0"), paperYml);
+            assertTrue(bungeeYml.contains("version: '1.3.0'") || bungeeYml.contains("version: 1.3.0"), bungeeYml);
+            assertTrue(velocityJson.contains("\"version\":\"1.3.0\"") || velocityJson.contains("\"version\": \"1.3.0\""), velocityJson);
         }
     }
 }

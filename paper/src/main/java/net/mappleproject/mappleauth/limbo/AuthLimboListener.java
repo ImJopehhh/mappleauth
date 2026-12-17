@@ -25,7 +25,7 @@ import java.util.Set;
 public class AuthLimboListener implements Listener {
 
     private static final Set<String> ALLOWED_COMMANDS = Set.of(
-        "login", "l", "register", "reg", "mappleauth", "mauth", "help"
+        "login", "l", "register", "reg", "resetpassword", "resetpw", "mappleauth", "mauth", "help"
     );
 
     public static boolean isAllowedLimboCommand(String rawMessage) {

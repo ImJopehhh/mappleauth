@@ -6,7 +6,9 @@ import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.PaperChatUI;
+import net.mappleproject.mappleauth.util.PermissionNodes;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
+import net.mappleproject.mappleauth.util.TabCompleteUtil;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.jetbrains.annotations.NotNull;
@@ -39,11 +41,11 @@ public class MemberAuthCommand {
     }
 
     private boolean hasPermission(Player player, String subPerm) {
-        return player.hasPermission("mappleauth.player.*") || player.hasPermission(subPerm) || player.isOp();
+        return player.isOp() || PermissionNodes.hasHierarchicalPermission(player::hasPermission, subPerm);
     }
 
     private static final java.util.Set<String> ADMIN_SUBCOMMANDS = java.util.Set.of(
-            "reload", "info", "log", "logs", "setpassword", "unregister", "lock", "unlock",
+            "reload", "info", "log", "logs", "password", "unregister", "lock", "unlock",
             "forcelink", "unlink", "alts", "checkip", "exemptalt"
     );
 
@@ -82,14 +84,14 @@ public class MemberAuthCommand {
             return;
         }
 
-        if (plugin.isProxyBridgeMode()) {
+        if (plugin.isProxyBridgeMode() || plugin.isProxyGuardOnlyMode()) {
             PaperChatUI.sendInfo(player, "Authentication is managed by the Proxy. Use the standard command without a namespace prefix.");
             return;
         }
 
         // 1. Direct Shortcuts (/login, /l)
         if (cmdName.equals("login") || cmdName.equals("l")) {
-            if (!hasPermission(player, "mappleauth.player.login")) {
+            if (!hasPermission(player, PermissionNodes.PLAYER_LOGIN)) {
                 PaperChatUI.sendError(player, "You do not have permission to use this command!");
                 return;
             }
@@ -103,7 +105,7 @@ public class MemberAuthCommand {
 
         // 2. Direct Shortcuts (/register, /reg)
         if (cmdName.equals("register") || cmdName.equals("reg")) {
-            if (!hasPermission(player, "mappleauth.player.register")) {
+            if (!hasPermission(player, PermissionNodes.PLAYER_REGISTER)) {
                 PaperChatUI.sendError(player, "You do not have permission to use this command!");
                 return;
             }
@@ -117,7 +119,7 @@ public class MemberAuthCommand {
 
         // 3. Direct Shortcuts (/logout)
         if (cmdName.equals("logout")) {
-            if (!hasPermission(player, "mappleauth.player.logout")) {
+            if (!hasPermission(player, PermissionNodes.PLAYER_LOGOUT)) {
                 PaperChatUI.sendError(player, "You do not have permission to use this command!");
                 return;
             }
@@ -127,7 +129,7 @@ public class MemberAuthCommand {
 
         // 4. Direct Shortcuts (/changepassword, /changepw)
         if (cmdName.equals("changepassword") || cmdName.equals("changepw")) {
-            if (!hasPermission(player, "mappleauth.player.changepassword")) {
+            if (!hasPermission(player, PermissionNodes.PLAYER_CHANGEPASSWORD)) {
                 PaperChatUI.sendError(player, "You do not have permission to use this command!");
                 return;
             }
@@ -139,9 +141,24 @@ public class MemberAuthCommand {
             return;
         }
 
+        // 4b. Direct Shortcuts (/resetpassword, /resetpw)
+        if (cmdName.equals("resetpassword") || cmdName.equals("resetpw")) {
+            if (!hasPermission(player, PermissionNodes.PLAYER_RESETPASSWORD)) {
+                PaperChatUI.sendError(player, "You do not have permission to use this command!");
+                return;
+            }
+            if (args.length < 3) {
+                PaperChatUI.sendError(player, "Usage: /resetpassword <code> <newpassword> <repeatpassword>");
+                return;
+            }
+            plugin.getAuthService().resetPasswordWithCode(plugin.wrapPlayer(player), args[0], args[1], args[2]);
+            return;
+        }
+
         // 5. Direct Shortcuts (/sync)
         if (cmdName.equals("sync")) {
-            if (!hasPermission(player, "mappleauth.player.sync")) {
+            boolean wantsUnlink = args.length > 0 && args[0].equalsIgnoreCase("unlink");
+            if (!hasPermission(player, wantsUnlink ? PermissionNodes.PLAYER_SYNC_UNLINK : PermissionNodes.PLAYER_SYNC_LINK)) {
                 PaperChatUI.sendError(player, "You do not have permission to use this command!");
                 return;
             }
@@ -158,7 +175,7 @@ public class MemberAuthCommand {
         String sub = args[0].toLowerCase();
         switch (sub) {
             case "login" -> {
-                if (!hasPermission(player, "mappleauth.player.login")) {
+                if (!hasPermission(player, PermissionNodes.PLAYER_LOGIN)) {
                     PaperChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
@@ -169,7 +186,7 @@ public class MemberAuthCommand {
                 plugin.getAuthService().login(plugin.wrapPlayer(player), args[1]);
             }
             case "register" -> {
-                if (!hasPermission(player, "mappleauth.player.register")) {
+                if (!hasPermission(player, PermissionNodes.PLAYER_REGISTER)) {
                     PaperChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
@@ -180,14 +197,14 @@ public class MemberAuthCommand {
                 plugin.getAuthService().register(plugin.wrapPlayer(player), args[1], args[2]);
             }
             case "logout" -> {
-                if (!hasPermission(player, "mappleauth.player.logout")) {
+                if (!hasPermission(player, PermissionNodes.PLAYER_LOGOUT)) {
                     PaperChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
                 plugin.getAuthService().logout(plugin.wrapPlayer(player));
             }
             case "changepassword", "changepw" -> {
-                if (!hasPermission(player, "mappleauth.player.changepassword")) {
+                if (!hasPermission(player, PermissionNodes.PLAYER_CHANGEPASSWORD)) {
                     PaperChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
@@ -197,19 +214,31 @@ public class MemberAuthCommand {
                 }
                 plugin.getAuthService().changePassword(plugin.wrapPlayer(player), args[1], args[2]);
             }
+            case "resetpassword", "resetpw" -> {
+                if (!hasPermission(player, PermissionNodes.PLAYER_RESETPASSWORD)) {
+                    PaperChatUI.sendError(player, "You do not have permission to use this command!");
+                    return;
+                }
+                if (args.length < 4) {
+                    PaperChatUI.sendError(player, "Usage: /mauth resetpassword <code> <newpassword> <repeatpassword>");
+                    return;
+                }
+                plugin.getAuthService().resetPasswordWithCode(plugin.wrapPlayer(player), args[1], args[2], args[3]);
+            }
             case "profile" -> {
-                if (!hasPermission(player, "mappleauth.player.profile")) {
+                if (!hasPermission(player, PermissionNodes.PLAYER_PROFILE)) {
                     PaperChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
                 handleProfile(player);
             }
             case "sync" -> {
-                if (!hasPermission(player, "mappleauth.player.sync")) {
+                String[] syncArgs = args.length > 1 ? java.util.Arrays.copyOfRange(args, 1, args.length) : new String[0];
+                boolean wantsUnlink = syncArgs.length > 0 && syncArgs[0].equalsIgnoreCase("unlink");
+                if (!hasPermission(player, wantsUnlink ? PermissionNodes.PLAYER_SYNC_UNLINK : PermissionNodes.PLAYER_SYNC_LINK)) {
                     PaperChatUI.sendError(player, "You do not have permission to use this command!");
                     return;
                 }
-                String[] syncArgs = args.length > 1 ? java.util.Arrays.copyOfRange(args, 1, args.length) : new String[0];
                 handleSync(player, syncArgs);
             }
             default -> sendMemberHelp(player);
@@ -292,27 +321,28 @@ public class MemberAuthCommand {
         PaperChatUI.sendItem(player, "/register <pw> <pw>", "<gray>Register a new account</gray>");
         PaperChatUI.sendItem(player, "/logout", "<gray>Log out and end active session</gray>");
         PaperChatUI.sendItem(player, "/changepassword <old> <new>", "<gray>Change your account password</gray>");
+        PaperChatUI.sendItem(player, "/resetpassword <code> <new> <repeat>", "<gray>Reset forgotten password with reset code</gray>");
         PaperChatUI.sendItem(player, "/sync [code|name|unlink]", "<gray>Synchronize Bedrock and Java accounts</gray>");
         PaperChatUI.sendItem(player, "/mauth profile", "<gray>View your account profile</gray>");
         PaperChatUI.sendFooter(player);
     }
 
     private List<String> handleSuggest(String cmdName, String[] args) {
-        List<String> completions = new ArrayList<>();
+        List<String> candidates = new ArrayList<>();
+        String current = TabCompleteUtil.lastArg(args);
         if (cmdName.equals("mappleauth") || cmdName.equals("mauth")) {
             if (args.length <= 1) {
-                completions.add("login");
-                completions.add("register");
-                completions.add("logout");
-                completions.add("changepassword");
-                completions.add("profile");
-                completions.add("sync");
+                candidates.add("login");
+                candidates.add("register");
+                candidates.add("logout");
+                candidates.add("changepassword");
+                candidates.add("resetpassword");
+                candidates.add("profile");
+                candidates.add("sync");
             }
-        } else if (cmdName.equals("sync")) {
-            if (args.length <= 1) {
-                completions.add("unlink");
-            }
+        } else if (cmdName.equals("sync") && args.length <= 1) {
+            candidates.add("unlink");
         }
-        return completions;
+        return TabCompleteUtil.filterAndSort(candidates, current);
     }
 }

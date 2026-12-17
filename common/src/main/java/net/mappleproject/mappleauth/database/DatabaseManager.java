@@ -255,6 +255,18 @@ public class DatabaseManager {
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
                 """;
 
+            String createResetCodesTable = """
+                CREATE TABLE IF NOT EXISTS mappleauth_reset_codes (
+                    target_uuid VARCHAR(36) NOT NULL PRIMARY KEY,
+                    target_username VARCHAR(16) NOT NULL,
+                    code_hash VARCHAR(64) NOT NULL,
+                    created_by_uuid VARCHAR(36) DEFAULT NULL,
+                    created_by_name VARCHAR(32) NOT NULL,
+                    created_at DATETIME NOT NULL,
+                    expires_at DATETIME NOT NULL
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+                """;
+
             stmt.execute(createAuthUsersTable);
             stmt.execute(createMojangCacheTable);
             stmt.execute(createLinksTable);
@@ -262,6 +274,7 @@ public class DatabaseManager {
             stmt.execute(createIpHistoryTable);
             stmt.execute(createAltExemptionsTable);
             stmt.execute(createActivityLogsTable);
+            stmt.execute(createResetCodesTable);
 
             // Cleanup old legacy SJB tables
             executeIgnore(stmt, "DROP TABLE IF EXISTS auth_sync_tokens;");
@@ -281,6 +294,7 @@ public class DatabaseManager {
             executeIgnore(stmt, "CREATE INDEX idx_actlog_name_dt ON mappleauth_activity_logs(player_name, event_datetime);");
             executeIgnore(stmt, "CREATE INDEX idx_actlog_uuid_dt ON mappleauth_activity_logs(player_uuid, event_datetime);");
             executeIgnore(stmt, "CREATE INDEX idx_actlog_type_dt ON mappleauth_activity_logs(event_type, event_datetime);");
+            executeIgnore(stmt, "CREATE INDEX idx_reset_codes_exp ON mappleauth_reset_codes(expires_at);");
 
             // Column migrations for existing tables
             executeIgnore(stmt, "ALTER TABLE mappleauth_users ADD COLUMN password_hash VARCHAR(255) DEFAULT NULL;");
@@ -396,6 +410,18 @@ public class DatabaseManager {
                 );
                 """;
 
+            String createResetCodesTable = """
+                CREATE TABLE IF NOT EXISTS mappleauth_reset_codes (
+                    target_uuid VARCHAR(36) NOT NULL PRIMARY KEY,
+                    target_username VARCHAR(16) NOT NULL,
+                    code_hash VARCHAR(64) NOT NULL,
+                    created_by_uuid VARCHAR(36) DEFAULT NULL,
+                    created_by_name VARCHAR(32) NOT NULL,
+                    created_at DATETIME NOT NULL,
+                    expires_at DATETIME NOT NULL
+                );
+                """;
+
             stmt.execute(createAuthUsersTable);
             stmt.execute(createMojangCacheTable);
             stmt.execute(createLinksTable);
@@ -403,6 +429,7 @@ public class DatabaseManager {
             stmt.execute(createIpHistoryTable);
             stmt.execute(createAltExemptionsTable);
             stmt.execute(createActivityLogsTable);
+            stmt.execute(createResetCodesTable);
 
             // Cleanup old legacy SJB tables
             executeIgnore(stmt, "DROP TABLE IF EXISTS auth_sync_tokens;");
@@ -433,6 +460,7 @@ public class DatabaseManager {
             executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_actlog_name_dt ON mappleauth_activity_logs(player_name, event_datetime);");
             executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_actlog_uuid_dt ON mappleauth_activity_logs(player_uuid, event_datetime);");
             executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_actlog_type_dt ON mappleauth_activity_logs(event_type, event_datetime);");
+            executeIgnore(stmt, "CREATE INDEX IF NOT EXISTS idx_reset_codes_exp ON mappleauth_reset_codes(expires_at);");
 
             plugin.getLogger().info("SQLite database tables & migrations initialized successfully.");
         } catch (SQLException e) {

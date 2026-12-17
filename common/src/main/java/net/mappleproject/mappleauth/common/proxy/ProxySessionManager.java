@@ -20,8 +20,10 @@ import net.mappleproject.mappleauth.service.ActivityLogService;
 import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
 import net.mappleproject.mappleauth.service.BedrockSyncService.ReclaimResult;
+import net.mappleproject.mappleauth.service.ResetCodeGuard;
 import net.mappleproject.mappleauth.util.AuthWelcomeTemplates;
 import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.DurationParser;
 import net.mappleproject.mappleauth.util.PluginExecutors;
 
 import java.sql.Timestamp;
@@ -130,6 +132,7 @@ public class ProxySessionManager implements AuthSessionGateway {
     private volatile BridgeCodec bridgeCodec;
     private volatile boolean lockdownMode;
     private volatile ActivityLogService activityLogService;
+    private volatile ResetCodeGuard resetCodeGuard;
     private final CancellableTask cleanupTask;
 
     public ProxySessionManager(
@@ -160,6 +163,9 @@ public class ProxySessionManager implements AuthSessionGateway {
             pendingPreLogins.entrySet().removeIf(e -> e.getValue().isExpired(now));
             activeLoginLocks.entrySet().removeIf(e -> (now - e.getValue()) > LOGIN_LOCK_TTL_MILLIS);
             ipLockouts.entrySet().removeIf(e -> now > e.getValue());
+            if (resetCodeGuard != null) {
+                resetCodeGuard.pruneExpired();
+            }
         }, 60L, 60L);
     }
 
@@ -193,6 +199,10 @@ public class ProxySessionManager implements AuthSessionGateway {
         this.activityLogService = activityLogService;
     }
 
+    public void setResetCodeGuard(ResetCodeGuard resetCodeGuard) {
+        this.resetCodeGuard = resetCodeGuard;
+    }
+
     @Override
     public boolean isSjbSession(UUID uuid) {
         ProxyAuthSession session = uuid != null ? sessions.get(uuid) : null;
@@ -204,7 +214,9 @@ public class ProxySessionManager implements AuthSessionGateway {
     }
 
     public boolean isBridgeEnabled() {
-        return plugin.getConfig().getBoolean("proxy.bridge.enabled", true) && bridgeCodec != null;
+        PluginConfig cfg = plugin.getConfig();
+        boolean enabled = cfg.getBoolean("proxy.auth-lobby.enabled", cfg.getBoolean("proxy.bridge.enabled", true));
+        return enabled && bridgeCodec != null;
     }
 
     public List<String> getAuthServers() {
@@ -643,6 +655,16 @@ public class ProxySessionManager implements AuthSessionGateway {
     ) {
         if (lockdownMode) {
             return CompletableFuture.completedFuture(LoginOutcome.deny(getServiceUnavailableMessage()));
+        }
+        if (resetCodeGuard != null) {
+            long resetLockSec = resetCodeGuard.getRemainingLockoutSeconds(uuid, ip);
+            if (resetLockSec > 0L) {
+                return CompletableFuture.completedFuture(LoginOutcome.deny(
+                        "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
+                                + "<red>Too many invalid password reset code attempts.</red><newline>"
+                                + "<gray>Locked for <yellow>" + DurationParser.formatDuration(resetLockSec) + "</yellow>. Please reconnect later.</gray>"
+                ));
+            }
         }
 
         String lockKey = buildLockKey(ip, username);

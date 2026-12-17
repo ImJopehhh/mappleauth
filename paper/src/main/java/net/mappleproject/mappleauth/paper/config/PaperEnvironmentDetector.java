@@ -16,29 +16,52 @@ public final class PaperEnvironmentDetector {
     private PaperEnvironmentDetector() {
     }
 
+    public record EnvironmentDiagnostics(
+            boolean velocityEnabled,
+            boolean velocitySecretMissing,
+            boolean bungeeEnabled,
+            EnvironmentProfile profile
+    ) {
+        public boolean isProxyForwardingEnabled() {
+            return velocityEnabled || bungeeEnabled;
+        }
+    }
+
     public static EnvironmentProfile detectProfile(Path serverRoot) {
         return isProxyForwardingEnabled(serverRoot) ? EnvironmentProfile.PAPER_BRIDGE : EnvironmentProfile.STANDALONE;
     }
 
     public static boolean isProxyForwardingEnabled(Path serverRoot) {
+        return inspectEnvironment(serverRoot).isProxyForwardingEnabled();
+    }
+
+    public static EnvironmentDiagnostics inspectEnvironment(Path serverRoot) {
         if (serverRoot == null) {
-            return false;
+            return new EnvironmentDiagnostics(false, false, false, EnvironmentProfile.STANDALONE);
         }
+        boolean velocityEnabled = false;
+        boolean velocitySecretMissing = false;
         Path paperGlobal = serverRoot.resolve("config").resolve("paper-global.yml");
         if (Files.isRegularFile(paperGlobal)) {
             YamlPluginConfig paperCfg = new YamlPluginConfig(paperGlobal);
             if (paperCfg.getBoolean("proxies.velocity.enabled", false)) {
-                return true;
+                velocityEnabled = true;
+                String secret = paperCfg.getString("proxies.velocity.secret", "");
+                velocitySecretMissing = (secret == null || secret.isBlank());
             }
         }
 
+        boolean bungeeEnabled = false;
         Path spigotYml = serverRoot.resolve("spigot.yml");
         if (Files.isRegularFile(spigotYml)) {
             YamlPluginConfig spigotCfg = new YamlPluginConfig(spigotYml);
             if (spigotCfg.getBoolean("settings.bungeecord", false)) {
-                return true;
+                bungeeEnabled = true;
             }
         }
-        return false;
+        EnvironmentProfile profile = (velocityEnabled || bungeeEnabled)
+                ? EnvironmentProfile.PAPER_BRIDGE
+                : EnvironmentProfile.STANDALONE;
+        return new EnvironmentDiagnostics(velocityEnabled, velocitySecretMissing, bungeeEnabled, profile);
     }
 }

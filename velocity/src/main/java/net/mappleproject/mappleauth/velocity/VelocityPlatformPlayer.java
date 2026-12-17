@@ -51,11 +51,18 @@ public class VelocityPlatformPlayer implements PlatformPlayer {
 
     @Override
     public boolean hasPermission(String permission) {
+        if (permission == null || permission.isBlank()) {
+            return false;
+        }
         Tristate state = player.getPermissionValue(permission);
         if (state != Tristate.UNDEFINED) {
             return state == Tristate.TRUE;
         }
-        return permission != null && permission.startsWith("mappleauth.player.");
+        if (net.mappleproject.mappleauth.util.PermissionNodes.hasHierarchicalPermission(
+                node -> player.getPermissionValue(node) == Tristate.TRUE, permission)) {
+            return true;
+        }
+        return permission.startsWith("mappleauth.player.");
     }
 
     @Override

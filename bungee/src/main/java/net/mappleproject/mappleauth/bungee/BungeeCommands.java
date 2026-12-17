@@ -19,6 +19,7 @@ public final class BungeeCommands {
         registerMember(pm, plugin, platform, processor, "register", "reg");
         registerMember(pm, plugin, platform, processor, "logout");
         registerMember(pm, plugin, platform, processor, "changepassword", "changepw");
+        registerMember(pm, plugin, platform, processor, "resetpassword", "resetpw");
         registerMember(pm, plugin, platform, processor, "sync");
         registerMember(pm, plugin, platform, processor, "mappleauth", "mauth");
 
@@ -55,7 +56,7 @@ public final class BungeeCommands {
 
         @Override
         public boolean hasPermission(CommandSender sender) {
-            return processor.canUseAdminCommand(platform.wrapSender(sender));
+            return processor.canUseMemberCommand(platform.wrapSender(sender), primary);
         }
 
         @Override

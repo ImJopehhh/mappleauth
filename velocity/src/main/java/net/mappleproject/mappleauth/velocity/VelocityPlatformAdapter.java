@@ -130,7 +130,8 @@ public class VelocityPlatformAdapter implements PlatformAdapter {
     public void broadcastWithPermission(String permission, String miniMessage) {
         Component component = MM.deserialize(miniMessage != null ? miniMessage : "");
         for (Player player : proxy.getAllPlayers()) {
-            if (player.hasPermission(permission)) {
+            if (net.mappleproject.mappleauth.util.PermissionNodes.hasHierarchicalPermission(
+                    p -> wrapPlayer(player).hasPermission(p), permission)) {
                 player.sendMessage(component);
             }
         }

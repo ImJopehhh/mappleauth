@@ -22,6 +22,10 @@ public enum ActivityEventType {
     AUTH_TIMEOUT,
     OFFICIAL_SPOOF_BLOCKED,
     TRANSFER_GUARD_KICK,
+    PROXY_GUARD_BLOCK,
+    RESET_PASSWORD,
+    RESET_CODE_FAIL_ATTEMPT,
+    RESET_CODE_LOCKOUT,
 
     // SJB Synchronization & SJB Auth Lifecycle
     SJB_LINK,
@@ -36,7 +40,8 @@ public enum ActivityEventType {
     SJB_SESSION_TAKEOVER,
 
     // Admin Actions
-    ADMIN_SETPASSWORD,
+    ADMIN_PASSWORD_SET,
+    ADMIN_PASSWORD_CODE,
     ADMIN_UNREGISTER,
     ADMIN_LOCK,
     ADMIN_UNLOCK,
@@ -51,6 +56,9 @@ public enum ActivityEventType {
             return Optional.empty();
         }
         String normalized = raw.trim().toUpperCase(Locale.ROOT);
+        if ("ADMIN_SETPASSWORD".equals(normalized)) {
+            return Optional.of(ADMIN_PASSWORD_SET);
+        }
         for (ActivityEventType value : values()) {
             if (value.name().equals(normalized)) {
                 return Optional.of(value);

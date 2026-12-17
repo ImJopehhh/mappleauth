@@ -124,7 +124,8 @@ public class BungeePlatformAdapter implements PlatformAdapter {
     public void broadcastWithPermission(String permission, String miniMessage) {
         BaseComponent[] components = BungeeMiniMessage.toComponents(miniMessage);
         for (ProxiedPlayer player : proxy.getPlayers()) {
-            if (player.hasPermission(permission)) {
+            if (net.mappleproject.mappleauth.util.PermissionNodes.hasHierarchicalPermission(
+                    p -> wrapPlayer(player).hasPermission(p), permission)) {
                 player.sendMessage(components);
             }
         }

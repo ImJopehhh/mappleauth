@@ -11,6 +11,7 @@ import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.ActivityEventType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.protocol.LoginSession;
+import net.mappleproject.mappleauth.util.DurationParser;
 import net.mappleproject.mappleauth.util.PaperAuthWelcomeUI;
 import net.mappleproject.mappleauth.util.PaperChatUI;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
@@ -43,12 +44,23 @@ public class PlayerJoinListener implements Listener {
                     miniMessage.deserialize(plugin.getServiceUnavailableMessage()));
             return;
         }
-        if (plugin.isProxyBridgeMode()) {
+        if (plugin.isProxyBridgeMode() || plugin.isProxyGuardOnlyMode()) {
             return;
         }
 
         UUID uuid = event.getUniqueId();
         String name = event.getName();
+        String ip = event.getAddress() != null ? event.getAddress().getHostAddress() : null;
+        if (plugin.getResetCodeGuard() != null) {
+            long resetLockSec = plugin.getResetCodeGuard().getRemainingLockoutSeconds(uuid, ip);
+            if (resetLockSec > 0L) {
+                event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER,
+                        miniMessage.deserialize("<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
+                                + "<red>Too many invalid password reset code attempts.</red><newline>"
+                                + "<gray>Locked for <yellow>" + DurationParser.formatDuration(resetLockSec) + "</yellow>. Please try again later.</gray>"));
+                return;
+            }
+        }
         boolean sjbEnabled = plugin.getBedrockSyncService() != null;
 
         // 1. Guard against duplicate online connections under the same username
@@ -135,10 +147,16 @@ public class PlayerJoinListener implements Listener {
             return;
         }
 
+        if (plugin.isProxyGuardOnlyMode()) {
+            return;
+        }
+
         if (plugin.isProxyBridgeMode()) {
             plugin.getLimboManager().beginBridgeHold(uuid);
             if (!plugin.getBridgeListener().consumePendingStateIfPresent(player)) {
-                long timeoutSeconds = Math.max(1L, plugin.getConfig().getLong("proxy.bridge.backend-handshake-timeout-seconds", 5L));
+                long timeoutSeconds = Math.max(1L, plugin.getConfig().getLong(
+                        "proxy.auth-lobby.backend-handshake-timeout-seconds",
+                        plugin.getConfig().getLong("proxy.bridge.backend-handshake-timeout-seconds", 5L)));
                 SchedulerUtil.runEntityDelayed(plugin, player, () -> {
                     if (player.isOnline() && plugin.getBridgeListener() != null
                             && !plugin.getBridgeListener().isVerifiedConnection(uuid)) {
@@ -494,7 +512,7 @@ public class PlayerJoinListener implements Listener {
         UUID uuid = player.getUniqueId();
         boolean wasSjb = plugin.getBedrockSyncService() != null
                 && plugin.getBedrockSyncService().isActiveLinkedBedrock(uuid);
-        if (!plugin.isProxyBridgeMode()
+        if (!plugin.isProxyBridgeMode() && !plugin.isProxyGuardOnlyMode()
                 && plugin.getActivityLogService() != null
                 && !plugin.getActivityLogService().consumeSkipQuitLogout(uuid)) {
             plugin.getActivityLogService().log(

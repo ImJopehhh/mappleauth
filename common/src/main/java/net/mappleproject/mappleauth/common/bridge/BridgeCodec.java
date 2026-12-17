@@ -43,14 +43,26 @@ public final class BridgeCodec {
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
+    private static boolean isAuthLobbyEnabled(PluginConfig config) {
+        return config.getBoolean("proxy.auth-lobby.enabled", config.getBoolean("proxy.bridge.enabled", true));
+    }
+
+    private static String resolveSharedSecret(PluginConfig config) {
+        String s = config.getString("proxy.auth-lobby.shared-secret", "");
+        if (s != null && !s.isBlank()) {
+            return s;
+        }
+        return config.getString("proxy.bridge.shared-secret", "");
+    }
+
     public static boolean isBridgeSecretInvalid(PluginConfig config, java.util.logging.Logger logger) {
-        if (!config.getBoolean("proxy.bridge.enabled", true)) {
+        if (!isAuthLobbyEnabled(config)) {
             return false;
         }
-        String secret = config.getString("proxy.bridge.shared-secret", "");
+        String secret = resolveSharedSecret(config);
         if (!HmacSigner.isValidSecret(secret)) {
             if (logger != null) {
-                logger.severe("[Bridge Security] Invalid or short proxy.bridge.shared-secret (must be >= "
+                logger.severe("[Auth-Lobby] Invalid or short shared-secret (must be >= "
                         + BridgeConstants.MIN_SECRET_LENGTH + " chars).");
             }
             return true;
@@ -59,14 +71,17 @@ public final class BridgeCodec {
     }
 
     public static BridgeCodec fromConfig(PluginConfig config) {
-        if (!config.getBoolean("proxy.bridge.enabled", true)) {
+        if (!isAuthLobbyEnabled(config)) {
             return null;
         }
-        String secret = config.getString("proxy.bridge.shared-secret", "");
+        String secret = resolveSharedSecret(config);
         if (!HmacSigner.isValidSecret(secret)) {
             return null;
         }
-        long maxSkewSeconds = Math.max(1L, config.getLong("proxy.bridge.max-clock-skew-seconds", 30L));
+        long maxSkewSeconds = Math.max(1L, config.getLong(
+                "proxy.auth-lobby.max-clock-skew-seconds",
+                config.getLong("proxy.bridge.max-clock-skew-seconds", 30L)
+        ));
         HmacSigner signer = new HmacSigner(secret);
         NonceReplayCache replayCache = new NonceReplayCache(Math.max(30_000L, maxSkewSeconds * 2_000L), 20_000, System::currentTimeMillis);
         return new BridgeCodec(signer, replayCache, maxSkewSeconds * 1_000L, System::currentTimeMillis);

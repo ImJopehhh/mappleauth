@@ -334,7 +334,10 @@ public class ActivityLogService {
                 || type == ActivityEventType.LOGIN_LOCKOUT
                 || type == ActivityEventType.AUTH_TIMEOUT
                 || type == ActivityEventType.OFFICIAL_SPOOF_BLOCKED
-                || type == ActivityEventType.TRANSFER_GUARD_KICK) {
+                || type == ActivityEventType.TRANSFER_GUARD_KICK
+                || type == ActivityEventType.PROXY_GUARD_BLOCK
+                || type == ActivityEventType.RESET_CODE_FAIL_ATTEMPT
+                || type == ActivityEventType.RESET_CODE_LOCKOUT) {
             return "<red><b>" + name + "</b></red>";
         }
         return "<gold><b>" + name + "</b></gold>";

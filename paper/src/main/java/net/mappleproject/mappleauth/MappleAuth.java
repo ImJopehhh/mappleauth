@@ -17,6 +17,7 @@ import net.mappleproject.mappleauth.database.AuthRepository;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository;
 import net.mappleproject.mappleauth.database.DatabaseManager;
 import net.mappleproject.mappleauth.database.MojangCacheRepository;
+import net.mappleproject.mappleauth.database.PasswordResetRepository;
 import net.mappleproject.mappleauth.dialog.AuthDialogRenderer;
 import net.mappleproject.mappleauth.floodgate.FloodgateService;
 import net.mappleproject.mappleauth.limbo.AuthLimboListener;
@@ -28,16 +29,20 @@ import net.mappleproject.mappleauth.paper.PaperPlatformAdapter;
 import net.mappleproject.mappleauth.paper.PaperPlatformPlayer;
 import net.mappleproject.mappleauth.paper.bridge.PaperBridgeListener;
 import net.mappleproject.mappleauth.paper.config.PaperEnvironmentDetector;
+import net.mappleproject.mappleauth.paper.config.PaperEnvironmentDetector.EnvironmentDiagnostics;
+import net.mappleproject.mappleauth.paper.security.ProxyGuardService;
 import net.mappleproject.mappleauth.protocol.ProtocolAuthHook;
 import net.mappleproject.mappleauth.protocol.ProtocolLibRegistrar;
 import net.mappleproject.mappleauth.service.ActivityLogService;
 import net.mappleproject.mappleauth.service.AltDetectionService;
 import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
+import net.mappleproject.mappleauth.service.ResetCodeGuard;
 import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.Log4jSensitiveCommandFilter;
 import net.mappleproject.mappleauth.util.PluginExecutors;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
+import net.mappleproject.mappleauth.util.StartupBannerFormatter;
 import org.bstats.bukkit.Metrics;
 import org.bstats.charts.SimplePie;
 import org.bukkit.Bukkit;
@@ -68,20 +73,24 @@ public final class MappleAuth extends JavaPlugin {
     private BedrockSyncRepository bedrockSyncRepository;
     private AltRepository altRepository;
     private ActivityLogRepository activityLogRepository;
+    private PasswordResetRepository passwordResetRepository;
     private MojangService mojangService;
     private FloodgateService floodgateService;
     private BedrockSyncService bedrockSyncService;
     private AltDetectionService altDetectionService;
     private ActivityLogService activityLogService;
+    private ResetCodeGuard resetCodeGuard;
     private AuthLimboManager limboManager;
     private AuthService authService;
     private AuthDialogRenderer dialogRenderer;
     private ProtocolAuthHook protocolListener;
     private PaperBridgeListener bridgeListener;
+    private ProxyGuardService proxyGuardService;
     private PluginExecutors executors;
     private Metrics metrics;
     private Log4jSensitiveCommandFilter logFilter;
     private volatile boolean proxyBridgeMode = false;
+    private volatile boolean proxyGuardOnlyMode = false;
     private volatile boolean bridgeLockdown = false;
 
     public static MappleAuth getInstance() {
@@ -108,16 +117,24 @@ public final class MappleAuth extends JavaPlugin {
         }
 
         Path serverRoot = Paths.get("").toAbsolutePath();
-        EnvironmentProfile detectedProfile = PaperEnvironmentDetector.detectProfile(serverRoot);
+        EnvironmentDiagnostics diagnostics = PaperEnvironmentDetector.inspectEnvironment(serverRoot);
+        EnvironmentProfile detectedProfile = diagnostics.profile();
         installConfigIfMissing(detectedProfile);
         reloadConfig();
 
-        if (detectedProfile == EnvironmentProfile.PAPER_BRIDGE && !getConfig().isConfigurationSection("proxy.bridge")) {
+        boolean hasBridgeSection = getConfig().isConfigurationSection("proxy.auth-lobby")
+                || getConfig().isConfigurationSection("proxy.bridge");
+        if (detectedProfile == EnvironmentProfile.PAPER_BRIDGE && !hasBridgeSection) {
             migrateLegacyStandaloneConfigToBridge();
         }
-        syncConfigDefaults(getConfig().getBoolean("proxy.bridge.enabled", false)
+        boolean configuredAuthLobby = getConfig().getBoolean("proxy.auth-lobby.enabled",
+                getConfig().getBoolean("proxy.bridge.enabled", false));
+        boolean configuredProxyGuard = getConfig().getBoolean("proxy.proxy-guard.enabled", false);
+        EnvironmentProfile activeProfile = (configuredAuthLobby || configuredProxyGuard || diagnostics.isProxyForwardingEnabled())
+                && hasAnyProxySection()
                 ? EnvironmentProfile.PAPER_BRIDGE
-                : EnvironmentProfile.STANDALONE);
+                : EnvironmentProfile.STANDALONE;
+        syncConfigDefaults(activeProfile);
         reloadConfig();
 
         int configuredBcrypt = getConfig().getInt("settings.performance.bcrypt-threads", 0);
@@ -126,37 +143,57 @@ public final class MappleAuth extends JavaPlugin {
         this.logFilter = Log4jSensitiveCommandFilter.install();
         ChatUI.setBedrockUuidResolver(this::isBedrockPlayer);
 
-        String platform = ServerCompatibilityChecker.detectPlatform();
-        getLogger().info("Initializing MappleAuth on " + platform + " (" + getServer().getMinecraftVersion() + ")...");
+        if (diagnostics.velocitySecretMissing()) {
+            StartupBannerFormatter.logVelocitySecretWarning(getLogger());
+        }
 
-        this.proxyBridgeMode = getConfig().getBoolean("proxy.bridge.enabled", false);
+        String platform = ServerCompatibilityChecker.detectPlatform();
+        this.proxyBridgeMode = getConfig().getBoolean("proxy.auth-lobby.enabled",
+                getConfig().getBoolean("proxy.bridge.enabled", false));
+        this.proxyGuardOnlyMode = false;
         this.bridgeLockdown = false;
+        boolean proxyGuardEnabled = getConfig().getBoolean("proxy.proxy-guard.enabled", false);
+        boolean bungeeForwardingOnly = diagnostics.bungeeEnabled() && !diagnostics.velocityEnabled();
 
         if (this.proxyBridgeMode) {
             initializeMetrics();
-            initializeBridgeMode();
+            initializeBridgeMode(platform, proxyGuardEnabled, bungeeForwardingOnly);
             return;
         }
 
-        if (PaperEnvironmentDetector.isProxyForwardingEnabled(serverRoot)) {
-            getLogger().warning("[Bridge] Proxy forwarding is enabled in paper-global.yml/spigot.yml, but proxy.bridge.enabled is false in config.yml.");
-            getLogger().warning("[Bridge] Enable proxy.bridge.enabled: true and set shared-secret if this server runs behind MappleAuth Proxy.");
+        if (proxyGuardEnabled && diagnostics.isProxyForwardingEnabled()) {
+            this.proxyGuardOnlyMode = true;
+            initializeMetrics();
+            initializeProxyGuardOnlyMode(platform, bungeeForwardingOnly);
+            return;
+        }
+
+        if (diagnostics.isProxyForwardingEnabled()) {
+            getLogger().warning("[Auth-Lobby] Proxy forwarding is enabled in paper-global.yml/spigot.yml, but proxy.auth-lobby.enabled and proxy.proxy-guard.enabled are false in config.yml.");
+            getLogger().warning("[Auth-Lobby] Set proxy.auth-lobby.enabled: true for Auth/Lobby backends, or proxy.proxy-guard.enabled: true on gameplay backends.");
         }
 
         if (!Bukkit.getPluginManager().isPluginEnabled("ProtocolLib")) {
-            getLogger().severe("ProtocolLib is required in Standalone Paper mode! Install ProtocolLib or set proxy.bridge.enabled: true behind a Proxy. Disabling...");
+            getLogger().severe("ProtocolLib is required in Standalone Paper mode! Install ProtocolLib or enable proxy.auth-lobby/proxy-guard behind a Proxy. Disabling...");
             getServer().getPluginManager().disablePlugin(this);
             return;
         }
 
         initializeMetrics();
-        initializeStandaloneMode();
+        initializeStandaloneMode(platform, proxyGuardEnabled, bungeeForwardingOnly);
+    }
+
+    private boolean hasAnyProxySection() {
+        return getConfig().isConfigurationSection("proxy.auth-lobby")
+                || getConfig().isConfigurationSection("proxy.bridge")
+                || getConfig().isConfigurationSection("proxy.proxy-guard");
     }
 
     private void initializeMetrics() {
         try {
             Metrics bstats = new Metrics(this, BSTATS_PLUGIN_ID);
-            bstats.addCustomChart(new SimplePie("backend_mode", () -> proxyBridgeMode ? "Proxy-Bridge" : "Standalone"));
+            bstats.addCustomChart(new SimplePie("backend_mode", () ->
+                    proxyBridgeMode ? "Auth-Lobby" : (proxyGuardOnlyMode ? "ProxyGuard-Only" : "Standalone")));
             this.metrics = bstats;
         } catch (Throwable t) {
             getLogger().log(Level.WARNING, "Failed initializing bStats Metrics", t);
@@ -186,29 +223,45 @@ public final class MappleAuth extends JavaPlugin {
             Path backupPath = ConfigTemplateInstaller.backupAndReplaceWithProfile(
                     getDataFolder().toPath(),
                     EnvironmentProfile.PAPER_BRIDGE,
-                    "config.standalone.bak.yml",
+                    "config-standalone-old.yml",
                     getClassLoader()
             );
             reloadConfig();
-            getLogger().warning("[Bridge] Proxy forwarding is enabled, and existing config.yml was a legacy Standalone config without 'proxy.bridge'.");
-            getLogger().warning("[Bridge] Backed up old config.yml to " + backupPath.getFileName() + " and installed config-paper-bridge.yml.");
+            getLogger().warning("[Auto-Migrate] Proxy forwarding is enabled, and existing config.yml was a Standalone config.");
+            getLogger().warning("[Auto-Migrate] Backed up old config.yml to " + backupPath.getFileName() + " and installed config-auth-lobby.yml.");
         } catch (Exception e) {
-            getLogger().log(Level.SEVERE, "[Bridge] Failed migrating legacy Standalone config.yml to Proxy Bridge template", e);
+            getLogger().log(Level.SEVERE, "[Auto-Migrate] Failed migrating Standalone config.yml to config-auth-lobby.yml", e);
         }
     }
 
-    private void initializeBridgeMode() {
-        String secret = getConfig().getString("proxy.bridge.shared-secret", "");
+    private void initializeBridgeMode(String platform, boolean proxyGuardEnabled, boolean bungeeForwardingOnly) {
+        String secret = getConfig().getString("proxy.auth-lobby.shared-secret", "");
+        if (secret == null || secret.isBlank()) {
+            secret = getConfig().getString("proxy.bridge.shared-secret", "");
+        }
+        if (proxyGuardEnabled) {
+            this.proxyGuardService = new ProxyGuardService(this, bungeeForwardingOnly);
+            this.proxyGuardService.register();
+        }
         if (!HmacSigner.isValidSecret(secret)) {
             this.bridgeLockdown = true;
-            getLogger().severe("[Bridge] FAIL: proxy.bridge.enabled is true, but proxy.bridge.shared-secret is empty or shorter than 32 characters.");
+            getLogger().severe("[Auth-Lobby] FAIL: proxy.auth-lobby.enabled is true, but shared-secret is empty or shorter than 32 characters.");
             getServer().getPluginManager().registerEvents(new PlayerJoinListener(this), this);
             registerLifecycleCommands();
             schedulePostStartupBridgeLockdownBanner();
+            StartupBannerFormatter.logStartupBanner(
+                    getLogger(),
+                    getPluginMeta().getVersion(),
+                    platform + " (MC " + getServer().getMinecraftVersion() + ")",
+                    "PAPER AUTH-LOBBY",
+                    List.of("Auth-Lobby Secret: MISSING / INVALID", "ProxyGuard: " + formatProxyGuardStatus()),
+                    false
+            );
             return;
         }
 
-        long maxSkew = getConfig().getLong("proxy.bridge.max-clock-skew-seconds", 30L);
+        long maxSkew = getConfig().getLong("proxy.auth-lobby.max-clock-skew-seconds",
+                getConfig().getLong("proxy.bridge.max-clock-skew-seconds", 30L));
         this.dialogRenderer = new AuthDialogRenderer(this);
         this.limboManager = new AuthLimboManager(this);
         this.bridgeListener = new PaperBridgeListener(this, secret, maxSkew);
@@ -223,10 +276,38 @@ public final class MappleAuth extends JavaPlugin {
         }
         registerLifecycleCommands();
 
-        getLogger().info("MappleAuth initialized in Paper Proxy-Bridge mode.");
+        StartupBannerFormatter.logStartupBanner(
+                getLogger(),
+                getPluginMeta().getVersion(),
+                platform + " (MC " + getServer().getMinecraftVersion() + ")",
+                "PAPER AUTH-LOBBY",
+                List.of(
+                        "Auth-Lobby Sync: ACTIVE (Dialog + Limbo)",
+                        "ProtocolLib Inv Guard: " + (protocolListener != null ? "ENABLED" : "Not installed (Optional)"),
+                        "ProxyGuard: " + formatProxyGuardStatus()
+                ),
+                true
+        );
     }
 
-    private void initializeStandaloneMode() {
+    private void initializeProxyGuardOnlyMode(String platform, boolean bungeeForwardingOnly) {
+        this.proxyGuardService = new ProxyGuardService(this, bungeeForwardingOnly);
+        this.proxyGuardService.register();
+        registerLifecycleCommands();
+        StartupBannerFormatter.logStartupBanner(
+                getLogger(),
+                getPluginMeta().getVersion(),
+                platform + " (MC " + getServer().getMinecraftVersion() + ")",
+                "PAPER PROXYGUARD-ONLY",
+                List.of(
+                        "Auth-Lobby Sync: DISABLED (Gameplay backend)",
+                        "ProxyGuard: " + formatProxyGuardStatus()
+                ),
+                true
+        );
+    }
+
+    private void initializeStandaloneMode(String platform, boolean proxyGuardEnabled, boolean bungeeForwardingOnly) {
         this.databaseManager = new DatabaseManager(platformAdapter);
         this.databaseManager.initialize();
 
@@ -235,6 +316,14 @@ public final class MappleAuth extends JavaPlugin {
             getServer().getPluginManager().registerEvents(new PlayerJoinListener(this), this);
             registerLifecycleCommands();
             schedulePostStartupLockdownBanner();
+            StartupBannerFormatter.logStartupBanner(
+                    getLogger(),
+                    getPluginMeta().getVersion(),
+                    platform + " (MC " + getServer().getMinecraftVersion() + ")",
+                    "PAPER STANDALONE",
+                    List.of("Database: LOCKDOWN (Check configuration)"),
+                    false
+            );
             return;
         }
 
@@ -243,37 +332,54 @@ public final class MappleAuth extends JavaPlugin {
         this.bedrockSyncRepository = new BedrockSyncRepository(platformAdapter, databaseManager);
         this.altRepository = new AltRepository(platformAdapter, databaseManager);
         this.activityLogRepository = new ActivityLogRepository(platformAdapter, databaseManager);
+        this.passwordResetRepository = new PasswordResetRepository(platformAdapter, databaseManager);
 
         this.mojangService = new MojangService(platformAdapter, mojangCacheRepository);
         this.floodgateService = new FloodgateService(platformAdapter);
         this.activityLogService = new ActivityLogService(platformAdapter, activityLogRepository);
+        this.resetCodeGuard = new ResetCodeGuard();
         if (this.floodgateService.isSjbAvailable()) {
             this.bedrockSyncService = new BedrockSyncService(platformAdapter, bedrockSyncRepository, authRepository, floodgateService);
             this.bedrockSyncService.setActivityLogService(this.activityLogService);
         } else {
             this.bedrockSyncService = null;
-            getLogger().info("[SJB] Synchronization Java-Bedrock disabled because Floodgate is not installed.");
         }
         this.altDetectionService = new AltDetectionService(platformAdapter, altRepository, bedrockSyncService);
         this.dialogRenderer = new AuthDialogRenderer(this);
         this.limboManager = new AuthLimboManager(this);
         this.authService = new AuthService(platformAdapter, authRepository, new PaperAuthSessionGateway(this, limboManager));
         this.authService.setActivityLogService(this.activityLogService);
+        this.authService.setPasswordResetSupport(this.passwordResetRepository, this.resetCodeGuard);
 
         this.protocolListener = ProtocolLibRegistrar.register(this);
+        if (proxyGuardEnabled) {
+            this.proxyGuardService = new ProxyGuardService(this, bungeeForwardingOnly);
+            this.proxyGuardService.register();
+        }
 
         getServer().getPluginManager().registerEvents(new PlayerJoinListener(this), this);
         getServer().getPluginManager().registerEvents(new AuthLimboListener(this, limboManager), this);
-        if (Bukkit.getPluginManager().isPluginEnabled("ProtocolLib")) {
-            this.protocolListener = ProtocolLibRegistrar.registerBridgeLimboHook(this);
-        }
         registerLifecycleCommands();
 
-        if (floodgateService.isSjbAvailable()) {
-            getLogger().info("MappleAuth enabled (Official, Cracked, Bedrock).");
-        } else {
-            getLogger().info("MappleAuth enabled (Java-only).");
+        StartupBannerFormatter.logStartupBanner(
+                getLogger(),
+                getPluginMeta().getVersion(),
+                platform + " (MC " + getServer().getMinecraftVersion() + ")",
+                "PAPER STANDALONE",
+                List.of(
+                        "Storage: " + databaseManager.getDatabaseType().name(),
+                        "Floodgate / SJB: " + (floodgateService.isSjbAvailable() ? "ENABLED" : "Java-only"),
+                        "ProxyGuard: " + formatProxyGuardStatus()
+                ),
+                true
+        );
+    }
+
+    private String formatProxyGuardStatus() {
+        if (proxyGuardService == null || !proxyGuardService.getPolicy().isEnabled()) {
+            return "DISABLED";
         }
+        return "ACTIVE (" + proxyGuardService.getPolicy().getMode().name() + ")";
     }
 
     private void registerLifecycleCommands() {
@@ -287,6 +393,7 @@ public final class MappleAuth extends JavaPlugin {
             commands.register("register", "Register a new MappleAuth account", List.of("reg"), memberHandler.forCommand("register"));
             commands.register("logout", "Log out and terminate active auto-login session", List.of(), memberHandler.forCommand("logout"));
             commands.register("changepassword", "Change account password", List.of("changepw"), memberHandler.forCommand("changepassword"));
+            commands.register("resetpassword", "Reset forgotten password using a temporary code", List.of("resetpw"), memberHandler.forCommand("resetpassword"));
             commands.register("sync", "Synchronize Bedrock and Java accounts", List.of(), memberHandler.forCommand("sync"));
             commands.register("mappleauthadmin", "MappleAuth administrator management commands", List.of("mauthadmin", "authadmin"), adminHandler);
         });
@@ -295,6 +402,10 @@ public final class MappleAuth extends JavaPlugin {
     @Override
     public void onDisable() {
         getLogger().info("Disabling MappleAuth...");
+
+        if (proxyGuardService != null) {
+            proxyGuardService.shutdown();
+        }
 
         if (bridgeListener != null) {
             getServer().getMessenger().unregisterIncomingPluginChannel(this, BridgeConstants.CHANNEL, bridgeListener);
@@ -340,6 +451,10 @@ public final class MappleAuth extends JavaPlugin {
 
     public boolean isProxyBridgeMode() {
         return proxyBridgeMode;
+    }
+
+    public boolean isProxyGuardOnlyMode() {
+        return proxyGuardOnlyMode;
     }
 
     public boolean isBedrockPlayer(UUID uuid) {
@@ -390,8 +505,8 @@ public final class MappleAuth extends JavaPlugin {
 
     private void schedulePostStartupBridgeLockdownBanner() {
         SchedulerUtil.runGlobalDelayed(this, () -> {
-            getLogger().severe("Proxy bridge mode is enabled, but proxy.bridge.shared-secret is missing or shorter than 32 characters.");
-            getLogger().severe("Copy the exact proxy.bridge.shared-secret from your Proxy's plugins/MappleAuth/config.yml into this backend config.yml.");
+            getLogger().severe("Auth-Lobby mode is enabled, but proxy.auth-lobby.shared-secret is missing or shorter than 32 characters.");
+            getLogger().severe("Copy the exact shared-secret from your Proxy's plugins/MappleAuth/config.yml into this backend config.yml.");
             getLogger().severe("Fail-closed lockdown is active: player logins are blocked until the shared-secret matches.");
         }, 1L);
     }
@@ -434,6 +549,18 @@ public final class MappleAuth extends JavaPlugin {
 
     public ActivityLogService getActivityLogService() {
         return activityLogService;
+    }
+
+    public PasswordResetRepository getPasswordResetRepository() {
+        return passwordResetRepository;
+    }
+
+    public ResetCodeGuard getResetCodeGuard() {
+        return resetCodeGuard;
+    }
+
+    public ProxyGuardService getProxyGuardService() {
+        return proxyGuardService;
     }
 
     public AuthLimboManager getLimboManager() {

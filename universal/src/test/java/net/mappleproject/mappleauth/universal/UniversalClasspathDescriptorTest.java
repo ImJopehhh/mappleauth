@@ -15,6 +15,6 @@ class UniversalClasspathDescriptorTest {
         assertNotNull(cl.getResource("bungee.yml"), "bungee.yml missing");
         assertNotNull(cl.getResource("configs/config-standalone.yml"), "configs/config-standalone.yml missing");
         assertNotNull(cl.getResource("configs/config-proxy.yml"), "configs/config-proxy.yml missing");
-        assertNotNull(cl.getResource("configs/config-paper-bridge.yml"), "configs/config-paper-bridge.yml missing");
+        assertNotNull(cl.getResource("configs/config-auth-lobby.yml"), "configs/config-auth-lobby.yml missing");
     }
 }

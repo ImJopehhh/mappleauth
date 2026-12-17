@@ -17,11 +17,16 @@ class SensitiveCommandLogFilterTest {
         assertTrue(SensitiveCommandLogFilter.shouldSuppressLogMessage("MYVICE issued server command: /changepw old new"));
         assertTrue(SensitiveCommandLogFilter.shouldSuppressLogMessage("MYVICE issued server command: /mappleauth:l arjuna123"));
         assertTrue(SensitiveCommandLogFilter.shouldSuppressLogMessage("MYVICE issued server command: /mauth login arjuna123"));
+        assertTrue(SensitiveCommandLogFilter.shouldSuppressLogMessage("MYVICE issued server command: /resetpassword ABC12345 newpass newpass"));
+        assertTrue(SensitiveCommandLogFilter.shouldSuppressLogMessage("MYVICE issued server command: /mauth resetpassword ABC12345 newpass newpass"));
         assertTrue(SensitiveCommandLogFilter.shouldSuppressLogMessage("Admin issued server command: /mauthadmin setpassword MYVICE newpass"));
+        assertTrue(SensitiveCommandLogFilter.shouldSuppressLogMessage("Admin issued server command: /mauthadmin password set MYVICE newpass"));
 
         // Velocity & Bungee formats
         assertTrue(SensitiveCommandLogFilter.shouldSuppressLogMessage("MYVICE -> executed command /login secret123"));
+        assertTrue(SensitiveCommandLogFilter.shouldSuppressLogMessage("MYVICE -> executed command /resetpassword XYZ987 newpw newpw"));
         assertTrue(SensitiveCommandLogFilter.shouldSuppressLogMessage("MYVICE executed command: /register pass1 pass1"));
+        assertFalse(SensitiveCommandLogFilter.shouldSuppressLogMessage("Admin issued server command: /mauthadmin password code MYVICE 30m"));
     }
 
     @Test

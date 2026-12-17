@@ -52,8 +52,8 @@ class PaperEnvironmentDetectorTest {
                 proxyDir, ConfigTemplateInstaller.EnvironmentProfile.PROXY, getClass().getClassLoader());
         assertTrue(generated);
         YamlPluginConfig proxyCfg = new YamlPluginConfig(proxyDir.resolve("config.yml"));
-        assertTrue(proxyCfg.getBoolean("proxy.bridge.enabled", false));
-        assertTrue(proxyCfg.getString("proxy.bridge.shared-secret", "").length() >= 32,
+        assertTrue(proxyCfg.getBoolean("proxy.auth-lobby.enabled", false));
+        assertTrue(proxyCfg.getString("proxy.auth-lobby.shared-secret", "").length() >= 32,
                 "Proxy first-run config must auto-generate strong >= 32 char secret");
         assertEquals("SQLITE", proxyCfg.getString("database.type", ""));
 
@@ -61,10 +61,30 @@ class PaperEnvironmentDetectorTest {
         ConfigTemplateInstaller.installIfMissing(
                 bridgeDir, ConfigTemplateInstaller.EnvironmentProfile.PAPER_BRIDGE, getClass().getClassLoader());
         YamlPluginConfig bridgeCfg = new YamlPluginConfig(bridgeDir.resolve("config.yml"));
-        assertTrue(bridgeCfg.getBoolean("proxy.bridge.enabled", false));
-        assertEquals("", bridgeCfg.getString("proxy.bridge.shared-secret", null),
-                "Paper bridge config must start with blank shared-secret requiring admin paste");
+        assertTrue(bridgeCfg.getBoolean("proxy.auth-lobby.enabled", false));
+        assertEquals("", bridgeCfg.getString("proxy.auth-lobby.shared-secret", null),
+                "Paper backend config must start with blank shared-secret requiring admin paste");
+        assertTrue(bridgeCfg.getBoolean("proxy.proxy-guard.enabled", false));
+        assertEquals("disconnect", bridgeCfg.getString("proxy.proxy-guard.mode", ""));
         assertNull(bridgeCfg.getString("database.type", null),
-                "Minimal Paper bridge config must omit unnecessary database section");
+                "Minimal Paper backend config must omit unnecessary database section");
+    }
+
+    @Test
+    void detectsMissingVelocitySecretInPaperGlobal(@TempDir Path serverRoot) throws Exception {
+        Files.createDirectories(serverRoot.resolve("config"));
+        Files.writeString(serverRoot.resolve("config/paper-global.yml"),
+                "proxies:\n  velocity:\n    enabled: true\n    secret: \"\"\n");
+
+        var diagMissing = PaperEnvironmentDetector.inspectEnvironment(serverRoot);
+        assertTrue(diagMissing.velocityEnabled());
+        assertTrue(diagMissing.velocitySecretMissing());
+
+        Files.writeString(serverRoot.resolve("config/paper-global.yml"),
+                "proxies:\n  velocity:\n    enabled: true\n    secret: \"my-velocity-secret\"\n");
+
+        var diagOk = PaperEnvironmentDetector.inspectEnvironment(serverRoot);
+        assertTrue(diagOk.velocityEnabled());
+        assertFalse(diagOk.velocitySecretMissing());
     }
 }

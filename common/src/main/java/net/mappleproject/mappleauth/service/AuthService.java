@@ -4,23 +4,32 @@ import net.mappleproject.mappleauth.common.platform.AuthSessionGateway;
 import net.mappleproject.mappleauth.common.platform.PlatformAdapter;
 import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
 import net.mappleproject.mappleauth.database.AuthRepository;
+import net.mappleproject.mappleauth.database.PasswordResetRepository;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.ActivityEventType;
 import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.util.ChatUI;
+import net.mappleproject.mappleauth.util.DurationParser;
 import net.mappleproject.mappleauth.util.PluginExecutors;
 import org.mindrot.jbcrypt.BCrypt;
 
+import java.security.SecureRandom;
 import java.sql.Timestamp;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
 public class AuthService {
 
+    private static final char[] RESET_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".toCharArray();
+    private static final int RESET_CODE_LENGTH = 8;
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+
     private final PlatformAdapter plugin;
     private final AuthRepository authRepository;
     private final AuthSessionGateway gateway;
     private volatile ActivityLogService activityLogService;
+    private volatile PasswordResetRepository passwordResetRepository;
+    private volatile ResetCodeGuard resetCodeGuard;
 
     public AuthService(PlatformAdapter plugin, AuthRepository authRepository, AuthSessionGateway gateway) {
         this.plugin = plugin;
@@ -30,6 +39,19 @@ public class AuthService {
 
     public void setActivityLogService(ActivityLogService activityLogService) {
         this.activityLogService = activityLogService;
+    }
+
+    public void setPasswordResetSupport(PasswordResetRepository passwordResetRepository, ResetCodeGuard resetCodeGuard) {
+        this.passwordResetRepository = passwordResetRepository;
+        this.resetCodeGuard = resetCodeGuard;
+    }
+
+    public static String generateResetCode() {
+        StringBuilder sb = new StringBuilder(RESET_CODE_LENGTH);
+        for (int i = 0; i < RESET_CODE_LENGTH; i++) {
+            sb.append(RESET_CODE_ALPHABET[SECURE_RANDOM.nextInt(RESET_CODE_ALPHABET.length)]);
+        }
+        return sb.toString();
     }
 
     public CompletableFuture<Boolean> register(PlatformPlayer player, String password, String confirmPassword) {
@@ -248,6 +270,126 @@ public class AuthService {
                     }
                     ChatUI.sendSuccess(player, "Password updated successfully!");
                     gateway.onPasswordChanged(player);
+                    return true;
+                });
+            });
+        });
+    }
+
+    public CompletableFuture<Boolean> resetPasswordWithCode(
+            PlatformPlayer player,
+            String rawCode,
+            String newPassword,
+            String repeatPassword
+    ) {
+        UUID uuid = player.getUniqueId();
+        String username = player.getName();
+        String ip = player.getIp();
+
+        if (!gateway.isUnauthenticated(uuid)) {
+            ChatUI.sendError(player, "You are already logged in. Use <yellow>/changepassword <oldPassword> <newPassword></yellow> instead.");
+            return CompletableFuture.completedFuture(false);
+        }
+
+        if (passwordResetRepository == null || resetCodeGuard == null) {
+            ChatUI.sendError(player, "Password reset service is not available.");
+            return CompletableFuture.completedFuture(false);
+        }
+
+        long lockedSec = resetCodeGuard.getRemainingLockoutSeconds(uuid, ip);
+        if (lockedSec > 0L) {
+            ChatUI.sendError(player, "Too many invalid reset attempts. Please wait <yellow>"
+                    + DurationParser.formatDuration(lockedSec) + "</yellow> before trying again.");
+            return CompletableFuture.completedFuture(false);
+        }
+
+        if (rawCode == null || rawCode.isBlank()) {
+            ChatUI.sendError(player, "Usage: /resetpassword <code> <newpassword> <repeatpassword>");
+            return CompletableFuture.completedFuture(false);
+        }
+
+        if (!newPassword.equals(repeatPassword)) {
+            ChatUI.sendError(player, "Password confirmation does not match!");
+            return CompletableFuture.completedFuture(false);
+        }
+
+        var validationError = validateNewPassword(newPassword, username);
+        if (validationError.isPresent()) {
+            ChatUI.sendError(player, validationError.get());
+            return CompletableFuture.completedFuture(false);
+        }
+
+        return authRepository.findByUuid(uuid).thenCompose(optPlayer -> {
+            if (optPlayer.isEmpty() || !optPlayer.get().isRegistered()) {
+                ChatUI.sendError(player, "This account is not registered! Please use: /register <password> <confirmPassword>");
+                return CompletableFuture.completedFuture(false);
+            }
+            if (optPlayer.get().isOfficial()) {
+                ChatUI.sendError(player, "Official accounts do not have a password!");
+                return CompletableFuture.completedFuture(false);
+            }
+
+            return passwordResetRepository.consumeValidCode(uuid, rawCode).thenCompose(validCode -> {
+                if (!validCode) {
+                    ResetCodeGuard.FailureOutcome outcome = resetCodeGuard.recordFailure(uuid, ip);
+                    if (activityLogService != null) {
+                        activityLogService.log(
+                                ActivityEventType.RESET_CODE_FAIL_ATTEMPT,
+                                uuid,
+                                username,
+                                null,
+                                null,
+                                ip,
+                                "Attempt " + outcome.attemptsInCycle() + "/" + outcome.maxAttempts()
+                        );
+                        if (outcome.triggeredKick()) {
+                            activityLogService.markSkipQuitLogout(uuid);
+                            activityLogService.log(
+                                    ActivityEventType.RESET_CODE_LOCKOUT,
+                                    uuid,
+                                    username,
+                                    null,
+                                    null,
+                                    ip,
+                                    "Locked for " + DurationParser.formatDuration(outcome.lockDurationSeconds())
+                            );
+                        }
+                    }
+                    if (outcome.triggeredKick()) {
+                        String lockText = DurationParser.formatDuration(outcome.lockDurationSeconds());
+                        player.kickMiniMessage(
+                                "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
+                                        + "<red>Too many invalid password reset code attempts ("
+                                        + outcome.attemptsInCycle() + "/" + outcome.maxAttempts() + ").</red><newline>"
+                                        + "<gray>Locked for <yellow>" + lockText + "</yellow>. Please try again later.</gray>"
+                        );
+                    } else {
+                        ChatUI.sendError(player, "Invalid or expired reset code! Attempts: <yellow>"
+                                + outcome.attemptsInCycle() + "/" + outcome.maxAttempts() + "</yellow>.");
+                    }
+                    return CompletableFuture.completedFuture(false);
+                }
+
+                return CompletableFuture.supplyAsync(
+                        () -> BCrypt.hashpw(newPassword, BCrypt.gensalt(10)),
+                        PluginExecutors.safeBcryptExecutor(plugin)
+                ).thenCompose(hash -> authRepository.updatePassword(uuid, hash)
+                        .thenCompose(v -> authRepository.clearSession(uuid))
+                ).thenApply(v -> {
+                    resetCodeGuard.clearSuccess(uuid, ip);
+                    if (activityLogService != null) {
+                        activityLogService.log(
+                                ActivityEventType.RESET_PASSWORD,
+                                uuid,
+                                username,
+                                null,
+                                null,
+                                ip,
+                                "Password reset via temporary code"
+                        );
+                    }
+                    gateway.onPasswordChanged(player);
+                    ChatUI.sendSuccess(player, "Your password has been reset! Please log in with <yellow><b>/login &lt;newpassword&gt;</b></yellow>.");
                     return true;
                 });
             });

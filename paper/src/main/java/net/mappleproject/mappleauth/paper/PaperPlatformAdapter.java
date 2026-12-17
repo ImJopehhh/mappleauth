@@ -96,7 +96,8 @@ public class PaperPlatformAdapter implements PlatformAdapter {
     public void broadcastWithPermission(String permission, String miniMessage) {
         var component = MM.deserialize(miniMessage);
         for (Player staff : Bukkit.getOnlinePlayers()) {
-            if (staff.hasPermission(permission) || staff.isOp()) {
+            if (staff.isOp()
+                    || net.mappleproject.mappleauth.util.PermissionNodes.hasHierarchicalPermission(staff::hasPermission, permission)) {
                 SchedulerUtil.runEntity(plugin, staff, () -> staff.sendMessage(component));
             }
         }

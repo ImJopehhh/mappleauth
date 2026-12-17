@@ -27,7 +27,7 @@ public final class ConfigTemplateInstaller {
     public enum EnvironmentProfile {
         STANDALONE("configs/config-standalone.yml"),
         PROXY("configs/config-proxy.yml"),
-        PAPER_BRIDGE("configs/config-paper-bridge.yml");
+        PAPER_BRIDGE("configs/config-auth-lobby.yml");
 
         private final String resourcePath;
 
@@ -217,6 +217,13 @@ public final class ConfigTemplateInstaller {
             path.addAll(prefix);
             path.add(key);
 
+            if ("auth-lobby".equals(key)
+                    && prefix.size() == 1
+                    && "proxy".equals(prefix.get(0))
+                    && existingMap.containsKey("bridge")) {
+                // Preserve legacy proxy.bridge section without injecting a duplicate proxy.auth-lobby block
+                continue;
+            }
             if (!existingMap.containsKey(key) || (existingMap.get(key) == null && entry.getValue() instanceof Map<?, ?>)) {
                 out.add(path);
                 continue;

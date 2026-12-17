@@ -68,6 +68,23 @@ class ProxyCommandProcessorTest {
         assertTrue(console.messages.stream().anyMatch(m -> m.contains("Usage: /mauthadmin lock")));
     }
 
+    @Test
+    void filtersAndSortsAdminAndMemberTabCompletions() {
+        ProxyCommandProcessor processor = createProcessor(new AtomicBoolean(false));
+        RecordingSender admin = new RecordingSender(true);
+
+        assertEquals(List.of("password"),
+                processor.suggestAdminCommand(admin, new String[]{"pass"}));
+        assertEquals(List.of("code", "set"),
+                processor.suggestAdminCommand(admin, new String[]{"password", ""}));
+        assertEquals(List.of("code"),
+                processor.suggestAdminCommand(admin, new String[]{"password", "co"}));
+        assertTrue(processor.suggestAdminCommand(admin, new String[]{"password", "code", "Alex", "1"}).containsAll(
+                List.of("10m", "15m", "1h")));
+        assertEquals(List.of("register", "resetpassword"),
+                processor.suggestMemberCommand("mauth", new String[]{"re"}));
+    }
+
     private ProxyCommandProcessor createProcessor(AtomicBoolean reloaded) {
         StubConfig config = new StubConfig();
         StubPlatform platform = new StubPlatform(config);
