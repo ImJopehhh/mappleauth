@@ -25,6 +25,24 @@ public final class ProxyGuardPolicy {
         }
     }
 
+    public enum StatusPingMode {
+        BLOCK_ALL,
+        TRUSTED_ONLY,
+        ALLOW_ALL;
+
+        public static StatusPingMode fromConfig(String raw, boolean legacyProtectStatusPing) {
+            if (raw == null || raw.isBlank()) {
+                return legacyProtectStatusPing ? BLOCK_ALL : ALLOW_ALL;
+            }
+            return switch (raw.trim().toUpperCase(Locale.ROOT)) {
+                case "BLOCK_ALL", "BLOCK", "NONE" -> BLOCK_ALL;
+                case "TRUSTED_ONLY", "TRUSTED" -> TRUSTED_ONLY;
+                case "ALLOW_ALL", "ALLOW", "OFF", "DISABLED" -> ALLOW_ALL;
+                default -> legacyProtectStatusPing ? BLOCK_ALL : ALLOW_ALL;
+            };
+        }
+    }
+
     private record CidrRule(byte[] networkBytes, int prefixLength) {
         boolean matches(byte[] addrBytes) {
             if (addrBytes == null || addrBytes.length != networkBytes.length) {
@@ -55,7 +73,10 @@ public final class ProxyGuardPolicy {
 
     private final boolean enabled;
     private final ProxyGuardMode mode;
-    private final boolean protectStatusPing;
+    private final StatusPingMode statusPingMode;
+    private final boolean enforceForwardingOnTrusted;
+    private final boolean logBlockedPings;
+    private final boolean logBlockedConnections;
     private final String disconnectMessage;
     private final List<CidrRule> trustedRules;
 
@@ -66,9 +87,54 @@ public final class ProxyGuardPolicy {
             boolean protectStatusPing,
             String disconnectMessage
     ) {
+        this(
+                enabled,
+                mode,
+                trustedProxies,
+                protectStatusPing ? StatusPingMode.BLOCK_ALL : StatusPingMode.ALLOW_ALL,
+                true,
+                false,
+                true,
+                disconnectMessage
+        );
+    }
+
+    public ProxyGuardPolicy(
+            boolean enabled,
+            ProxyGuardMode mode,
+            List<String> trustedProxies,
+            StatusPingMode statusPingMode,
+            boolean enforceForwardingOnTrusted,
+            String disconnectMessage
+    ) {
+        this(
+                enabled,
+                mode,
+                trustedProxies,
+                statusPingMode,
+                enforceForwardingOnTrusted,
+                false,
+                true,
+                disconnectMessage
+        );
+    }
+
+    public ProxyGuardPolicy(
+            boolean enabled,
+            ProxyGuardMode mode,
+            List<String> trustedProxies,
+            StatusPingMode statusPingMode,
+            boolean enforceForwardingOnTrusted,
+            boolean logBlockedPings,
+            boolean logBlockedConnections,
+            String disconnectMessage
+    ) {
         this.enabled = enabled;
         this.mode = mode != null ? mode : ProxyGuardMode.DISCONNECT;
-        this.protectStatusPing = protectStatusPing;
+        this.statusPingMode = statusPingMode != null ? statusPingMode : StatusPingMode.BLOCK_ALL;
+        this.enforceForwardingOnTrusted = enforceForwardingOnTrusted;
+        this.logBlockedPings = logBlockedPings;
+        this.logBlockedConnections = logBlockedConnections;
         this.disconnectMessage = (disconnectMessage == null || disconnectMessage.isBlank())
                 ? DEFAULT_DISCONNECT_MESSAGE
                 : disconnectMessage;
@@ -93,8 +159,52 @@ public final class ProxyGuardPolicy {
         return mode;
     }
 
+    public StatusPingMode getStatusPingMode() {
+        return statusPingMode;
+    }
+
     public boolean isProtectStatusPing() {
-        return protectStatusPing;
+        return statusPingMode != StatusPingMode.ALLOW_ALL;
+    }
+
+    public boolean isEnforceForwardingOnTrusted() {
+        return enforceForwardingOnTrusted;
+    }
+
+    public boolean isLogBlockedPings() {
+        return logBlockedPings;
+    }
+
+    public boolean isLogBlockedConnections() {
+        return logBlockedConnections;
+    }
+
+    public boolean shouldLog(String label) {
+        if ("STATUS_PING".equalsIgnoreCase(label) || "LEGACY_PING".equalsIgnoreCase(label)) {
+            return logBlockedPings;
+        }
+        return logBlockedConnections;
+    }
+
+    public boolean shouldBlockStatusPing(String remoteIp) {
+        if (!enabled) {
+            return false;
+        }
+        return switch (statusPingMode) {
+            case BLOCK_ALL -> true;
+            case TRUSTED_ONLY -> !isTrustedProxy(remoteIp);
+            case ALLOW_ALL -> false;
+        };
+    }
+
+    public static boolean isForwardingRejectionMessage(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        String lower = text.toLowerCase(Locale.ROOT);
+        return lower.contains("requires you to connect with velocity")
+                || lower.contains("unable to verify player details")
+                || lower.contains("if you wish to use ip forwarding");
     }
 
     public String getDisconnectMessage() {

@@ -60,6 +60,15 @@ class ProxyConfigDialogSessionTest {
     }
 
     private TestHarness createHarness(String autoSendServer, boolean resetCodeValid, boolean blockedPasswordCheck) {
+        return createHarness(autoSendServer, resetCodeValid, blockedPasswordCheck, null);
+    }
+
+    private TestHarness createHarness(
+            String autoSendServer,
+            boolean resetCodeValid,
+            boolean blockedPasswordCheck,
+            PluginConfig customConfig
+    ) {
         Map<UUID, AuthPlayer> store = new ConcurrentHashMap<>();
         List<ActivityEventType> loggedEvents = new CopyOnWriteArrayList<>();
         List<String> autoSendTargets = new ArrayList<>();
@@ -67,7 +76,7 @@ class ProxyConfigDialogSessionTest {
         AtomicInteger scheduledTimerCalls = new AtomicInteger();
         AtomicInteger cancelledTimerCalls = new AtomicInteger();
 
-        PluginConfig config = new PluginConfig() {
+        PluginConfig config = customConfig != null ? customConfig : new PluginConfig() {
             @Override public void reload() {}
             @Override public boolean getBoolean(String path, boolean def) {
                 return switch (path) {
@@ -396,5 +405,47 @@ class ProxyConfigDialogSessionTest {
         h.manager().onServerPostConnect(player);
         assertFalse(h.manager().getSession(uuid).orElseThrow().isInConfigDialog());
         assertTrue(h.scheduledTimerCalls().get() > scheduledBefore, "Fallback to Play phase must restart Limbo timeout timer");
+    }
+
+    @Test
+    void supportsFlatAuthUiModeAndDialogTimeoutKeysMatchingStandalone(@org.junit.jupiter.api.io.TempDir Path tempDir) throws Exception {
+        Path cfgPath = tempDir.resolve("config.yml");
+        java.nio.file.Files.writeString(cfgPath, """
+                proxy:
+                  auth-lobby:
+                    enabled: true
+                    shared-secret: "%s"
+                  routing:
+                    auth-servers:
+                      - "lobby"
+                settings:
+                  cracked:
+                    auth-ui-mode: LIMBO
+                    dialog-timeout-seconds: 95
+                    max-pending-config-global: 42
+                    max-pending-config-per-ip: 3
+                """.formatted(SECRET), StandardCharsets.UTF_8);
+
+        net.mappleproject.mappleauth.common.platform.YamlPluginConfig yamlCfg =
+                new net.mappleproject.mappleauth.common.platform.YamlPluginConfig(cfgPath);
+        TestHarness h = createHarness("", false, false, yamlCfg);
+
+        UUID uuid = UUID.nameUUIDFromBytes("OfflinePlayer:FlatCfgUser".getBytes(StandardCharsets.UTF_8));
+        PlatformPlayer p = mockPlayer(uuid, "FlatCfgUser");
+        h.manager().resolvePreLogin("FlatCfgUser", uuid, "127.0.0.1", false, null, null).join();
+        h.manager().prepareSessionOnLogin(uuid, "FlatCfgUser", "127.0.0.1", false, false, false).join();
+        h.manager().activateSessionOnPostLogin(p);
+
+        byte[] req = h.codec().encodeConfigStateRequest(new BridgeConfigRpc.ConfigStateRequest(
+                UUID.randomUUID(), uuid, "FlatCfgUser", "127.0.0.1"
+        ));
+        BridgeConfigRpc.ConfigStateResponse resp = h.codec().decode(
+                dispatchAndAwaitReply(h.manager(), uuid, "lobby", req)
+        ).configStateResponse();
+
+        assertEquals("LIMBO", resp.uiMode());
+        assertEquals(95L, resp.dialogTimeoutSeconds());
+        assertEquals(42, resp.maxPendingGlobal());
+        assertEquals(3, resp.maxPendingPerIp());
     }
 }

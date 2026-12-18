@@ -2,6 +2,7 @@ package net.mappleproject.mappleauth.paper.bridge;
 
 import io.papermc.paper.connection.PlayerConfigurationConnection;
 import io.papermc.paper.connection.PlayerConnection;
+import io.papermc.paper.connection.PlayerGameConnection;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.title.Title;
@@ -23,6 +24,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.plugin.messaging.PluginMessageListener;
 import org.jetbrains.annotations.NotNull;
 
+import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
@@ -30,7 +32,10 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Receives signed Proxy -> Paper state synchronization packets on {@code mappleauth:bridge}
@@ -41,7 +46,10 @@ public class PaperBridgeListener implements PluginMessageListener {
     private static final MiniMessage MM = MiniMessage.miniMessage();
 
     private final MappleAuth plugin;
+    private final Logger logger;
     private final BridgeCodec codec;
+    private final Function<UUID, Player> playerLookup;
+    private final Consumer<UUID> endBridgeHoldCallback;
     private final Map<UUID, PendingBridgeState> pendingStates = new ConcurrentHashMap<>();
     private final Set<UUID> verifiedConnections = ConcurrentHashMap.newKeySet();
     private final Set<UUID> bedrockSessions = ConcurrentHashMap.newKeySet();
@@ -62,10 +70,81 @@ public class PaperBridgeListener implements PluginMessageListener {
     }
 
     public PaperBridgeListener(MappleAuth plugin, String sharedSecret, long maxClockSkewSeconds) {
+        this(
+                plugin,
+                plugin.getLogger(),
+                sharedSecret,
+                maxClockSkewSeconds,
+                Bukkit::getPlayer,
+                uuid -> {
+                    if (plugin.getLimboManager() != null) {
+                        plugin.getLimboManager().endBridgeHold(uuid);
+                    }
+                }
+        );
+    }
+
+    PaperBridgeListener(
+            Logger logger,
+            String sharedSecret,
+            long maxClockSkewSeconds,
+            Function<UUID, Player> playerLookup,
+            Consumer<UUID> endBridgeHoldCallback
+    ) {
+        this(null, logger, sharedSecret, maxClockSkewSeconds, playerLookup, endBridgeHoldCallback);
+    }
+
+    private PaperBridgeListener(
+            MappleAuth plugin,
+            Logger logger,
+            String sharedSecret,
+            long maxClockSkewSeconds,
+            Function<UUID, Player> playerLookup,
+            Consumer<UUID> endBridgeHoldCallback
+    ) {
         this.plugin = plugin;
+        this.logger = logger;
+        this.playerLookup = playerLookup;
+        this.endBridgeHoldCallback = endBridgeHoldCallback;
         HmacSigner signer = new HmacSigner(sharedSecret);
         NonceReplayCache replayCache = new NonceReplayCache(Math.max(30_000L, maxClockSkewSeconds * 2_000L), 20_000, System::currentTimeMillis);
         this.codec = new BridgeCodec(signer, replayCache, Math.max(1_000L, maxClockSkewSeconds * 1_000L), System::currentTimeMillis);
+    }
+
+    static boolean shouldProcessConnectionMessage(PlayerConnection connection) {
+        // Paper's StandardMessenger invokes (String, PlayerConnection, byte[]) AND then
+        // (String, Player, byte[]) for PlayerGameConnection. Ignore PlayerGameConnection here
+        // so Play-phase frames are decoded and nonce-checked exactly once.
+        return connection != null && !(connection instanceof PlayerGameConnection);
+    }
+
+    /**
+     * Registers {@code mappleauth:bridge} on Paper's {@code PlayerConfigurationConnection}
+     * ({@code PluginMessageBridgeImpl#addChannel}) before {@code AsyncPlayerConnectionConfigureEvent} runs,
+     * because Velocity does not transmit {@code minecraft:register} until transitioning to Play phase.
+     */
+    public static boolean ensureConfigurationChannelRegistered(PlayerConfigurationConnection conn) {
+        if (conn == null) {
+            return false;
+        }
+        Set<String> channels = conn.getListeningPluginChannels();
+        if (channels != null && channels.contains(BridgeConstants.CHANNEL)) {
+            return true;
+        }
+        try {
+            Method addChannel = conn.getClass().getMethod("addChannel", String.class);
+            Object result = addChannel.invoke(conn, BridgeConstants.CHANNEL);
+            return !(result instanceof Boolean added) || added
+                    || (conn.getListeningPluginChannels() != null && conn.getListeningPluginChannels().contains(BridgeConstants.CHANNEL));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    CompletableFuture<BridgeConfigRpc.ConfigStateResponse> registerPendingStateForTest(UUID requestId, UUID playerUuid) {
+        CompletableFuture<BridgeConfigRpc.ConfigStateResponse> future = new CompletableFuture<>();
+        pendingConfigRpcs.put(requestId, new PendingConfigRpc(playerUuid, future, null));
+        return future;
     }
 
     @Override
@@ -78,7 +157,7 @@ public class PaperBridgeListener implements PluginMessageListener {
 
     @Override
     public void onPluginMessageReceived(@NotNull String channel, @NotNull PlayerConnection connection, byte[] message) {
-        if (!BridgeConstants.CHANNEL.equals(channel)) {
+        if (!BridgeConstants.CHANNEL.equals(channel) || !shouldProcessConnectionMessage(connection)) {
             return;
         }
         String sourceLabel = (connection instanceof PlayerConfigurationConnection cfg)
@@ -108,12 +187,16 @@ public class PaperBridgeListener implements PluginMessageListener {
                 case AUTH_STATE -> handleAuthState(targetUuid, decoded.authState());
                 case AUTH_UNLOCK -> handleAuthUnlock(targetUuid, decoded.detail());
                 case HANDOFF_KICK -> handleHandoffKick(targetUuid, decoded.detail());
-                case TOS_ACCEPTED -> plugin.debug("Bridge", "Ignored inbound TOS_ACCEPTED echo on Paper.");
+                case TOS_ACCEPTED -> {
+                    if (plugin != null) {
+                        plugin.debug("Bridge", "Ignored inbound TOS_ACCEPTED echo on Paper.");
+                    }
+                }
             }
         } catch (SecurityException se) {
-            plugin.getLogger().warning("[Bridge Security] Rejected spoofed or expired bridge packet via " + sourceLabel + ": " + se.getMessage());
+            logger.warning("[Bridge Security] Rejected spoofed or expired bridge packet via " + sourceLabel + ": " + se.getMessage());
         } catch (Exception e) {
-            plugin.getLogger().log(Level.SEVERE, "[Bridge] Error handling proxy bridge packet", e);
+            logger.log(Level.SEVERE, "[Bridge] Error handling proxy bridge packet", e);
         }
     }
 
@@ -145,6 +228,10 @@ public class PaperBridgeListener implements PluginMessageListener {
         future.whenComplete((res, err) -> pendingConfigRpcs.remove(requestId));
 
         try {
+            Set<String> listening = conn.getListeningPluginChannels();
+            if (listening != null && !listening.contains(BridgeConstants.CHANNEL)) {
+                throw new IllegalStateException("Configuration bridge channel '" + BridgeConstants.CHANNEL + "' is not registered on connection.");
+            }
             byte[] payload = codec.encodeConfigStateRequest(
                     new BridgeConfigRpc.ConfigStateRequest(requestId, playerUuid, username, ip)
             );
@@ -175,6 +262,10 @@ public class PaperBridgeListener implements PluginMessageListener {
         future.whenComplete((res, err) -> pendingConfigRpcs.remove(requestId));
 
         try {
+            Set<String> listening = conn.getListeningPluginChannels();
+            if (listening != null && !listening.contains(BridgeConstants.CHANNEL)) {
+                throw new IllegalStateException("Configuration bridge channel '" + BridgeConstants.CHANNEL + "' is not registered on connection.");
+            }
             byte[] payload = codec.encodeConfigAuthSubmit(new BridgeConfigRpc.ConfigAuthSubmit(
                     requestId, playerUuid, username, ip, action, secretInput1, secretInput2, secretInput3, flag
             ));
@@ -205,8 +296,8 @@ public class PaperBridgeListener implements PluginMessageListener {
         } else {
             bedrockSessions.remove(targetUuid);
         }
-        plugin.getLimboManager().endBridgeHold(targetUuid);
-        Player target = Bukkit.getPlayer(targetUuid);
+        endBridgeHoldCallback.accept(targetUuid);
+        Player target = playerLookup.apply(targetUuid);
         if (target != null && target.isOnline()) {
             applyAuthState(target, state);
         } else {
@@ -251,6 +342,7 @@ public class PaperBridgeListener implements PluginMessageListener {
             if (state.authenticated()) {
                 boolean skipWelcome = preJoinWelcomedPlayers.remove(player.getUniqueId());
                 plugin.getLimboManager().releaseFromLimbo(player);
+                net.mappleproject.mappleauth.limbo.AuthLimboManager.clearStaleLimboState(player);
                 if (!skipWelcome) {
                     showAuthenticatedUi(player, state);
                     plugin.notifyAdminIfUpdateAvailable(player);

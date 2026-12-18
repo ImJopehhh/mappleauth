@@ -45,7 +45,25 @@ proxy:
       - "127.0.0.1"
       - "::1"
 
-    # Hide Server List Ping (MOTD/player count) responses from IPs outside trusted-proxies.
+    # Controls how ProxyGuard handles direct Minecraft Server List Pings (MOTD / player count) to this backend port:
+    # - BLOCK_ALL    : Close ALL direct status pings on this backend port (including localhost/trusted IPs). Recommended when Proxy ping-passthrough is disabled.
+    # - TRUSTED_ONLY : Allow status pings only from trusted-proxies (note: clients on the same localhost 127.0.0.1 machine match trusted-proxies).
+    # - ALLOW_ALL    : Do not block direct status pings.
+    status-ping-mode: BLOCK_ALL
+
+    # Intercepts Velocity/Bungee forwarding failures (e.g. "This server requires you to connect with Velocity.")
+    # even when the raw TCP connection comes from a trusted IP (such as direct local tests on 127.0.0.1 or shared hosts).
+    # Under mode: drop, unforwarded direct clients are silently closed; under mode: disconnect, ProxyGuard's custom message is shown instead.
+    enforce-forwarding-on-trusted: true
+
+    # Log blocked Minecraft Server List Pings (STATUS_PING / LEGACY_PING) to the console.
+    # Default false so periodic local status pollers or server-list refreshes do not spam the console while BLOCK_ALL is active.
+    log-blocked-pings: false
+
+    # Log blocked direct connection / forwarding rejection attempts (DIRECT_CONNECT, HANDSHAKE, FORWARDING_REJECT, TCP) to the console.
+    log-blocked-connections: true
+
+    # Legacy compatibility toggle used only when status-ping-mode is absent
     protect-status-ping: true
 
     # MiniMessage kick reason shown when proxy-guard.mode is set to disconnect.
@@ -66,6 +84,26 @@ settings:
 
   # Show Paper Native Dialog API (1.21.6+) ToS agreement popup when instructed by the Proxy.
   enable-tos-dialog: true
+
+  # Join spawn placement and anti-fly protection controls for players connecting to this backend.
+  join-spawn:
+    # Where MappleAuth spawns players when entering this Auth/Lobby backend:
+    # - WORLD_SPAWN : Place joining players at the primary world's spawn point (recommended for lobbies).
+    # - CUSTOM      : Place joining players at the explicit custom coordinates below.
+    # - NONE        : Keep the player's saved playerdata location (uses temporary anti-fly protection in Limbo if mid-air).
+    mode: WORLD_SPAWN
+    # Which players receive join-spawn placement (ignored when mode is NONE):
+    # - ALL                  : Apply to every joining player (Official, Bedrock, Cracked) via AsyncPlayerSpawnLocationEvent.
+    # - UNAUTHENTICATED_ONLY : Temporarily hold unauthenticated players at spawn during Limbo, then restore their saved position after login.
+    scope: ALL
+    # Coordinates used only when settings.join-spawn.mode is CUSTOM.
+    custom:
+      world: "world"
+      x: 0.0
+      y: 64.0
+      z: 0.0
+      yaw: 0.0
+      pitch: 0.0
 
   cracked:
     # Fallback Play-phase Virtual Limbo timeout (seconds) when Pre-Join Dialog is unavailable or falls back to Limbo.

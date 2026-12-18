@@ -12,15 +12,10 @@ database:
 
   # MySQL / MariaDB connection pool settings (used only when database.type is MYSQL).
   mysql:
-    # Database server hostname or IP address (e.g., "localhost").
     host: ""
-    # MySQL server TCP port (default: 3306).
     port: 3306
-    # Database schema name (e.g., "mappledata").
     database: ""
-    # Database username with read/write/DDL privileges.
     username: ""
-    # Database password.
     password: ""
     # Enable TLS/SSL encryption for the MySQL connection.
     use-ssl: false
@@ -197,6 +192,29 @@ settings:
       - "player"
       - "rahasia"
       - "sandi123"
+
+  # Join spawn placement and anti-fly / anti-fall-damage-exploit controls.
+  join-spawn:
+    # Controls where players spawn when joining Standalone Paper:
+    # - NONE        : Keep the player's saved Survival/playerdata coordinates untouched (recommended default).
+    #                 If a player disconnects mid-air, Limbo temporarily grants anti-fly hold via PDC marker
+    #                 and restores original allowFlight + fallDistance upon /login, quit, or server shutdown.
+    # - WORLD_SPAWN : Teleport players to the primary world's spawn point.
+    # - CUSTOM      : Teleport players to the custom coordinates below.
+    mode: NONE
+    # Controls who is placed at join-spawn when mode is WORLD_SPAWN or CUSTOM:
+    # - UNAUTHENTICATED_ONLY : Park unauthenticated players at spawn during Limbo and return them to their
+    #                          original coordinates + fallDistance immediately after /login or /register.
+    # - ALL                  : Always spawn all joining players at the configured location.
+    scope: UNAUTHENTICATED_ONLY
+    # Coordinates used only when settings.join-spawn.mode is CUSTOM.
+    custom:
+      world: "world"
+      x: 0.0
+      y: 64.0
+      z: 0.0
+      yaw: 0.0
+      pitch: 0.0
 
   security:
     # Pre-Login flood protection executed before Mojang HTTP lookups or database queries.

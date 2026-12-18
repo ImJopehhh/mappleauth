@@ -1,12 +1,20 @@
 package net.mappleproject.mappleauth.limbo;
 
 import io.papermc.paper.event.player.AsyncChatEvent;
+import io.papermc.paper.event.player.AsyncPlayerSpawnLocationEvent;
 import net.mappleproject.mappleauth.MappleAuth;
+import net.mappleproject.mappleauth.common.platform.PluginConfig;
 import net.mappleproject.mappleauth.util.PaperChatUI;
+import net.mappleproject.mappleauth.util.SchedulerUtil;
+import org.bukkit.Location;
+import org.bukkit.World;
+import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
@@ -83,6 +91,23 @@ public class AuthLimboListener implements Listener {
         this.limboManager = limboManager;
     }
 
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onAsyncSpawnLocation(AsyncPlayerSpawnLocationEvent event) {
+        if (plugin == null || plugin.isDatabaseLockdown() || plugin.isProxyGuardOnlyMode()) {
+            return;
+        }
+        PluginConfig cfg = plugin.getPlatformAdapter() != null ? plugin.getPlatformAdapter().getConfig() : null;
+        boolean bridgeMode = plugin.isProxyBridgeMode();
+        if (JoinSpawnPolicy.resolveScope(cfg, bridgeMode) != JoinSpawnPolicy.JoinSpawnScope.ALL) {
+            return;
+        }
+        World currentWorld = event.getSpawnLocation() != null ? event.getSpawnLocation().getWorld() : null;
+        Location targetSpawn = JoinSpawnPolicy.resolveTargetLocation(cfg, bridgeMode, currentWorld);
+        if (targetSpawn != null) {
+            event.setSpawnLocation(targetSpawn);
+        }
+    }
+
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerMove(PlayerMoveEvent event) {
         if (limboManager.isUnauthenticated(event.getPlayer().getUniqueId())) {
@@ -93,24 +118,82 @@ public class AuthLimboListener implements Listener {
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
-    public void onBlockBreak(BlockBreakEvent event) {
+    public void onToggleFlight(PlayerToggleFlightEvent event) {
         if (limboManager.isUnauthenticated(event.getPlayer().getUniqueId())) {
             event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onPlayerKick(PlayerKickEvent event) {
+        if (event.getCause() == PlayerKickEvent.Cause.FLYING_PLAYER
+                && limboManager.isUnauthenticated(event.getPlayer().getUniqueId())) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onBlockBreak(BlockBreakEvent event) {
+        Player player = event.getPlayer();
+        if (limboManager.isUnauthenticated(player.getUniqueId())) {
+            event.setCancelled(true);
+            Block block = event.getBlock();
+            player.sendBlockChange(block.getLocation(), block.getBlockData());
+            scheduleDelayedBlockResync(player, block, null);
         }
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onBlockPlace(BlockPlaceEvent event) {
-        if (limboManager.isUnauthenticated(event.getPlayer().getUniqueId())) {
+        Player player = event.getPlayer();
+        if (limboManager.isUnauthenticated(player.getUniqueId())) {
             event.setCancelled(true);
+            Block placed = event.getBlockPlaced();
+            player.sendBlockChange(
+                    placed.getLocation(),
+                    event.getBlockReplacedState().getBlockData()
+            );
+            player.updateInventory();
+            scheduleDelayedBlockResync(player, placed, null);
         }
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerInteract(PlayerInteractEvent event) {
-        if (limboManager.isUnauthenticated(event.getPlayer().getUniqueId())) {
+        Player player = event.getPlayer();
+        if (limboManager.isUnauthenticated(player.getUniqueId())) {
             event.setCancelled(true);
+            Block clicked = event.getClickedBlock();
+            BlockFace face = event.getBlockFace();
+            if (clicked != null) {
+                player.sendBlockChange(clicked.getLocation(), clicked.getBlockData());
+                Block adjacent = face != null ? clicked.getRelative(face) : null;
+                if (adjacent != null && adjacent.getLocation() != null && adjacent.getBlockData() != null) {
+                    player.sendBlockChange(adjacent.getLocation(), adjacent.getBlockData());
+                }
+                scheduleDelayedBlockResync(player, clicked, adjacent);
+            }
+            if (event.getAction() == Action.RIGHT_CLICK_BLOCK || event.getAction() == Action.RIGHT_CLICK_AIR) {
+                player.updateInventory();
+            }
         }
+    }
+
+    private void scheduleDelayedBlockResync(Player player, Block primary, Block secondary) {
+        if (plugin == null) {
+            return;
+        }
+        SchedulerUtil.runEntityDelayed(plugin, player, () -> {
+            if (!player.isOnline()) {
+                return;
+            }
+            if (primary != null) {
+                player.sendBlockChange(primary.getLocation(), primary.getBlockData());
+            }
+            if (secondary != null) {
+                player.sendBlockChange(secondary.getLocation(), secondary.getBlockData());
+            }
+        }, 1L);
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
@@ -163,15 +246,10 @@ public class AuthLimboListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onSwapHandItems(PlayerSwapHandItemsEvent event) {
-        if (limboManager.isUnauthenticated(event.getPlayer().getUniqueId())) {
+        Player player = event.getPlayer();
+        if (limboManager.isUnauthenticated(player.getUniqueId())) {
             event.setCancelled(true);
-        }
-    }
-
-    @EventHandler(priority = EventPriority.LOWEST)
-    public void onItemHeldChange(PlayerItemHeldEvent event) {
-        if (limboManager.isUnauthenticated(event.getPlayer().getUniqueId())) {
-            event.setCancelled(true);
+            player.updateInventory();
         }
     }
 
@@ -184,8 +262,10 @@ public class AuthLimboListener implements Listener {
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onDropItem(PlayerDropItemEvent event) {
-        if (limboManager.isUnauthenticated(event.getPlayer().getUniqueId())) {
+        Player player = event.getPlayer();
+        if (limboManager.isUnauthenticated(player.getUniqueId())) {
             event.setCancelled(true);
+            player.updateInventory();
         }
     }
 
@@ -237,6 +317,6 @@ public class AuthLimboListener implements Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        limboManager.cleanup(event.getPlayer().getUniqueId());
+        limboManager.cleanup(event.getPlayer());
     }
 }

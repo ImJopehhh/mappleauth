@@ -338,7 +338,7 @@ public class PlayerJoinListener implements Listener {
         }
 
         SchedulerUtil.runEntity(plugin, player, () -> {
-            AuthLimboManager.clearStaleLimboEffects(player);
+            AuthLimboManager.clearStaleLimboState(player);
             showBedrockWelcome(player);
             plugin.notifyAdminIfUpdateAvailable(player);
         });
@@ -373,7 +373,7 @@ public class PlayerJoinListener implements Listener {
         }
 
         SchedulerUtil.runEntity(plugin, player, () -> {
-            AuthLimboManager.clearStaleLimboEffects(player);
+            AuthLimboManager.clearStaleLimboState(player);
             showOfficialWelcome(player);
             plugin.notifyAdminIfUpdateAvailable(player);
         });
@@ -421,7 +421,7 @@ public class PlayerJoinListener implements Listener {
             SchedulerUtil.runEntity(plugin, player, () -> {
                 if (hasActiveSession) {
                     // Auto-login aktif!
-                    AuthLimboManager.clearStaleLimboEffects(player);
+                    AuthLimboManager.clearStaleLimboState(player);
                     showSessionRestoredWelcome(player);
                     plugin.notifyAdminIfUpdateAvailable(player);
                 } else {
@@ -452,7 +452,7 @@ public class PlayerJoinListener implements Listener {
             if (plugin.getLimboManager() != null) {
                 plugin.getLimboManager().releaseFromLimbo(player);
             }
-            AuthLimboManager.clearStaleLimboEffects(player);
+            AuthLimboManager.clearStaleLimboState(player);
             if (registeredNow) {
                 PaperAuthWelcomeUI.showCrackedRegisterWelcome(player);
             } else {

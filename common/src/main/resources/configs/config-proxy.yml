@@ -138,24 +138,20 @@ settings:
     limit-kick-message: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><red>Maximum registered accounts limit reached from your IP ({limit} max).</red>"
 
   cracked:
-    # Pre-Join Configuration Phase Dialog controls for Cracked Java (1.21.6+) clients connecting through an Auth-Lobby.
-    # Official, Bedrock, and SJB-linked accounts bypass this dialog and retain their normal flow.
-    # If dialog rendering fails, Proxy RPC times out, or the client is < 1.21.6, Cracked Java automatically
-    # falls back to Play-phase Virtual Limbo (/login or /register in chat) with zero authentication bypass.
-    pre-join-dialog:
-      # Master switch for Pre-Join Dialog across Paper Auth/Lobby backends.
-      enabled: true
-      # How Cracked Java clients authenticate when joining through an Auth/Lobby backend:
-      # - AUTO   : Use native Configuration Dialog on MC 1.21.6+, and fall back to Virtual Limbo for < 1.21.6 / errors.
-      # - DIALOG : Same as AUTO on proxy setups (always attempts Dialog first on compatible clients with Limbo fail-safe).
-      # - LIMBO  : Disable Pre-Join Dialog globally and force Play-phase Virtual Limbo chat auth for all Cracked players.
-      mode: AUTO
-      # Max time (seconds) a player may stay inside the Pre-Join Dialog before being disconnected (min 15s).
-      dialog-timeout-seconds: 120
-      # Global cap on simultaneous players waiting in Pre-Join Dialogs across the Auth/Lobby tier (Slowloris defense).
-      max-pending-global: 60
-      # Per-IP cap on simultaneous Pre-Join Dialog connections (blocks single-IP connection-holding floods).
-      max-pending-per-ip: 2
+    # Authentication UI mode for Cracked Java clients on Paper 1.21.6+ Auth-Lobby backends:
+    # - DIALOG : Hold Java 1.21.6+ clients in a Pre-Join Configuration Dialog (Register/Login/Forgot Password).
+    #            Older clients (< 1.21.6), Bedrock/SJB, disabled Auth-Lobby, or RPC errors safely fall back to LIMBO.
+    # - LIMBO  : Skip Pre-Join Dialog and hold unauthenticated Cracked players in Play-phase Virtual Limbo.
+    auth-ui-mode: DIALOG
+
+    # Maximum seconds a player can remain inside the Pre-Join Configuration Dialog before timeout disconnect (min 15s).
+    dialog-timeout-seconds: 120
+
+    # Global maximum simultaneous Pre-Join Dialog sessions permitted across Auth-Lobby (protects against connection-holding bots).
+    max-pending-config-global: 60
+
+    # Maximum simultaneous Pre-Join Dialog sessions allowed per single IP address.
+    max-pending-config-per-ip: 2
 
     # Hours an authenticated Cracked IP session remains valid for seamless auto-login on reconnect (0 = always prompt).
     session-duration-hours: 3

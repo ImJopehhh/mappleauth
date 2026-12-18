@@ -259,6 +259,39 @@ class PreJoinDialogFallbackTest {
         assertTrue(ticketStore.consume(TEST_UUID, TEST_IP).isEmpty());
     }
 
+    @Test
+    void configurePauseHoldTrackerBlocksPausingWhileAnySessionActiveAndRestoresOnLastRelease() {
+        List<Boolean> allowPausingCalls = new ArrayList<>();
+        PreJoinDialogAuthListener.ConfigurePauseHoldTracker tracker =
+                new PreJoinDialogAuthListener.ConfigurePauseHoldTracker(allowPausingCalls::add);
+
+        UUID u1 = UUID.randomUUID();
+        UUID u2 = UUID.randomUUID();
+
+        tracker.acquire(u1);
+        assertTrue(tracker.isPausingBlocked());
+        assertEquals(List.of(Boolean.FALSE), allowPausingCalls);
+
+        // Second concurrent config dialog must not spam allowPausing(false)
+        tracker.acquire(u2);
+        assertEquals(1, allowPausingCalls.size());
+
+        // Releasing first session while second is still in dialog keeps pausing blocked
+        tracker.release(u1);
+        assertTrue(tracker.isPausingBlocked());
+        assertEquals(1, allowPausingCalls.size());
+
+        // Releasing last session restores pausing
+        tracker.release(u2);
+        assertFalse(tracker.isPausingBlocked());
+        assertEquals(List.of(Boolean.FALSE, Boolean.TRUE), allowPausingCalls);
+
+        // Redundant release / clearAll must be idempotent
+        tracker.release(u2);
+        tracker.clearAll();
+        assertEquals(2, allowPausingCalls.size());
+    }
+
     private record StubBackend(SessionConfig cfg, SubmitOutcome submitOutcome) implements PreJoinAuthBackend {
         @Override
         public CompletableFuture<SessionConfig> loadConfigState(UUID uuid, String username, String ip, boolean flaggedOfficialHint) {

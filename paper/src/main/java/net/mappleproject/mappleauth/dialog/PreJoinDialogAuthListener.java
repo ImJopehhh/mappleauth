@@ -1,8 +1,10 @@
 package net.mappleproject.mappleauth.dialog;
 
+import com.destroystokyo.paper.event.player.PlayerConnectionCloseEvent;
 import com.destroystokyo.paper.profile.PlayerProfile;
 import io.papermc.paper.connection.PlayerConfigurationConnection;
 import io.papermc.paper.event.connection.configuration.AsyncPlayerConnectionConfigureEvent;
+import io.papermc.paper.event.connection.configuration.PlayerConnectionInitialConfigureEvent;
 import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
@@ -11,6 +13,7 @@ import net.mappleproject.mappleauth.dialog.PreJoinAuthBackend.SessionConfig;
 import net.mappleproject.mappleauth.dialog.PreJoinAuthBackend.SubmitOutcome;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.ActivityEventType;
+import net.mappleproject.mappleauth.paper.bridge.PaperBridgeListener;
 import net.mappleproject.mappleauth.protocol.LoginSession;
 import net.mappleproject.mappleauth.protocol.PendingConfigLimiter;
 import net.mappleproject.mappleauth.protocol.PendingConfigLimiter.AcquireResult;
@@ -20,11 +23,14 @@ import org.bukkit.Bukkit;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
+import org.bukkit.event.server.PluginDisableEvent;
 
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
@@ -95,9 +101,59 @@ public class PreJoinDialogAuthListener implements Listener {
         void disconnect(Component reason);
     }
 
+    /**
+     * Tracks active Configuration Phase players so Paper's {@code pause-when-empty-seconds}
+     * never suspends {@code tickChildren()} (which drives {@code DIALOG_CLICK_MANAGER.handleQueue})
+     * while a player is interacting with a Pre-Join Dialog before entering Play Phase.
+     */
+    static final class ConfigurePauseHoldTracker {
+        private final Set<UUID> activeUuids = ConcurrentHashMap.newKeySet();
+        private final Consumer<Boolean> allowPausingSetter;
+        private volatile boolean pausingBlocked = false;
+
+        ConfigurePauseHoldTracker(Consumer<Boolean> allowPausingSetter) {
+            this.allowPausingSetter = allowPausingSetter;
+        }
+
+        synchronized void acquire(UUID uuid) {
+            if (uuid == null) {
+                return;
+            }
+            activeUuids.add(uuid);
+            if (!pausingBlocked) {
+                pausingBlocked = true;
+                allowPausingSetter.accept(false);
+            }
+        }
+
+        synchronized void release(UUID uuid) {
+            if (uuid == null) {
+                return;
+            }
+            activeUuids.remove(uuid);
+            if (activeUuids.isEmpty() && pausingBlocked) {
+                pausingBlocked = false;
+                allowPausingSetter.accept(true);
+            }
+        }
+
+        synchronized void clearAll() {
+            activeUuids.clear();
+            if (pausingBlocked) {
+                pausingBlocked = false;
+                allowPausingSetter.accept(true);
+            }
+        }
+
+        boolean isPausingBlocked() {
+            return pausingBlocked;
+        }
+    }
+
     private final MappleAuth plugin;
     private final PreJoinDialogRenderer renderer;
     private final PreJoinAuthTicketStore ticketStore;
+    private final ConfigurePauseHoldTracker pauseHoldTracker;
 
     private volatile PendingConfigLimiter limiter;
     private volatile int cachedGlobalLimit = -1;
@@ -107,142 +163,195 @@ public class PreJoinDialogAuthListener implements Listener {
         this.plugin = plugin;
         this.renderer = new PreJoinDialogRenderer(plugin);
         this.ticketStore = ticketStore;
+        this.pauseHoldTracker = new ConfigurePauseHoldTracker(allow -> applyServerAllowPausing(plugin, allow));
+    }
+
+    private void applyServerAllowPausing(MappleAuth owner, boolean allow) {
+        if (owner == null || !owner.isEnabled() || Bukkit.getServer() == null) {
+            return;
+        }
+        Runnable apply = () -> {
+            if (!owner.isEnabled()) {
+                return;
+            }
+            try {
+                boolean desiredAllow = !pauseHoldTracker.isPausingBlocked();
+                Bukkit.getServer().allowPausing(owner, desiredAllow);
+            } catch (NoSuchMethodError | UnsupportedOperationException ignored) {
+            }
+        };
+        if (Bukkit.isPrimaryThread()) {
+            apply.run();
+        } else {
+            SchedulerUtil.runGlobal(owner, apply);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    public void onInitialConfigure(PlayerConnectionInitialConfigureEvent event) {
+        if (plugin.isDatabaseLockdown() || plugin.isProxyGuardOnlyMode()) {
+            return;
+        }
+        if (plugin.isProxyBridgeMode()) {
+            PaperBridgeListener.ensureConfigurationChannelRegistered(event.getConnection());
+        }
+        UUID uuid = event.getConnection().getProfile().getId();
+        if (uuid != null && (plugin.isProxyBridgeMode() || isStandaloneDialogEnabled())) {
+            pauseHoldTracker.acquire(uuid);
+        }
+    }
+
+    @EventHandler
+    public void onConnectionClose(PlayerConnectionCloseEvent event) {
+        pauseHoldTracker.release(event.getPlayerUniqueId());
+    }
+
+    @EventHandler
+    public void onPluginDisable(PluginDisableEvent event) {
+        if (event.getPlugin() == plugin) {
+            pauseHoldTracker.clearAll();
+        }
+    }
+
+    private boolean isStandaloneDialogEnabled() {
+        boolean dialogEnabled = plugin.getConfig().getBoolean("settings.cracked.pre-join-dialog.enabled", true);
+        String uiMode = plugin.getConfig().getString(
+                "settings.cracked.pre-join-dialog.mode",
+                plugin.getConfig().getString("settings.cracked.auth-ui-mode", "DIALOG")
+        );
+        return dialogEnabled && !"LIMBO".equalsIgnoreCase(uiMode);
     }
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onConfigure(AsyncPlayerConnectionConfigureEvent event) {
-        if (plugin.isDatabaseLockdown() || plugin.isProxyGuardOnlyMode()) {
-            return;
-        }
-        if (!plugin.isProxyBridgeMode()) {
-            boolean dialogEnabled = plugin.getConfig().getBoolean("settings.cracked.pre-join-dialog.enabled", true);
-            String uiMode = plugin.getConfig().getString(
-                    "settings.cracked.pre-join-dialog.mode",
-                    plugin.getConfig().getString("settings.cracked.auth-ui-mode", "DIALOG")
-            );
-            if (!dialogEnabled || "LIMBO".equalsIgnoreCase(uiMode)) {
-                return;
-            }
-        }
-
         PlayerConfigurationConnection conn = event.getConnection();
         PlayerProfile profile = conn.getProfile();
         UUID uuid = profile.getId();
-        String username = profile.getName();
-        if (uuid == null || username == null || username.isBlank()) {
-            return;
-        }
-
-        // Official & local Floodgate Bedrock players skip Configuration Dialog immediately
-        if (uuid.version() == 4
-                || plugin.getFloodgateService().isBedrockPlayer(uuid)
-                || plugin.getFloodgateService().isFloodgateId(uuid)) {
-            return;
-        }
-
-        InetSocketAddress clientAddr = conn.getClientAddress();
-        LoginSession session = (!plugin.isProxyBridgeMode() && clientAddr != null && plugin.getProtocolListener() != null)
-                ? plugin.getProtocolListener().getSession(clientAddr)
-                : null;
-        if (session != null && session.getAccountType() == AccountType.OFFICIAL) {
-            return;
-        }
-
-        // Fall back to Virtual Limbo when ViaVersion reports a client older than 1.21.6
-        if (!isModernDialogClientSupported(uuid)) {
-            return;
-        }
-
-        String ip = (clientAddr != null && clientAddr.getAddress() != null)
-                ? clientAddr.getAddress().getHostAddress()
-                : "127.0.0.1";
-        boolean flaggedOfficialHint = session != null && session.isFlaggedCrackedUsingOfficial();
-
-        PreJoinAuthBackend backend = plugin.isProxyBridgeMode()
-                ? new ProxyBridgePreJoinAuthBackend(plugin, plugin.getBridgeListener(), conn)
-                : new StandalonePreJoinAuthBackend(plugin);
-
-        SessionConfig cfg;
         try {
-            cfg = backend.loadConfigState(uuid, username, ip, flaggedOfficialHint).join();
-        } catch (Throwable ex) {
-            plugin.getLogger().warning("[PreJoinDialog] Could not load pre-join state for " + username
-                    + " (" + ex.getMessage() + "). Falling back to Play-phase chat login in Limbo.");
-            return;
-        }
-
-        if (cfg == null || !cfg.eligible()) {
-            return;
-        }
-
-        if (cfg.lockedRemainingSeconds() > 0L) {
-            String headline = (cfg.lockHeadline() != null && !cfg.lockHeadline().isBlank())
-                    ? cfg.lockHeadline()
-                    : "Too many incorrect password attempts.";
-            conn.disconnect(buildLockComponent(headline, cfg.lockedRemainingSeconds()));
-            return;
-        }
-
-        PendingConfigLimiter activeLimiter = resolveLimiter(cfg.maxPendingGlobal(), cfg.maxPendingPerIp());
-        UUID connectionToken = UUID.randomUUID();
-        AcquireResult acquired = activeLimiter.tryAcquire(connectionToken, ip);
-        if (acquired != AcquireResult.ALLOWED) {
-            String busyReason = acquired == AcquireResult.PER_IP_LIMIT
-                    ? "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
-                    + "<yellow>Too many pending login dialogs from your IP address.</yellow><newline>"
-                    + "<gray>Please close unused connections and try again.</gray>"
-                    : "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
-                    + "<yellow>Server login queue is temporarily full.</yellow><newline>"
-                    + "<gray>Please wait a few moments and reconnect.</gray>";
-            conn.disconnect(MM.deserialize(busyReason));
-            return;
-        }
-
-        DialogUiDriver driver = createPaperDriver(conn);
-        CompletableFuture<FlowOutcome> externalFuture = new CompletableFuture<>();
-        ScheduledTask disconnectWatcher = SchedulerUtil.runAsyncTimer(plugin, () -> {
-            if (!conn.isConnected()) {
-                externalFuture.complete(FlowOutcome.DISCONNECTED);
+            if (plugin.isDatabaseLockdown() || plugin.isProxyGuardOnlyMode()) {
+                return;
             }
-        }, 2L, 2L);
+            if (!plugin.isProxyBridgeMode() && !isStandaloneDialogEnabled()) {
+                return;
+            }
 
-        try {
-            long timeoutMillis = Math.max(15_000L, cfg.dialogTimeoutSeconds() * 1000L);
-            FlowOutcome outcome = executeDialogSession(
-                    plugin.getLogger(),
-                    ticketStore,
-                    activeLimiter,
-                    backend,
-                    driver,
-                    uuid,
-                    username,
-                    ip,
-                    cfg,
-                    connectionToken,
-                    externalFuture,
-                    timeoutMillis,
-                    () -> {
-                        if (!plugin.isProxyBridgeMode() && plugin.getActivityLogService() != null) {
-                            plugin.getActivityLogService().log(
-                                    ActivityEventType.AUTH_TIMEOUT, uuid, username, null, null, ip,
-                                    "Pre-Join Dialog (" + cfg.dialogTimeoutSeconds() + "s)"
-                            );
+            String username = profile.getName();
+            if (uuid == null || username == null || username.isBlank()) {
+                return;
+            }
+            pauseHoldTracker.acquire(uuid);
+
+            // Official & local Floodgate Bedrock players skip Configuration Dialog immediately
+            if (uuid.version() == 4 || plugin.isBedrockPlayer(uuid)) {
+                return;
+            }
+
+            InetSocketAddress clientAddr = conn.getClientAddress();
+            LoginSession session = (!plugin.isProxyBridgeMode() && clientAddr != null && plugin.getProtocolListener() != null)
+                    ? plugin.getProtocolListener().getSession(clientAddr)
+                    : null;
+            if (session != null && session.getAccountType() == AccountType.OFFICIAL) {
+                return;
+            }
+
+            // Fall back to Virtual Limbo when ViaVersion reports a client older than 1.21.6
+            if (!isModernDialogClientSupported(uuid)) {
+                return;
+            }
+
+            String ip = (clientAddr != null && clientAddr.getAddress() != null)
+                    ? clientAddr.getAddress().getHostAddress()
+                    : "127.0.0.1";
+            boolean flaggedOfficialHint = session != null && session.isFlaggedCrackedUsingOfficial();
+
+            PreJoinAuthBackend backend = plugin.isProxyBridgeMode()
+                    ? new ProxyBridgePreJoinAuthBackend(plugin, plugin.getBridgeListener(), conn)
+                    : new StandalonePreJoinAuthBackend(plugin);
+
+            SessionConfig cfg;
+            try {
+                cfg = backend.loadConfigState(uuid, username, ip, flaggedOfficialHint).join();
+            } catch (Throwable ex) {
+                plugin.getLogger().warning("[PreJoinDialog] Could not load pre-join state for " + username
+                        + " (" + ex.getMessage() + "). Falling back to Play-phase chat login in Limbo.");
+                return;
+            }
+
+            if (cfg == null || !cfg.eligible()) {
+                return;
+            }
+
+            if (cfg.lockedRemainingSeconds() > 0L) {
+                String headline = (cfg.lockHeadline() != null && !cfg.lockHeadline().isBlank())
+                        ? cfg.lockHeadline()
+                        : "Too many incorrect password attempts.";
+                conn.disconnect(buildLockComponent(headline, cfg.lockedRemainingSeconds()));
+                return;
+            }
+
+            PendingConfigLimiter activeLimiter = resolveLimiter(cfg.maxPendingGlobal(), cfg.maxPendingPerIp());
+            UUID connectionToken = UUID.randomUUID();
+            AcquireResult acquired = activeLimiter.tryAcquire(connectionToken, ip);
+            if (acquired != AcquireResult.ALLOWED) {
+                String busyReason = acquired == AcquireResult.PER_IP_LIMIT
+                        ? "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
+                        + "<yellow>Too many pending login dialogs from your IP address.</yellow><newline>"
+                        + "<gray>Please close unused connections and try again.</gray>"
+                        : "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
+                        + "<yellow>Server login queue is temporarily full.</yellow><newline>"
+                        + "<gray>Please wait a few moments and reconnect.</gray>";
+                conn.disconnect(MM.deserialize(busyReason));
+                return;
+            }
+
+            DialogUiDriver driver = createPaperDriver(conn);
+            CompletableFuture<FlowOutcome> externalFuture = new CompletableFuture<>();
+            ScheduledTask disconnectWatcher = SchedulerUtil.runAsyncTimer(plugin, () -> {
+                if (!conn.isConnected()) {
+                    externalFuture.complete(FlowOutcome.DISCONNECTED);
+                }
+            }, 2L, 2L);
+
+            try {
+                long timeoutMillis = Math.max(15_000L, cfg.dialogTimeoutSeconds() * 1000L);
+                FlowOutcome outcome = executeDialogSession(
+                        plugin.getLogger(),
+                        ticketStore,
+                        activeLimiter,
+                        backend,
+                        driver,
+                        uuid,
+                        username,
+                        ip,
+                        cfg,
+                        connectionToken,
+                        externalFuture,
+                        timeoutMillis,
+                        () -> {
+                            if (!plugin.isProxyBridgeMode() && plugin.getActivityLogService() != null) {
+                                plugin.getActivityLogService().log(
+                                        ActivityEventType.AUTH_TIMEOUT, uuid, username, null, null, ip,
+                                        "Pre-Join Dialog (" + cfg.dialogTimeoutSeconds() + "s)"
+                                );
+                            }
+                            String timeoutMsg = plugin.getConfig().getString("messages.timeout-kick",
+                                    "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
+                                            + "<gray>Authentication timed out ({timeout} seconds).</gray><newline>"
+                                            + "<white>Please reconnect and log in promptly.</white>")
+                                    .replace("{timeout}", String.valueOf(cfg.dialogTimeoutSeconds()));
+                            return MM.deserialize(timeoutMsg);
                         }
-                        String timeoutMsg = plugin.getConfig().getString("messages.timeout-kick",
-                                "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
-                                        + "<gray>Authentication timed out ({timeout} seconds).</gray><newline>"
-                                        + "<white>Please reconnect and log in promptly.</white>")
-                                .replace("{timeout}", String.valueOf(cfg.dialogTimeoutSeconds()));
-                        return MM.deserialize(timeoutMsg);
-                    }
-            );
+                );
 
-            if (outcome == FlowOutcome.FALLBACK_TO_LIMBO) {
-                ticketStore.invalidate(uuid);
+                if (outcome == FlowOutcome.FALLBACK_TO_LIMBO) {
+                    ticketStore.invalidate(uuid);
+                }
+            } finally {
+                SchedulerUtil.cancel(disconnectWatcher);
+                activeLimiter.release(connectionToken);
             }
         } finally {
-            SchedulerUtil.cancel(disconnectWatcher);
-            activeLimiter.release(connectionToken);
+            pauseHoldTracker.release(uuid);
         }
     }
 

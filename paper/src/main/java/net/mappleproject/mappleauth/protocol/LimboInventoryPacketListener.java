@@ -5,9 +5,15 @@ import com.comphenix.protocol.events.ListenerPriority;
 import com.comphenix.protocol.events.PacketAdapter;
 import com.comphenix.protocol.events.PacketContainer;
 import com.comphenix.protocol.events.PacketEvent;
+import com.comphenix.protocol.wrappers.BlockPosition;
+import com.comphenix.protocol.wrappers.EnumWrappers;
+import com.comphenix.protocol.wrappers.MovingObjectPositionBlock;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.limbo.AuthLimboManager;
+import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.Material;
+import org.bukkit.World;
+import org.bukkit.block.Block;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
 
@@ -62,7 +68,71 @@ public class LimboInventoryPacketListener extends PacketAdapter {
         boolean pendingTos = plugin.getDialogRenderer() != null && plugin.getDialogRenderer().isPendingTos(uuid);
         if (inLimbo || pendingTos) {
             event.setCancelled(true);
+            handleCancelledClientInteraction(player, event);
         }
+    }
+
+    private void handleCancelledClientInteraction(Player player, PacketEvent event) {
+        PacketType type = event.getPacketType();
+        if (type == PacketType.Play.Client.BLOCK_DIG) {
+            BlockPosition pos = event.getPacket().getBlockPositionModifier().readSafely(0);
+            scheduleBlockAndInventoryResync(player, pos, null, true);
+        } else if (type == PacketType.Play.Client.USE_ITEM_ON) {
+            MovingObjectPositionBlock hit = event.getPacket().getMovingBlockPositions().readSafely(0);
+            BlockPosition pos = hit != null ? hit.getBlockPosition() : event.getPacket().getBlockPositionModifier().readSafely(0);
+            EnumWrappers.Direction dir = hit != null ? hit.getDirection() : null;
+            scheduleBlockAndInventoryResync(player, pos, dir, true);
+        } else if (type == PacketType.Play.Client.USE_ITEM || type == PacketType.Play.Client.WINDOW_CLICK) {
+            scheduleBlockAndInventoryResync(player, null, null, true);
+        }
+    }
+
+    private void scheduleBlockAndInventoryResync(
+            Player player,
+            BlockPosition pos,
+            EnumWrappers.Direction direction,
+            boolean resyncInventory
+    ) {
+        SchedulerUtil.runEntity(plugin, player, () -> {
+            if (!player.isOnline()) {
+                return;
+            }
+            if (pos != null) {
+                World world = player.getWorld();
+                if (world != null) {
+                    resyncBlockAt(player, world, pos.getX(), pos.getY(), pos.getZ());
+                    if (direction != null) {
+                        int[] offset = directionOffset(direction);
+                        resyncBlockAt(player, world, pos.getX() + offset[0], pos.getY() + offset[1], pos.getZ() + offset[2]);
+                    }
+                }
+            }
+            if (resyncInventory) {
+                player.updateInventory();
+            }
+        });
+    }
+
+    private static void resyncBlockAt(Player player, World world, int x, int y, int z) {
+        if (y < world.getMinHeight() || y >= world.getMaxHeight()) {
+            return;
+        }
+        Block block = world.getBlockAt(x, y, z);
+        player.sendBlockChange(block.getLocation(), block.getBlockData());
+    }
+
+    static int[] directionOffset(EnumWrappers.Direction direction) {
+        if (direction == null) {
+            return new int[]{0, 0, 0};
+        }
+        return switch (direction) {
+            case DOWN -> new int[]{0, -1, 0};
+            case UP -> new int[]{0, 1, 0};
+            case NORTH -> new int[]{0, 0, -1};
+            case SOUTH -> new int[]{0, 0, 1};
+            case WEST -> new int[]{-1, 0, 0};
+            case EAST -> new int[]{1, 0, 0};
+        };
     }
 
     @Override

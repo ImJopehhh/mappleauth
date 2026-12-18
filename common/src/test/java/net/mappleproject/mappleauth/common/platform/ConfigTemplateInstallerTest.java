@@ -157,4 +157,18 @@ class ConfigTemplateInstallerTest {
         assertTrue(synced.contains("proxy-guard:"), "Missing proxy-guard section must be synced");
         assertFalse(synced.contains("auth-lobby:"), "Legacy proxy.bridge must not receive a duplicate auth-lobby block");
     }
+
+    @Test
+    void proxyTemplateUsesStandaloneStyleAuthUiModeWithoutAmbiguousPreJoinDialog(@TempDir Path tempDir) throws Exception {
+        ConfigTemplateInstaller.installIfMissing(
+                tempDir,
+                ConfigTemplateInstaller.EnvironmentProfile.PROXY,
+                getClass().getClassLoader()
+        );
+        String text = Files.readString(tempDir.resolve("config.yml"), StandardCharsets.UTF_8);
+        assertTrue(text.contains("auth-ui-mode: DIALOG"));
+        assertTrue(text.contains("max-pending-config-global: 60"));
+        assertTrue(text.contains("max-pending-config-per-ip: 2"));
+        assertFalse(text.contains("pre-join-dialog:"), "Proxy config must not use ambiguous nested pre-join-dialog block");
+    }
 }

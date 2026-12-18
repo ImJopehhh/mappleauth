@@ -2,16 +2,23 @@ package net.mappleproject.mappleauth.paper.security;
 
 import com.destroystokyo.paper.event.server.PaperServerListPingEvent;
 import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelFuture;
+import io.netty.channel.ChannelFutureListener;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.channel.ChannelOutboundHandlerAdapter;
+import io.netty.channel.ChannelPromise;
 import io.netty.util.ReferenceCountUtil;
+import net.kyori.adventure.key.Key;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
+import net.kyori.adventure.text.serializer.gson.GsonComponentSerializer;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.common.security.ProxyGuardPolicy;
 import net.mappleproject.mappleauth.common.security.ProxyGuardPolicy.ProxyGuardMode;
+import net.mappleproject.mappleauth.common.security.ProxyGuardPolicy.StatusPingMode;
 import net.mappleproject.mappleauth.model.ActivityEventType;
 import org.bukkit.Bukkit;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -23,6 +30,7 @@ import org.bukkit.event.player.AsyncPlayerPreLoginEvent;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
@@ -30,23 +38,35 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 /**
- * Backend network firewall preventing direct connections and unauthorized server list pings
- * before Paper creates player profiles or data files. Works with zero ProtocolLib dependency.
+ * 3-layer backend network firewall preventing direct connections, unforwarded same-host bypasses,
+ * and unauthorized server list pings before Paper processes Velocity/Bungee login or creates profiles.
  */
 public class ProxyGuardService implements Listener {
 
     private static final MiniMessage MM = MiniMessage.miniMessage();
-    private static final String NETTY_ACCEPTOR_HANDLER = "mappleauth_proxyguard_acceptor";
-    private static final String NETTY_HANDSHAKE_HANDLER = "mappleauth_proxyguard_hs";
+    private static final GsonComponentSerializer GSON = GsonComponentSerializer.gson();
+    private static final Key CHANNEL_LISTENER_KEY = Key.key("mappleauth", "proxyguard");
+
+    static final String NETTY_ACCEPTOR_HANDLER = "mappleauth_proxyguard_acceptor";
+    static final String NETTY_LEGACY_PING_HANDLER = "mappleauth_proxyguard_legacy_ping";
+    static final String NETTY_HANDSHAKE_HANDLER = "mappleauth_proxyguard_hs";
+    static final String NETTY_OUTBOUND_HANDLER = "mappleauth_proxyguard_out";
     private static final long LOG_RATE_LIMIT_MS = 10_000L;
+
+    @FunctionalInterface
+    interface BlockedCallback {
+        void onBlocked(String ip, String label, String detail);
+    }
 
     private final MappleAuth plugin;
     private final boolean bungeeForwardingOnly;
     private volatile ProxyGuardPolicy policy;
     private final Map<String, Long> lastBlockedLogAt = new ConcurrentHashMap<>();
     private volatile boolean registered = false;
+    private volatile boolean paperChannelHookRegistered = false;
 
     public ProxyGuardService(MappleAuth plugin, boolean bungeeForwardingOnly) {
         this.plugin = plugin;
@@ -62,9 +82,25 @@ public class ProxyGuardService implements Listener {
         if (trusted.isEmpty()) {
             trusted = List.of("127.0.0.1", "::1");
         }
-        boolean protectPing = cfg.getBoolean("proxy.proxy-guard.protect-status-ping", true);
+        boolean legacyProtectPing = cfg.getBoolean("proxy.proxy-guard.protect-status-ping", true);
+        StatusPingMode statusPingMode = StatusPingMode.fromConfig(
+                cfg.getString("proxy.proxy-guard.status-ping-mode", null),
+                legacyProtectPing
+        );
+        boolean enforceForwardingOnTrusted = cfg.getBoolean("proxy.proxy-guard.enforce-forwarding-on-trusted", true);
+        boolean logBlockedPings = cfg.getBoolean("proxy.proxy-guard.log-blocked-pings", false);
+        boolean logBlockedConnections = cfg.getBoolean("proxy.proxy-guard.log-blocked-connections", true);
         String msg = cfg.getString("proxy.proxy-guard.disconnect-message", ProxyGuardPolicy.DEFAULT_DISCONNECT_MESSAGE);
-        this.policy = new ProxyGuardPolicy(enabled, mode, trusted, protectPing, msg);
+        this.policy = new ProxyGuardPolicy(
+                enabled,
+                mode,
+                trusted,
+                statusPingMode,
+                enforceForwardingOnTrusted,
+                logBlockedPings,
+                logBlockedConnections,
+                msg
+        );
     }
 
     public ProxyGuardPolicy getPolicy() {
@@ -77,7 +113,10 @@ public class ProxyGuardService implements Listener {
         }
         registered = true;
         Bukkit.getPluginManager().registerEvents(this, plugin);
-        attachNettyAcceptorHooks();
+        this.paperChannelHookRegistered = attachPaperChannelInitializeHook();
+        if (!this.paperChannelHookRegistered) {
+            attachNettyAcceptorHooks();
+        }
     }
 
     public void shutdown() {
@@ -86,20 +125,24 @@ public class ProxyGuardService implements Listener {
         }
         registered = false;
         HandlerList.unregisterAll(this);
+        if (paperChannelHookRegistered) {
+            detachPaperChannelInitializeHook();
+            paperChannelHookRegistered = false;
+        }
         detachNettyAcceptorHooks();
     }
 
     @EventHandler(priority = EventPriority.LOWEST)
     public void onServerListPing(PaperServerListPingEvent event) {
         ProxyGuardPolicy current = this.policy;
-        if (current == null || !current.isEnabled() || !current.isProtectStatusPing()) {
+        if (current == null || !current.isEnabled()) {
             return;
         }
         InetSocketAddress addr = event.getClient().getAddress();
         String rawIp = (addr != null && addr.getAddress() != null) ? addr.getAddress().getHostAddress() : null;
-        if (!current.isTrustedProxy(rawIp)) {
+        if (current.shouldBlockStatusPing(rawIp)) {
             event.setCancelled(true);
-            logBlocked(rawIp, "STATUS_PING", "Blocked unauthorized status ping (" + current.getMode() + ")");
+            logBlocked(rawIp, "STATUS_PING", "Blocked unauthorized status ping (" + current.getStatusPingMode() + ")");
         }
     }
 
@@ -122,6 +165,38 @@ public class ProxyGuardService implements Listener {
             } else {
                 event.disallow(AsyncPlayerPreLoginEvent.Result.KICK_OTHER, MM.deserialize(current.getDisconnectMessage()));
             }
+        }
+    }
+
+    private boolean attachPaperChannelInitializeHook() {
+        try {
+            Class<?> holderClass = Class.forName("io.papermc.paper.network.ChannelInitializeListenerHolder");
+            Class<?> listenerClass = Class.forName("io.papermc.paper.network.ChannelInitializeListener");
+            Object proxyListener = Proxy.newProxyInstance(
+                    listenerClass.getClassLoader(),
+                    new Class<?>[]{listenerClass},
+                    (proxy, method, args) -> {
+                        if ("afterInitChannel".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof Channel ch) {
+                            attachChildConnectionGuard(ch);
+                        }
+                        return null;
+                    }
+            );
+            Method addListener = holderClass.getMethod("addListener", Key.class, listenerClass);
+            addListener.invoke(null, CHANNEL_LISTENER_KEY, proxyListener);
+            return true;
+        } catch (Throwable t) {
+            plugin.debug("ProxyGuard", "Paper ChannelInitializeListenerHolder unavailable, falling back to ServerConnection channels: " + t.getMessage());
+            return false;
+        }
+    }
+
+    private void detachPaperChannelInitializeHook() {
+        try {
+            Class<?> holderClass = Class.forName("io.papermc.paper.network.ChannelInitializeListenerHolder");
+            Method removeListener = holderClass.getMethod("removeListener", Key.class);
+            removeListener.invoke(null, CHANNEL_LISTENER_KEY);
+        } catch (Throwable ignored) {
         }
     }
 
@@ -166,59 +241,220 @@ public class ProxyGuardService implements Listener {
     }
 
     private void attachChildConnectionGuard(Channel child) {
-        ProxyGuardPolicy current = this.policy;
-        if (current == null || !current.isEnabled() || !child.isOpen()) {
+        if (!child.isOpen()) {
             return;
         }
         String remoteIp = extractIp(child.remoteAddress());
+        installPipelineGuards(child, remoteIp, () -> this.policy, bungeeForwardingOnly, this::logBlocked);
+    }
+
+    static void installPipelineGuards(
+            Channel child,
+            String remoteIp,
+            Supplier<ProxyGuardPolicy> policySupplier,
+            boolean bungeeForwardingOnly,
+            BlockedCallback blockedCallback
+    ) {
+        ProxyGuardPolicy current = policySupplier.get();
+        if (current == null || !current.isEnabled() || !child.isOpen()) {
+            return;
+        }
         boolean trusted = current.isTrustedProxy(remoteIp);
 
-        if (!trusted && current.getMode() == ProxyGuardMode.DROP) {
-            logBlocked(remoteIp, "TCP", "Silently dropped non-proxy connection");
+        // Layer 1: Immediate TCP drop for untrusted callers when pings are also blocked
+        if (!trusted && current.getMode() == ProxyGuardMode.DROP && current.getStatusPingMode() != StatusPingMode.ALLOW_ALL) {
+            blockedCallback.onBlocked(remoteIp, "TCP", "Silently dropped non-proxy connection");
             child.close();
             return;
         }
 
-        if (child.pipeline().get(NETTY_HANDSHAKE_HANDLER) != null) {
-            return;
-        }
-
-        ChannelInboundHandlerAdapter handshakeGuard = new ChannelInboundHandlerAdapter() {
-            @Override
-            public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
-                ProxyGuardPolicy active = ProxyGuardService.this.policy;
-                if (active != null && active.isEnabled() && msg instanceof ByteBuf buf && buf.isReadable()) {
-                    try {
-                        HandshakeInfo info = peekHandshake(buf);
-                        if (info != null) {
-                            if (!trusted && info.nextState == 1 && active.isProtectStatusPing()) {
+        // Layer 1b: Block legacy 0xFE server list pings before Paper's legacy_query handler responds
+        if (child.pipeline().get(NETTY_LEGACY_PING_HANDLER) == null) {
+            ChannelInboundHandlerAdapter legacyGuard = new ChannelInboundHandlerAdapter() {
+                @Override
+                public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
+                    ProxyGuardPolicy active = policySupplier.get();
+                    if (active != null && active.isEnabled() && msg instanceof ByteBuf buf && buf.isReadable()) {
+                        int firstByte = buf.getUnsignedByte(buf.readerIndex());
+                        if (firstByte == 0xFE) {
+                            if (active.shouldBlockStatusPing(remoteIp)) {
+                                blockedCallback.onBlocked(remoteIp, "LEGACY_PING", "Blocked legacy status ping (" + active.getStatusPingMode() + ")");
                                 ReferenceCountUtil.release(msg);
                                 ctx.close();
                                 return;
                             }
-                            if ((info.nextState == 2 || info.nextState == 3)
-                                    && bungeeForwardingOnly
-                                    && !ProxyGuardPolicy.isValidBungeeHandshake(info.serverAddress)) {
-                                logBlocked(remoteIp, "HANDSHAKE", "Invalid BungeeCord forwarding handshake (" + active.getMode() + ")");
-                                if (active.getMode() == ProxyGuardMode.DROP) {
+                        }
+                    }
+                    if (ctx.pipeline().get(NETTY_LEGACY_PING_HANDLER) != null) {
+                        ctx.pipeline().remove(this);
+                    }
+                    super.channelRead(ctx, msg);
+                }
+            };
+            if (child.pipeline().get("legacy_query") != null) {
+                child.pipeline().addBefore("legacy_query", NETTY_LEGACY_PING_HANDLER, legacyGuard);
+            } else if (child.pipeline().get("splitter") != null) {
+                child.pipeline().addBefore("splitter", NETTY_LEGACY_PING_HANDLER, legacyGuard);
+            }
+        }
+
+        // Layer 2: Framed Handshake guard (modern ping + untrusted login + Bungee handshake validation)
+        if (child.pipeline().get(NETTY_HANDSHAKE_HANDLER) == null && child.pipeline().get("splitter") != null) {
+            ChannelInboundHandlerAdapter handshakeGuard = new ChannelInboundHandlerAdapter() {
+                @Override
+                public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
+                    ProxyGuardPolicy active = policySupplier.get();
+                    if (active != null && active.isEnabled() && msg instanceof ByteBuf buf && buf.isReadable()) {
+                        HandshakeInfo info = peekHandshake(buf);
+                        if (info != null) {
+                            if (info.nextState == 1) {
+                                if (active.shouldBlockStatusPing(remoteIp)) {
+                                    blockedCallback.onBlocked(remoteIp, "STATUS_PING", "Blocked status ping (" + active.getStatusPingMode() + ")");
                                     ReferenceCountUtil.release(msg);
                                     ctx.close();
                                     return;
                                 }
+                                removeGuardQuietly(ctx, this);
+                                removeHandlerByNameQuietly(ctx, NETTY_OUTBOUND_HANDLER);
+                                super.channelRead(ctx, msg);
+                                return;
                             }
-                        }
-                    } finally {
-                        if (ctx.pipeline().get(NETTY_HANDSHAKE_HANDLER) != null) {
-                            ctx.pipeline().remove(this);
+
+                            if (info.nextState == 2 || info.nextState == 3) {
+                                boolean invalidBungee = bungeeForwardingOnly && !ProxyGuardPolicy.isValidBungeeHandshake(info.serverAddress);
+                                if (!trusted || invalidBungee) {
+                                    String label = !trusted ? "DIRECT_CONNECT" : "HANDSHAKE";
+                                    String reason = !trusted
+                                            ? "Blocked direct login from untrusted IP (" + active.getMode() + ")"
+                                            : "Invalid BungeeCord forwarding handshake (" + active.getMode() + ")";
+                                    blockedCallback.onBlocked(remoteIp, label, reason);
+                                    ReferenceCountUtil.release(msg);
+                                    if (active.getMode() == ProxyGuardMode.DROP) {
+                                        ctx.close();
+                                    } else {
+                                        sendLoginDisconnectAndClose(ctx, active.getDisconnectMessage());
+                                    }
+                                    return;
+                                }
+                            }
+                            removeGuardQuietly(ctx, this);
                         }
                     }
+                    super.channelRead(ctx, msg);
                 }
-                super.channelRead(ctx, msg);
-            }
-        };
-
-        if (child.pipeline().get("splitter") != null) {
+            };
             child.pipeline().addAfter("splitter", NETTY_HANDSHAKE_HANDLER, handshakeGuard);
+        }
+
+        // Layer 3: Outbound Login Disconnect interceptor (catches same-host/127.0.0.1 Velocity/Bungee forwarding failures)
+        if (child.pipeline().get(NETTY_OUTBOUND_HANDLER) == null && child.pipeline().get("prepender") != null) {
+            ChannelOutboundHandlerAdapter outboundGuard = new ChannelOutboundHandlerAdapter() {
+                @Override
+                public void write(ChannelHandlerContext ctx, Object msg, ChannelPromise promise) throws Exception {
+                    ProxyGuardPolicy active = policySupplier.get();
+                    if (active == null || !active.isEnabled()) {
+                        removeGuardQuietly(ctx, this);
+                        super.write(ctx, msg, promise);
+                        return;
+                    }
+                    if (msg instanceof ByteBuf buf && buf.isReadable()) {
+                        Integer packetId = peekLeadingVarInt(buf);
+                        if (packetId != null) {
+                            if (packetId == 0x02 || packetId == 0x03) {
+                                // LoginFinished (0x02) or LoginCompression (0x03): forwarding verified; zero gameplay overhead from here.
+                                removeGuardQuietly(ctx, this);
+                                super.write(ctx, msg, promise);
+                                return;
+                            }
+                            if (packetId == 0x00 && (!trusted || active.isEnforceForwardingOnTrusted())) {
+                                String disconnectPayload = readLoginDisconnectText(buf);
+                                if (ProxyGuardPolicy.isForwardingRejectionMessage(disconnectPayload)) {
+                                    blockedCallback.onBlocked(remoteIp, "FORWARDING_REJECT",
+                                            "Blocked unforwarded direct client (" + active.getMode() + ")");
+                                    ReferenceCountUtil.release(msg);
+                                    if (active.getMode() == ProxyGuardMode.DROP) {
+                                        promise.setSuccess();
+                                        ctx.close();
+                                    } else {
+                                        ByteBuf replacement = encodeLoginDisconnectBody(active.getDisconnectMessage());
+                                        ctx.writeAndFlush(replacement, promise).addListener(ChannelFutureListener.CLOSE);
+                                    }
+                                    return;
+                                }
+                            }
+                        }
+                    }
+                    super.write(ctx, msg, promise);
+                }
+            };
+            child.pipeline().addAfter("prepender", NETTY_OUTBOUND_HANDLER, outboundGuard);
+        }
+    }
+
+    private static void sendLoginDisconnectAndClose(ChannelHandlerContext ctx, String miniMessage) {
+        ByteBuf body = encodeLoginDisconnectBody(miniMessage);
+        ChannelHandlerContext prependerCtx = ctx.pipeline().context("prepender");
+        if (prependerCtx != null) {
+            prependerCtx.writeAndFlush(body).addListener(ChannelFutureListener.CLOSE);
+        } else {
+            ByteBuf framed = Unpooled.buffer(5 + body.readableBytes());
+            writeVarInt(framed, body.readableBytes());
+            framed.writeBytes(body);
+            body.release();
+            ctx.channel().writeAndFlush(framed).addListener(ChannelFutureListener.CLOSE);
+        }
+    }
+
+    static ByteBuf encodeLoginDisconnectBody(String miniMessage) {
+        String safe = (miniMessage == null || miniMessage.isBlank())
+                ? ProxyGuardPolicy.DEFAULT_DISCONNECT_MESSAGE
+                : miniMessage;
+        String json = GSON.serialize(MM.deserialize(safe));
+        byte[] jsonBytes = json.getBytes(StandardCharsets.UTF_8);
+        ByteBuf buf = Unpooled.buffer(6 + jsonBytes.length);
+        writeVarInt(buf, 0x00); // ClientboundLoginDisconnectPacket ID
+        writeVarInt(buf, jsonBytes.length);
+        buf.writeBytes(jsonBytes);
+        return buf;
+    }
+
+    private static Integer peekLeadingVarInt(ByteBuf source) {
+        ByteBuf dup = source.duplicate();
+        try {
+            return readVarInt(dup);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String readLoginDisconnectText(ByteBuf source) {
+        ByteBuf dup = source.duplicate();
+        try {
+            int packetId = readVarInt(dup);
+            if (packetId != 0x00) {
+                return null;
+            }
+            return readVarString(dup, 262144);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static void removeGuardQuietly(ChannelHandlerContext ctx, io.netty.channel.ChannelHandler handler) {
+        try {
+            if (ctx.pipeline().context(handler) != null) {
+                ctx.pipeline().remove(handler);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void removeHandlerByNameQuietly(ChannelHandlerContext ctx, String name) {
+        try {
+            if (ctx.pipeline().get(name) != null) {
+                ctx.pipeline().remove(name);
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -261,6 +497,15 @@ public class ProxyGuardService implements Listener {
             }
         } while ((read & 0b10000000) != 0);
         return result;
+    }
+
+    private static void writeVarInt(ByteBuf buf, int value) {
+        int v = value;
+        while ((v & ~0x7F) != 0) {
+            buf.writeByte((v & 0x7F) | 0x80);
+            v >>>= 7;
+        }
+        buf.writeByte(v);
     }
 
     private static String readVarString(ByteBuf buf, int maxLen) {
@@ -326,6 +571,10 @@ public class ProxyGuardService implements Listener {
     }
 
     private void logBlocked(String rawIp, String label, String detail) {
+        ProxyGuardPolicy current = this.policy;
+        if (current != null && !current.shouldLog(label)) {
+            return;
+        }
         String key = rawIp != null ? rawIp : "unknown";
         long now = System.currentTimeMillis();
         if (lastBlockedLogAt.size() > 2000) {

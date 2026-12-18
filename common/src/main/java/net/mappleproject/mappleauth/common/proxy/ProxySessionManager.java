@@ -1111,18 +1111,35 @@ public class ProxySessionManager implements AuthSessionGateway {
         ProxyAuthSession session = uuid != null ? sessions.get(uuid) : null;
         PluginConfig cfg = plugin.getConfig();
 
-        boolean dialogEnabled = cfg.getBoolean("settings.cracked.pre-join-dialog.enabled", true);
-        String configuredMode = cfg.getString("settings.cracked.pre-join-dialog.mode", "AUTO");
-        configuredMode = configuredMode != null ? configuredMode.trim().toUpperCase(Locale.ROOT) : "AUTO";
+        String authUiModeRaw = cfg.getString("settings.cracked.auth-ui-mode", null);
+        boolean dialogEnabled;
+        String configuredMode;
+        if (authUiModeRaw != null && !authUiModeRaw.isBlank()) {
+            configuredMode = authUiModeRaw.trim().toUpperCase(Locale.ROOT);
+            dialogEnabled = !"LIMBO".equals(configuredMode);
+        } else {
+            dialogEnabled = cfg.getBoolean("settings.cracked.pre-join-dialog.enabled", true);
+            String legacyMode = cfg.getString("settings.cracked.pre-join-dialog.mode", "DIALOG");
+            configuredMode = legacyMode != null ? legacyMode.trim().toUpperCase(Locale.ROOT) : "DIALOG";
+        }
 
         boolean eligibleCrack = session != null && session.getAccountType() == AccountType.CRACK && !session.isSjbLinked();
         boolean authenticated = session != null && session.isAuthenticated();
         String effectiveMode = (dialogEnabled && eligibleCrack && !authenticated && !"LIMBO".equals(configuredMode))
                 ? configuredMode : "LIMBO";
 
-        long dialogTimeout = Math.max(15L, cfg.getLong("settings.cracked.pre-join-dialog.dialog-timeout-seconds", 120L));
-        int maxPendingGlobal = Math.max(1, cfg.getInt("settings.cracked.pre-join-dialog.max-pending-global", 60));
-        int maxPendingPerIp = Math.max(1, cfg.getInt("settings.cracked.pre-join-dialog.max-pending-per-ip", 2));
+        long dialogTimeout = Math.max(15L, cfg.getLong(
+                "settings.cracked.dialog-timeout-seconds",
+                cfg.getLong("settings.cracked.pre-join-dialog.dialog-timeout-seconds", 120L)
+        ));
+        int maxPendingGlobal = Math.max(1, cfg.getInt(
+                "settings.cracked.max-pending-config-global",
+                cfg.getInt("settings.cracked.pre-join-dialog.max-pending-global", 60)
+        ));
+        int maxPendingPerIp = Math.max(1, cfg.getInt(
+                "settings.cracked.max-pending-config-per-ip",
+                cfg.getInt("settings.cracked.pre-join-dialog.max-pending-per-ip", 2)
+        ));
 
         long lockRemaining = 0L;
         String lockHeadline = "";

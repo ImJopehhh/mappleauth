@@ -155,6 +155,7 @@ public final class MappleAuth extends JavaPlugin {
         int configuredBcrypt = getConfig().getInt("settings.performance.bcrypt-threads", 0);
         this.executors = new PluginExecutors(false, configuredBcrypt);
         this.platformAdapter = new PaperPlatformAdapter(this);
+        this.floodgateService = new FloodgateService(platformAdapter);
         this.logFilter = Log4jSensitiveCommandFilter.install();
         ChatUI.setBedrockUuidResolver(this::isBedrockPlayer);
 
@@ -421,7 +422,9 @@ public final class MappleAuth extends JavaPlugin {
         this.passwordResetRepository = new PasswordResetRepository(platformAdapter, databaseManager);
 
         this.mojangService = new MojangService(platformAdapter, mojangCacheRepository);
-        this.floodgateService = new FloodgateService(platformAdapter);
+        if (this.floodgateService == null) {
+            this.floodgateService = new FloodgateService(platformAdapter);
+        }
         this.activityLogService = new ActivityLogService(platformAdapter, activityLogRepository);
         this.resetCodeGuard = new ResetCodeGuard();
         if (this.floodgateService.isSjbAvailable()) {
@@ -493,6 +496,10 @@ public final class MappleAuth extends JavaPlugin {
 
         if (proxyGuardService != null) {
             proxyGuardService.shutdown();
+        }
+
+        if (limboManager != null) {
+            limboManager.releaseAllOnShutdown();
         }
 
         if (updateChecker != null) {
