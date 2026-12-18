@@ -7,39 +7,36 @@ import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.mappleproject.mappleauth.MappleAuth;
-import net.mappleproject.mappleauth.dialog.PreJoinAuthTicketStore.AuthAction;
+import net.mappleproject.mappleauth.dialog.PreJoinAuthBackend.SessionConfig;
+import net.mappleproject.mappleauth.dialog.PreJoinAuthBackend.SubmitOutcome;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.ActivityEventType;
-import net.mappleproject.mappleauth.model.AuthPlayer;
 import net.mappleproject.mappleauth.protocol.LoginSession;
 import net.mappleproject.mappleauth.protocol.PendingConfigLimiter;
 import net.mappleproject.mappleauth.protocol.PendingConfigLimiter.AcquireResult;
-import net.mappleproject.mappleauth.service.UsernameLockoutGuard;
 import net.mappleproject.mappleauth.util.DurationParser;
-import net.mappleproject.mappleauth.util.PluginExecutors;
 import net.mappleproject.mappleauth.util.SchedulerUtil;
 import org.bukkit.Bukkit;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.mindrot.jbcrypt.BCrypt;
 
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
-import java.sql.Timestamp;
-import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Holds unauthenticated Cracked Java (1.21.6+) clients in Paper's Configuration Phase
- * behind a native Login / Register / Forgot Password dialog before spawning into Play Phase.
- * Falls back transparently to Virtual Limbo for Bedrock (SJB-Crack) and older clients (< 1.21.6).
+ * behind a native Login / Register / Forgot Password dialog before spawning into Play Phase,
+ * for both Standalone Paper and Auth-Lobby Proxy-Bridge setups.
+ * Falls back safely to Play-phase Virtual Limbo on older clients (< 1.21.6), SJB/Bedrock,
+ * disabled dialog mode, or any dialog/RPC display error (never bypassing auth).
  */
 public class PreJoinDialogAuthListener implements Listener {
 
@@ -47,11 +44,55 @@ public class PreJoinDialogAuthListener implements Listener {
     private static final long SUBMIT_COOLDOWN_MILLIS = 1000L;
     private static final MiniMessage MM = MiniMessage.miniMessage();
 
-    private enum Outcome {
+    public enum FlowOutcome {
         AUTHENTICATED,
         DISCONNECTED,
         LOCKED,
-        TIMED_OUT
+        TIMED_OUT,
+        FALLBACK_TO_LIMBO
+    }
+
+    @FunctionalInterface
+    public interface RegisterSubmit {
+        void submit(String password, String confirmPassword, boolean tosAgreed);
+    }
+
+    @FunctionalInterface
+    public interface ForgotPasswordSubmit {
+        void submit(String resetCode, String newPassword, String repeatPassword);
+    }
+
+    public interface DialogUiDriver {
+        boolean isConnected();
+
+        void showRegisterDialog(
+                String username,
+                boolean requireTos,
+                String errorMessage,
+                RegisterSubmit onSubmit,
+                Runnable onDisconnect
+        );
+
+        void showLoginDialog(
+                String username,
+                String feedbackMessage,
+                boolean feedbackIsError,
+                Consumer<String> onSubmit,
+                Runnable onForgotPassword,
+                Runnable onDisconnect
+        );
+
+        void showForgotPasswordDialog(
+                String username,
+                String errorMessage,
+                ForgotPasswordSubmit onSubmit,
+                Runnable onBack,
+                Runnable onDisconnect
+        );
+
+        void closeDialog();
+
+        void disconnect(Component reason);
     }
 
     private final MappleAuth plugin;
@@ -70,12 +111,18 @@ public class PreJoinDialogAuthListener implements Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onConfigure(AsyncPlayerConnectionConfigureEvent event) {
-        if (plugin.isDatabaseLockdown() || plugin.isProxyBridgeMode() || plugin.isProxyGuardOnlyMode()) {
+        if (plugin.isDatabaseLockdown() || plugin.isProxyGuardOnlyMode()) {
             return;
         }
-        String uiMode = plugin.getConfig().getString("settings.cracked.auth-ui-mode", "DIALOG");
-        if (!"DIALOG".equalsIgnoreCase(uiMode)) {
-            return;
+        if (!plugin.isProxyBridgeMode()) {
+            boolean dialogEnabled = plugin.getConfig().getBoolean("settings.cracked.pre-join-dialog.enabled", true);
+            String uiMode = plugin.getConfig().getString(
+                    "settings.cracked.pre-join-dialog.mode",
+                    plugin.getConfig().getString("settings.cracked.auth-ui-mode", "DIALOG")
+            );
+            if (!dialogEnabled || "LIMBO".equalsIgnoreCase(uiMode)) {
+                return;
+            }
         }
 
         PlayerConfigurationConnection conn = event.getConnection();
@@ -86,7 +133,7 @@ public class PreJoinDialogAuthListener implements Listener {
             return;
         }
 
-        // Official & Bedrock players proceed directly without Configuration dialog
+        // Official & local Floodgate Bedrock players skip Configuration Dialog immediately
         if (uuid.version() == 4
                 || plugin.getFloodgateService().isBedrockPlayer(uuid)
                 || plugin.getFloodgateService().isFloodgateId(uuid)) {
@@ -94,7 +141,7 @@ public class PreJoinDialogAuthListener implements Listener {
         }
 
         InetSocketAddress clientAddr = conn.getClientAddress();
-        LoginSession session = (clientAddr != null && plugin.getProtocolListener() != null)
+        LoginSession session = (!plugin.isProxyBridgeMode() && clientAddr != null && plugin.getProtocolListener() != null)
                 ? plugin.getProtocolListener().getSession(clientAddr)
                 : null;
         if (session != null && session.getAccountType() == AccountType.OFFICIAL) {
@@ -109,27 +156,34 @@ public class PreJoinDialogAuthListener implements Listener {
         String ip = (clientAddr != null && clientAddr.getAddress() != null)
                 ? clientAddr.getAddress().getHostAddress()
                 : "127.0.0.1";
+        boolean flaggedOfficialHint = session != null && session.isFlaggedCrackedUsingOfficial();
 
-        Optional<AuthPlayer> optPlayer;
+        PreJoinAuthBackend backend = plugin.isProxyBridgeMode()
+                ? new ProxyBridgePreJoinAuthBackend(plugin, plugin.getBridgeListener(), conn)
+                : new StandalonePreJoinAuthBackend(plugin);
+
+        SessionConfig cfg;
         try {
-            optPlayer = plugin.getAuthRepository().findByUuid(uuid).join();
-        } catch (Exception e) {
-            plugin.getLogger().warning("[PreJoinDialog] Failed loading player " + username + ": " + e.getMessage());
+            cfg = backend.loadConfigState(uuid, username, ip, flaggedOfficialHint).join();
+        } catch (Throwable ex) {
+            plugin.getLogger().warning("[PreJoinDialog] Could not load pre-join state for " + username
+                    + " (" + ex.getMessage() + "). Falling back to Play-phase chat login in Limbo.");
             return;
         }
 
-        boolean isRegistered = optPlayer.isPresent() && optPlayer.get().isRegistered();
-        boolean tosAccepted = optPlayer.isPresent() && optPlayer.get().isTosAccepted();
-        boolean hasActiveSession = optPlayer.isPresent() && optPlayer.get().isSessionActive(ip);
-        if (hasActiveSession) {
+        if (cfg == null || !cfg.eligible()) {
             return;
         }
 
-        boolean flaggedOfficial = session != null && session.isFlaggedCrackedUsingOfficial();
-        boolean dialogEnabled = plugin.getConfig().getBoolean("settings.enable-tos-dialog", true);
-        boolean requireTos = TosDialogPolicy.shouldShowTos(isRegistered, tosAccepted, flaggedOfficial, dialogEnabled);
+        if (cfg.lockedRemainingSeconds() > 0L) {
+            String headline = (cfg.lockHeadline() != null && !cfg.lockHeadline().isBlank())
+                    ? cfg.lockHeadline()
+                    : "Too many incorrect password attempts.";
+            conn.disconnect(buildLockComponent(headline, cfg.lockedRemainingSeconds()));
+            return;
+        }
 
-        PendingConfigLimiter activeLimiter = resolveLimiter();
+        PendingConfigLimiter activeLimiter = resolveLimiter(cfg.maxPendingGlobal(), cfg.maxPendingPerIp());
         UUID connectionToken = UUID.randomUUID();
         AcquireResult acquired = activeLimiter.tryAcquire(connectionToken, ip);
         if (acquired != AcquireResult.ALLOWED) {
@@ -144,50 +198,47 @@ public class PreJoinDialogAuthListener implements Listener {
             return;
         }
 
-        CompletableFuture<Outcome> authFuture = new CompletableFuture<>();
+        DialogUiDriver driver = createPaperDriver(conn);
+        CompletableFuture<FlowOutcome> externalFuture = new CompletableFuture<>();
         ScheduledTask disconnectWatcher = SchedulerUtil.runAsyncTimer(plugin, () -> {
             if (!conn.isConnected()) {
-                authFuture.complete(Outcome.DISCONNECTED);
+                externalFuture.complete(FlowOutcome.DISCONNECTED);
             }
         }, 2L, 2L);
 
         try {
-            if (isRegistered) {
-                showLoginFlow(conn, uuid, username, ip, optPlayer.get(), connectionToken, activeLimiter, authFuture, null, false);
-            } else {
-                showRegisterFlow(conn, uuid, username, ip, requireTos, connectionToken, activeLimiter, authFuture, null);
-            }
+            long timeoutMillis = Math.max(15_000L, cfg.dialogTimeoutSeconds() * 1000L);
+            FlowOutcome outcome = executeDialogSession(
+                    plugin.getLogger(),
+                    ticketStore,
+                    activeLimiter,
+                    backend,
+                    driver,
+                    uuid,
+                    username,
+                    ip,
+                    cfg,
+                    connectionToken,
+                    externalFuture,
+                    timeoutMillis,
+                    () -> {
+                        if (!plugin.isProxyBridgeMode() && plugin.getActivityLogService() != null) {
+                            plugin.getActivityLogService().log(
+                                    ActivityEventType.AUTH_TIMEOUT, uuid, username, null, null, ip,
+                                    "Pre-Join Dialog (" + cfg.dialogTimeoutSeconds() + "s)"
+                            );
+                        }
+                        String timeoutMsg = plugin.getConfig().getString("messages.timeout-kick",
+                                "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
+                                        + "<gray>Authentication timed out ({timeout} seconds).</gray><newline>"
+                                        + "<white>Please reconnect and log in promptly.</white>")
+                                .replace("{timeout}", String.valueOf(cfg.dialogTimeoutSeconds()));
+                        return MM.deserialize(timeoutMsg);
+                    }
+            );
 
-            long timeoutSeconds = Math.max(15L, plugin.getConfig().getLong("settings.cracked.dialog-timeout-seconds", 120L));
-            try {
-                Outcome outcome = authFuture.get(timeoutSeconds, TimeUnit.SECONDS);
-                if (outcome != Outcome.AUTHENTICATED) {
-                    closeAndDisconnect(conn, MM.deserialize(
-                            "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
-                                    + "<gray>Authentication cancelled.</gray>"
-                    ));
-                }
-            } catch (TimeoutException te) {
-                if (plugin.getActivityLogService() != null) {
-                    plugin.getActivityLogService().log(
-                            ActivityEventType.AUTH_TIMEOUT,
-                            uuid,
-                            username,
-                            null,
-                            null,
-                            ip,
-                            "Pre-Join Dialog (" + timeoutSeconds + "s)"
-                    );
-                }
-                String timeoutMsg = plugin.getConfig().getString("messages.timeout-kick",
-                        "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
-                                + "<gray>Authentication timed out ({timeout} seconds).</gray><newline>"
-                                + "<white>Please reconnect and log in promptly.</white>")
-                        .replace("{timeout}", String.valueOf(timeoutSeconds));
-                closeAndDisconnect(conn, MM.deserialize(timeoutMsg));
-            } catch (Exception ex) {
-                logInternalDialogFailure("Configure", username, ex);
-                closeAndDisconnect(conn, MM.deserialize(plugin.getServiceUnavailableMessage()));
+            if (outcome == FlowOutcome.FALLBACK_TO_LIMBO) {
+                ticketStore.invalidate(uuid);
             }
         } finally {
             SchedulerUtil.cancel(disconnectWatcher);
@@ -195,401 +246,400 @@ public class PreJoinDialogAuthListener implements Listener {
         }
     }
 
-    private void showRegisterFlow(
-            PlayerConfigurationConnection conn,
+    public static FlowOutcome executeDialogSession(
+            Logger logger,
+            PreJoinAuthTicketStore ticketStore,
+            PendingConfigLimiter limiter,
+            PreJoinAuthBackend backend,
+            DialogUiDriver driver,
             UUID uuid,
             String username,
             String ip,
-            boolean requireTos,
-            UUID connectionToken,
-            PendingConfigLimiter activeLimiter,
-            CompletableFuture<Outcome> authFuture,
-            String errorMsg
+            SessionConfig cfg,
+            long timeoutMillis
     ) {
-        if (!conn.isConnected() || authFuture.isDone()) {
-            return;
+        UUID token = UUID.randomUUID();
+        limiter.tryAcquire(token, ip);
+        try {
+            return executeDialogSession(
+                    logger, ticketStore, limiter, backend, driver, uuid, username, ip,
+                    cfg, token, new CompletableFuture<>(), timeoutMillis, null
+            );
+        } finally {
+            limiter.release(token);
         }
-        var dialog = renderer.createRegisterDialog(
-                username,
-                requireTos,
-                errorMsg,
-                (password, confirm, tosAgreed) -> {
-                    if (!activeLimiter.tryAcquireSubmit(connectionToken)) {
-                        showRegisterFlow(conn, uuid, username, ip, requireTos, connectionToken, activeLimiter, authFuture,
-                                "Please wait a second before submitting again.");
-                        return;
-                    }
-                    if (requireTos && !tosAgreed) {
-                        showRegisterFlow(conn, uuid, username, ip, true, connectionToken, activeLimiter, authFuture,
-                                "You must check the ToS risk acknowledgement box to proceed.");
-                        return;
-                    }
-                    if (!password.equals(confirm)) {
-                        showRegisterFlow(conn, uuid, username, ip, requireTos, connectionToken, activeLimiter, authFuture,
-                                "Password confirmation does not match!");
-                        return;
-                    }
-                    Optional<String> validationError = plugin.getAuthService().validateNewPassword(password, username);
-                    if (validationError.isPresent()) {
-                        showRegisterFlow(conn, uuid, username, ip, requireTos, connectionToken, activeLimiter, authFuture,
-                                validationError.get());
-                        return;
-                    }
-
-                    CompletableFuture.supplyAsync(
-                            () -> BCrypt.hashpw(password, BCrypt.gensalt(10)),
-                            PluginExecutors.safeBcryptExecutor(plugin.getPlatformAdapter())
-                    ).thenAcceptAsync(hash -> {
-                        int sessionHours = plugin.getConfig().getInt("settings.cracked.session-duration-hours", 3);
-                        long nowMs = System.currentTimeMillis();
-                        Timestamp now = new Timestamp(nowMs);
-                        Timestamp sessionExpiry = new Timestamp(nowMs + (sessionHours * 3600L * 1000L));
-
-                        AuthPlayer newPlayer = new AuthPlayer(
-                                uuid,
-                                username,
-                                AccountType.CRACK,
-                                hash,
-                                false,
-                                null,
-                                sessionExpiry,
-                                now,
-                                now,
-                                ip,
-                                requireTos
-                        );
-                        plugin.getAuthRepository().saveOrUpdate(newPlayer).join();
-                        if (plugin.getActivityLogService() != null) {
-                            if (requireTos) {
-                                plugin.getActivityLogService().log(
-                                        ActivityEventType.TOS_ACCEPT, uuid, username, null, null, ip, "Pre-Join Dialog"
-                                );
-                            }
-                            plugin.getActivityLogService().log(
-                                    ActivityEventType.REGISTER, uuid, username, null, null, ip, "CRACK"
-                            );
-                        }
-                        ticketStore.issue(uuid, ip, AuthAction.REGISTER);
-                        completeAuthenticated(conn, authFuture);
-                    }, PluginExecutors.safeDbExecutor(plugin.getPlatformAdapter())).exceptionally(ex -> {
-                        logInternalDialogFailure("Register", username, ex);
-                        showRegisterFlow(conn, uuid, username, ip, requireTos, connectionToken, activeLimiter, authFuture,
-                                "Registration failed due to internal error. Please try again.");
-                        return null;
-                    });
-                },
-                () -> disconnectOnUserChoice(conn, authFuture)
-        );
-        conn.getAudience().showDialog(dialog);
     }
 
-    private void showLoginFlow(
-            PlayerConfigurationConnection conn,
+    private static FlowOutcome executeDialogSession(
+            Logger logger,
+            PreJoinAuthTicketStore ticketStore,
+            PendingConfigLimiter limiter,
+            PreJoinAuthBackend backend,
+            DialogUiDriver driver,
             UUID uuid,
             String username,
             String ip,
-            AuthPlayer dbPlayer,
+            SessionConfig cfg,
             UUID connectionToken,
-            PendingConfigLimiter activeLimiter,
-            CompletableFuture<Outcome> authFuture,
-            String feedbackMessage,
-            boolean feedbackIsError
+            CompletableFuture<FlowOutcome> authFuture,
+            long timeoutMillis,
+            java.util.function.Supplier<Component> timeoutReasonSupplier
     ) {
-        if (!conn.isConnected() || authFuture.isDone()) {
-            return;
+        if (cfg == null || !cfg.eligible()) {
+            ticketStore.invalidate(uuid);
+            return FlowOutcome.FALLBACK_TO_LIMBO;
         }
-        AtomicReference<AuthPlayer> playerRef = new AtomicReference<>(dbPlayer);
-        var dialog = renderer.createLoginDialog(
-                username,
-                feedbackMessage,
-                feedbackIsError,
-                password -> {
-                    if (!activeLimiter.tryAcquireSubmit(connectionToken)) {
-                        showLoginFlow(conn, uuid, username, ip, playerRef.get(), connectionToken, activeLimiter, authFuture,
-                                "Please wait a second before submitting again.", true);
-                        return;
-                    }
-                    UsernameLockoutGuard pwGuard = plugin.getLimboManager().getPasswordLockoutGuard();
-                    long lockedSec = pwGuard.getRemainingLockoutSeconds(username);
-                    if (lockedSec > 0L) {
-                        disconnectWithLock(conn, authFuture, "Too many incorrect password attempts.", lockedSec);
-                        return;
-                    }
 
-                    AuthPlayer currentPlayer = playerRef.get();
-                    String storedHash = currentPlayer != null ? currentPlayer.getPasswordHash() : null;
-                    if (storedHash == null || storedHash.isEmpty()) {
-                        showLoginFlow(conn, uuid, username, ip, currentPlayer, connectionToken, activeLimiter, authFuture,
-                                "Password has not been set for this account. Contact staff.", true);
-                        return;
-                    }
+        DialogFlowRunner runner = new DialogFlowRunner(
+                logger, ticketStore, limiter, backend, driver, uuid, username, ip, cfg, connectionToken, authFuture
+        );
 
-                    CompletableFuture.supplyAsync(() -> {
-                        try {
-                            return BCrypt.checkpw(password, storedHash);
-                        } catch (Exception e) {
-                            return false;
-                        }
-                    }, PluginExecutors.safeBcryptExecutor(plugin.getPlatformAdapter())).thenAcceptAsync(matches -> {
-                        if (!matches) {
-                            int maxAttempts = plugin.getConfig().getInt(
-                                    "settings.cracked.max-failed-attempts", UsernameLockoutGuard.DEFAULT_MAX_ATTEMPTS);
-                            UsernameLockoutGuard.FailureOutcome outcome = pwGuard.recordFailure(username, maxAttempts);
-                            if (plugin.getActivityLogService() != null) {
-                                plugin.getActivityLogService().log(
-                                        ActivityEventType.PASSWORD_FAIL_ATTEMPT,
-                                        uuid,
-                                        username,
-                                        null,
-                                        null,
-                                        ip,
-                                        "Attempt " + outcome.attemptsInCycle() + "/" + outcome.maxAttempts()
-                                );
-                                if (outcome.triggeredKick()) {
-                                    plugin.getActivityLogService().log(
-                                            ActivityEventType.LOGIN_LOCKOUT,
-                                            uuid,
-                                            username,
-                                            null,
-                                            null,
-                                            ip,
-                                            "Locked for " + DurationParser.formatDuration(outcome.lockDurationSeconds())
-                                                    + " (" + outcome.attemptsInCycle() + " attempts)"
-                                    );
-                                }
-                            }
-                            if (outcome.triggeredKick()) {
-                                String lockText = DurationParser.formatDuration(outcome.lockDurationSeconds());
-                                closeAndDisconnect(conn, MM.deserialize(
-                                        "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
-                                                + "<red>Too many incorrect password attempts (" + outcome.attemptsInCycle()
-                                                + "/" + outcome.maxAttempts() + ").</red><newline>"
-                                                + "<gray>Locked for <yellow>" + lockText + "</yellow>. Please try again later.</gray>"
-                                ));
-                                authFuture.complete(Outcome.LOCKED);
-                                return;
-                            }
-                            showLoginFlow(conn, uuid, username, ip, currentPlayer, connectionToken, activeLimiter, authFuture,
-                                    "Incorrect password! Attempts: <yellow>" + outcome.attemptsInCycle()
-                                            + "/" + outcome.maxAttempts() + "</yellow>.", true);
+        try {
+            if (cfg.registered()) {
+                runner.showLogin(null, false);
+            } else {
+                runner.showRegister(null);
+            }
+        } catch (Throwable ex) {
+            logger.log(Level.WARNING,
+                    "[PreJoinDialog] Failed to display Pre-Join Dialog for " + username
+                            + "; falling back safely to Play-phase chat login in Limbo.", ex);
+            ticketStore.invalidate(uuid);
+            safeCloseDialog(driver);
+            return FlowOutcome.FALLBACK_TO_LIMBO;
+        }
+
+        try {
+            FlowOutcome outcome = authFuture.get(Math.max(1_000L, timeoutMillis), TimeUnit.MILLISECONDS);
+            if (outcome == FlowOutcome.FALLBACK_TO_LIMBO) {
+                ticketStore.invalidate(uuid);
+                safeCloseDialog(driver);
+                return FlowOutcome.FALLBACK_TO_LIMBO;
+            }
+            if (outcome != FlowOutcome.AUTHENTICATED && outcome != FlowOutcome.DISCONNECTED && outcome != FlowOutcome.LOCKED) {
+                safeCloseAndDisconnect(driver, MM.deserialize(
+                        "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
+                                + "<gray>Authentication cancelled.</gray>"
+                ));
+            }
+            return outcome;
+        } catch (TimeoutException te) {
+            ticketStore.invalidate(uuid);
+            Component timeoutComponent = timeoutReasonSupplier != null
+                    ? timeoutReasonSupplier.get()
+                    : MM.deserialize("<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
+                    + "<gray>Authentication timed out.</gray>");
+            safeCloseAndDisconnect(driver, timeoutComponent);
+            return FlowOutcome.TIMED_OUT;
+        } catch (Throwable ex) {
+            logger.log(Level.WARNING,
+                    "[PreJoinDialog] Dialog wait interrupted for " + username
+                            + "; falling back to Play-phase Limbo.", ex);
+            ticketStore.invalidate(uuid);
+            safeCloseDialog(driver);
+            return FlowOutcome.FALLBACK_TO_LIMBO;
+        }
+    }
+
+    private static final class DialogFlowRunner {
+        private final Logger logger;
+        private final PreJoinAuthTicketStore ticketStore;
+        private final PendingConfigLimiter limiter;
+        private final PreJoinAuthBackend backend;
+        private final DialogUiDriver driver;
+        private final UUID uuid;
+        private final String username;
+        private final String ip;
+        private final SessionConfig cfg;
+        private final UUID connectionToken;
+        private final CompletableFuture<FlowOutcome> authFuture;
+
+        private DialogFlowRunner(
+                Logger logger,
+                PreJoinAuthTicketStore ticketStore,
+                PendingConfigLimiter limiter,
+                PreJoinAuthBackend backend,
+                DialogUiDriver driver,
+                UUID uuid,
+                String username,
+                String ip,
+                SessionConfig cfg,
+                UUID connectionToken,
+                CompletableFuture<FlowOutcome> authFuture
+        ) {
+            this.logger = logger;
+            this.ticketStore = ticketStore;
+            this.limiter = limiter;
+            this.backend = backend;
+            this.driver = driver;
+            this.uuid = uuid;
+            this.username = username;
+            this.ip = ip;
+            this.cfg = cfg;
+            this.connectionToken = connectionToken;
+            this.authFuture = authFuture;
+        }
+
+        void showRegister(String errorMsg) {
+            if (!driver.isConnected() || authFuture.isDone()) {
+                return;
+            }
+            driver.showRegisterDialog(
+                    username,
+                    cfg.requireTos(),
+                    errorMsg,
+                    (password, confirm, tosAgreed) -> {
+                        if (!limiter.tryAcquireSubmit(connectionToken)) {
+                            renderOrFallback(() -> showRegister("Please wait a second before submitting again."));
                             return;
                         }
-
-                        pwGuard.clearSuccess(username);
-                        int sessionHours = plugin.getConfig().getInt("settings.cracked.session-duration-hours", 3);
-                        Timestamp sessionExpiry = new Timestamp(System.currentTimeMillis() + (sessionHours * 3600L * 1000L));
-                        plugin.getAuthRepository().updateSessionExpiry(uuid, ip, sessionExpiry).join();
-                        if (plugin.getActivityLogService() != null) {
-                            plugin.getActivityLogService().log(
-                                    ActivityEventType.LOGIN, uuid, username, null, null, ip, "CRACK"
-                            );
-                        }
-                        ticketStore.issue(uuid, ip, AuthAction.LOGIN);
-                        completeAuthenticated(conn, authFuture);
-                    }, PluginExecutors.safeDbExecutor(plugin.getPlatformAdapter())).exceptionally(ex -> {
-                        logInternalDialogFailure("Login", username, ex);
-                        showLoginFlow(conn, uuid, username, ip, currentPlayer, connectionToken, activeLimiter, authFuture,
-                                "Login failed due to internal error. Please try again.", true);
-                        return null;
-                    });
-                },
-                () -> showForgotPasswordFlow(conn, uuid, username, ip, playerRef.get(), connectionToken, activeLimiter, authFuture, null),
-                () -> disconnectOnUserChoice(conn, authFuture)
-        );
-        conn.getAudience().showDialog(dialog);
-    }
-
-    private void showForgotPasswordFlow(
-            PlayerConfigurationConnection conn,
-            UUID uuid,
-            String username,
-            String ip,
-            AuthPlayer dbPlayer,
-            UUID connectionToken,
-            PendingConfigLimiter activeLimiter,
-            CompletableFuture<Outcome> authFuture,
-            String errorMessage
-    ) {
-        if (!conn.isConnected() || authFuture.isDone()) {
-            return;
+                        backend.register(uuid, username, ip, password, confirm, tosAgreed, cfg.requireTos())
+                                .thenAccept(outcome -> handleSubmitOutcome(outcome, true, false))
+                                .exceptionally(ex -> {
+                                    logger.log(Level.WARNING, "[PreJoinDialog] Register submit failed for " + username, ex);
+                                    renderOrFallback(() -> showRegister("Registration failed. Please try again."));
+                                    return null;
+                                });
+                    },
+                    this::disconnectByChoice
+            );
         }
-        var dialog = renderer.createForgotPasswordDialog(
-                username,
-                errorMessage,
-                (rawCode, newPassword, repeatPassword) -> {
-                    if (!activeLimiter.tryAcquireSubmit(connectionToken)) {
-                        showForgotPasswordFlow(conn, uuid, username, ip, dbPlayer, connectionToken, activeLimiter, authFuture,
-                                "Please wait a second before submitting again.");
-                        return;
-                    }
-                    if (plugin.getPasswordResetRepository() == null || plugin.getResetCodeGuard() == null) {
-                        showForgotPasswordFlow(conn, uuid, username, ip, dbPlayer, connectionToken, activeLimiter, authFuture,
-                                "Password reset service is not available.");
-                        return;
-                    }
-                    long lockedSec = plugin.getResetCodeGuard().getRemainingLockoutSeconds(username);
-                    if (lockedSec > 0L) {
-                        disconnectWithLock(conn, authFuture, "Too many invalid password reset code attempts.", lockedSec);
-                        return;
-                    }
-                    if (rawCode.isBlank()) {
-                        showForgotPasswordFlow(conn, uuid, username, ip, dbPlayer, connectionToken, activeLimiter, authFuture,
-                                "Reset code cannot be empty.");
-                        return;
-                    }
-                    if (!newPassword.equals(repeatPassword)) {
-                        showForgotPasswordFlow(conn, uuid, username, ip, dbPlayer, connectionToken, activeLimiter, authFuture,
-                                "Password confirmation does not match!");
-                        return;
-                    }
-                    Optional<String> validationError = plugin.getAuthService().validateNewPassword(newPassword, username);
-                    if (validationError.isPresent()) {
-                        showForgotPasswordFlow(conn, uuid, username, ip, dbPlayer, connectionToken, activeLimiter, authFuture,
-                                validationError.get());
-                        return;
-                    }
 
-                    plugin.getPasswordResetRepository().consumeValidCode(uuid, rawCode).thenAcceptAsync(validCode -> {
-                        if (!validCode) {
-                            UsernameLockoutGuard.FailureOutcome outcome = plugin.getResetCodeGuard().recordFailure(username);
-                            if (plugin.getActivityLogService() != null) {
-                                plugin.getActivityLogService().log(
-                                        ActivityEventType.RESET_CODE_FAIL_ATTEMPT,
-                                        uuid,
-                                        username,
-                                        null,
-                                        null,
-                                        ip,
-                                        "Attempt " + outcome.attemptsInCycle() + "/" + outcome.maxAttempts()
-                                );
-                                if (outcome.triggeredKick()) {
-                                    plugin.getActivityLogService().log(
-                                            ActivityEventType.RESET_CODE_LOCKOUT,
-                                            uuid,
-                                            username,
-                                            null,
-                                            null,
-                                            ip,
-                                            "Locked for " + DurationParser.formatDuration(outcome.lockDurationSeconds())
-                                    );
-                                }
-                            }
-                            if (outcome.triggeredKick()) {
-                                String lockText = DurationParser.formatDuration(outcome.lockDurationSeconds());
-                                closeAndDisconnect(conn, MM.deserialize(
-                                        "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
-                                                + "<red>Too many invalid password reset code attempts (" + outcome.attemptsInCycle()
-                                                + "/" + outcome.maxAttempts() + ").</red><newline>"
-                                                + "<gray>Locked for <yellow>" + lockText + "</yellow>. Please try again later.</gray>"
-                                ));
-                                authFuture.complete(Outcome.LOCKED);
-                                return;
-                            }
-                            showForgotPasswordFlow(conn, uuid, username, ip, dbPlayer, connectionToken, activeLimiter, authFuture,
-                                    "Invalid or expired reset code! Attempts: <yellow>"
-                                            + outcome.attemptsInCycle() + "/" + outcome.maxAttempts() + "</yellow>.");
+        void showLogin(String feedbackMsg, boolean feedbackIsError) {
+            if (!driver.isConnected() || authFuture.isDone()) {
+                return;
+            }
+            driver.showLoginDialog(
+                    username,
+                    feedbackMsg,
+                    feedbackIsError,
+                    password -> {
+                        if (!limiter.tryAcquireSubmit(connectionToken)) {
+                            renderOrFallback(() -> showLogin("Please wait a second before submitting again.", true));
                             return;
                         }
-
-                        String newHash = BCrypt.hashpw(newPassword, BCrypt.gensalt(10));
-                        plugin.getAuthRepository().updatePassword(uuid, newHash).join();
-                        plugin.getAuthRepository().clearSession(uuid).join();
-                        plugin.getResetCodeGuard().clearSuccess(username);
-                        plugin.getLimboManager().clearFailedAttempts(username);
-                        if (plugin.getActivityLogService() != null) {
-                            plugin.getActivityLogService().log(
-                                    ActivityEventType.RESET_PASSWORD,
-                                    uuid,
-                                    username,
-                                    null,
-                                    null,
-                                    ip,
-                                    "Password reset via Pre-Join Dialog"
-                            );
-                        }
-                        Optional<AuthPlayer> refreshed = plugin.getAuthRepository().findByUuid(uuid).join();
-                        showLoginFlow(
-                                conn,
-                                uuid,
-                                username,
-                                ip,
-                                refreshed.orElse(dbPlayer),
-                                connectionToken,
-                                activeLimiter,
-                                authFuture,
-                                "Password reset successful! Please log in with your new password.",
-                                false
-                        );
-                    }, PluginExecutors.safeBcryptExecutor(plugin.getPlatformAdapter())).exceptionally(ex -> {
-                        logInternalDialogFailure("PasswordReset", username, ex);
-                        showForgotPasswordFlow(conn, uuid, username, ip, dbPlayer, connectionToken, activeLimiter, authFuture,
-                                "Password reset failed due to internal error. Please try again.");
-                        return null;
-                    });
-                },
-                () -> showLoginFlow(conn, uuid, username, ip, dbPlayer, connectionToken, activeLimiter, authFuture, null, false),
-                () -> disconnectOnUserChoice(conn, authFuture)
-        );
-        conn.getAudience().showDialog(dialog);
-    }
-
-    private void completeAuthenticated(PlayerConfigurationConnection conn, CompletableFuture<Outcome> authFuture) {
-        if (conn.isConnected()) {
-            conn.getAudience().closeDialog();
+                        backend.login(uuid, username, ip, password)
+                                .thenAccept(outcome -> handleSubmitOutcome(outcome, false, false))
+                                .exceptionally(ex -> {
+                                    logger.log(Level.WARNING, "[PreJoinDialog] Login submit failed for " + username, ex);
+                                    renderOrFallback(() -> showLogin("Login failed. Please try again.", true));
+                                    return null;
+                                });
+                    },
+                    () -> renderOrFallback(() -> showForgotPassword(null)),
+                    this::disconnectByChoice
+            );
         }
-        authFuture.complete(Outcome.AUTHENTICATED);
+
+        void showForgotPassword(String errorMsg) {
+            if (!driver.isConnected() || authFuture.isDone()) {
+                return;
+            }
+            driver.showForgotPasswordDialog(
+                    username,
+                    errorMsg,
+                    (rawCode, newPassword, repeatPassword) -> {
+                        if (!limiter.tryAcquireSubmit(connectionToken)) {
+                            renderOrFallback(() -> showForgotPassword("Please wait a second before submitting again."));
+                            return;
+                        }
+                        backend.resetPassword(uuid, username, ip, rawCode, newPassword, repeatPassword)
+                                .thenAccept(outcome -> handleSubmitOutcome(outcome, false, true))
+                                .exceptionally(ex -> {
+                                    logger.log(Level.WARNING, "[PreJoinDialog] Password reset failed for " + username, ex);
+                                    renderOrFallback(() -> showForgotPassword("Password reset failed. Please try again."));
+                                    return null;
+                                });
+                    },
+                    () -> renderOrFallback(() -> showLogin(null, false)),
+                    this::disconnectByChoice
+            );
+        }
+
+        private void handleSubmitOutcome(SubmitOutcome outcome, boolean wasRegisterScreen, boolean wasForgotScreen) {
+            if (outcome == null) {
+                fallbackToLimbo("Received empty authentication outcome");
+                return;
+            }
+            switch (outcome.status()) {
+                case AUTHENTICATED -> {
+                    ticketStore.issue(uuid, ip, outcome.ticketAction() != null
+                            ? outcome.ticketAction()
+                            : (wasRegisterScreen ? PreJoinAuthTicketStore.AuthAction.REGISTER : PreJoinAuthTicketStore.AuthAction.LOGIN));
+                    safeCloseDialog(driver);
+                    authFuture.complete(FlowOutcome.AUTHENTICATED);
+                }
+                case RESET_OK -> renderOrFallback(() -> showLogin(outcome.message(), false));
+                case RETRY -> renderOrFallback(() -> {
+                    if (wasRegisterScreen) {
+                        showRegister(outcome.message());
+                    } else if (wasForgotScreen) {
+                        showForgotPassword(outcome.message());
+                    } else {
+                        showLogin(outcome.message(), true);
+                    }
+                });
+                case LOCKED -> {
+                    ticketStore.invalidate(uuid);
+                    String headline = (outcome.message() != null && !outcome.message().isBlank())
+                            ? outcome.message()
+                            : "Too many failed attempts.";
+                    safeCloseAndDisconnect(driver, buildLockComponent(headline, outcome.lockedSeconds()));
+                    authFuture.complete(FlowOutcome.LOCKED);
+                }
+                case DISCONNECT -> {
+                    ticketStore.invalidate(uuid);
+                    safeCloseAndDisconnect(driver, MM.deserialize("<red><b>You chose to disconnect from the server.</b></red>"));
+                    authFuture.complete(FlowOutcome.DISCONNECTED);
+                }
+                case FALLBACK_TO_LIMBO -> fallbackToLimbo("Backend requested Limbo fail-safe");
+            }
+        }
+
+        private void disconnectByChoice() {
+            backend.notifyDisconnect(uuid, username, ip);
+            ticketStore.invalidate(uuid);
+            safeCloseAndDisconnect(driver, MM.deserialize("<red><b>You chose to disconnect from the server.</b></red>"));
+            authFuture.complete(FlowOutcome.DISCONNECTED);
+        }
+
+        private void renderOrFallback(Runnable renderStep) {
+            try {
+                renderStep.run();
+            } catch (Throwable ex) {
+                logger.log(Level.WARNING, "[PreJoinDialog] Could not render dialog for " + username
+                        + "; falling back safely to Play-phase chat login in Limbo.", ex);
+                fallbackToLimbo(ex.getMessage());
+            }
+        }
+
+        private void fallbackToLimbo(String reason) {
+            ticketStore.invalidate(uuid);
+            safeCloseDialog(driver);
+            authFuture.complete(FlowOutcome.FALLBACK_TO_LIMBO);
+        }
     }
 
-    private void disconnectOnUserChoice(PlayerConfigurationConnection conn, CompletableFuture<Outcome> authFuture) {
-        closeAndDisconnect(conn, MM.deserialize("<red><b>You chose to disconnect from the server.</b></red>"));
-        authFuture.complete(Outcome.DISCONNECTED);
+    private DialogUiDriver createPaperDriver(PlayerConfigurationConnection conn) {
+        return new DialogUiDriver() {
+            @Override
+            public boolean isConnected() {
+                return conn.isConnected();
+            }
+
+            @Override
+            public void showRegisterDialog(
+                    String username,
+                    boolean requireTos,
+                    String errorMessage,
+                    RegisterSubmit onSubmit,
+                    Runnable onDisconnect
+            ) {
+                var dialog = renderer.createRegisterDialog(
+                        username,
+                        requireTos,
+                        errorMessage,
+                        onSubmit::submit,
+                        onDisconnect
+                );
+                conn.getAudience().showDialog(dialog);
+            }
+
+            @Override
+            public void showLoginDialog(
+                    String username,
+                    String feedbackMessage,
+                    boolean feedbackIsError,
+                    Consumer<String> onSubmit,
+                    Runnable onForgotPassword,
+                    Runnable onDisconnect
+            ) {
+                var dialog = renderer.createLoginDialog(
+                        username,
+                        feedbackMessage,
+                        feedbackIsError,
+                        onSubmit::accept,
+                        onForgotPassword,
+                        onDisconnect
+                );
+                conn.getAudience().showDialog(dialog);
+            }
+
+            @Override
+            public void showForgotPasswordDialog(
+                    String username,
+                    String errorMessage,
+                    ForgotPasswordSubmit onSubmit,
+                    Runnable onBack,
+                    Runnable onDisconnect
+            ) {
+                var dialog = renderer.createForgotPasswordDialog(
+                        username,
+                        errorMessage,
+                        onSubmit::submit,
+                        onBack,
+                        onDisconnect
+                );
+                conn.getAudience().showDialog(dialog);
+            }
+
+            @Override
+            public void closeDialog() {
+                if (conn.isConnected()) {
+                    conn.getAudience().closeDialog();
+                }
+            }
+
+            @Override
+            public void disconnect(Component reason) {
+                if (conn.isConnected()) {
+                    conn.disconnect(reason);
+                }
+            }
+        };
     }
 
-    private void disconnectWithLock(
-            PlayerConfigurationConnection conn,
-            CompletableFuture<Outcome> authFuture,
-            String headline,
-            long lockedSec
-    ) {
-        closeAndDisconnect(conn, MM.deserialize(
+    private static Component buildLockComponent(String headline, long lockedSec) {
+        return MM.deserialize(
                 "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline>"
                         + "<red>" + headline + "</red><newline>"
-                        + "<gray>Locked for <yellow>" + DurationParser.formatDuration(lockedSec) + "</yellow>. Please try again later.</gray>"
-        ));
-        authFuture.complete(Outcome.LOCKED);
+                        + "<gray>Locked for <yellow>" + DurationParser.formatDuration(Math.max(1L, lockedSec))
+                        + "</yellow>. Please try again later.</gray>"
+        );
     }
 
-    private void closeAndDisconnect(PlayerConfigurationConnection conn, Component reason) {
-        if (!conn.isConnected()) {
-            return;
-        }
+    private static void safeCloseDialog(DialogUiDriver driver) {
         try {
-            conn.getAudience().closeDialog();
+            if (driver.isConnected()) {
+                driver.closeDialog();
+            }
         } catch (Throwable ignored) {
         }
-        conn.disconnect(reason);
     }
 
-    private void logInternalDialogFailure(String flowName, String username, Throwable ex) {
-        Throwable cause = (ex instanceof CompletionException && ex.getCause() != null) ? ex.getCause() : ex;
-        plugin.getLogger().log(Level.SEVERE, "[PreJoinDialog] " + flowName + " failed for " + username, cause);
+    private static void safeCloseAndDisconnect(DialogUiDriver driver, Component reason) {
+        if (!driver.isConnected()) {
+            return;
+        }
+        safeCloseDialog(driver);
+        driver.disconnect(reason);
     }
 
-    private PendingConfigLimiter resolveLimiter() {
-        int maxGlobal = plugin.getConfig().getInt("settings.cracked.max-pending-config-global", 60);
-        int maxPerIp = plugin.getConfig().getInt("settings.cracked.max-pending-config-per-ip", 2);
+    private PendingConfigLimiter resolveLimiter(int maxGlobal, int maxPerIp) {
+        int safeGlobal = Math.max(1, maxGlobal);
+        int safePerIp = Math.max(1, maxPerIp);
         PendingConfigLimiter current = this.limiter;
-        if (current != null && cachedGlobalLimit == maxGlobal && cachedPerIpLimit == maxPerIp) {
+        if (current != null && cachedGlobalLimit == safeGlobal && cachedPerIpLimit == safePerIp) {
             return current;
         }
         synchronized (this) {
-            if (this.limiter != null && cachedGlobalLimit == maxGlobal && cachedPerIpLimit == maxPerIp) {
+            if (this.limiter != null && cachedGlobalLimit == safeGlobal && cachedPerIpLimit == safePerIp) {
                 return this.limiter;
             }
-            PendingConfigLimiter rebuilt = new PendingConfigLimiter(maxGlobal, maxPerIp, SUBMIT_COOLDOWN_MILLIS);
+            PendingConfigLimiter rebuilt = new PendingConfigLimiter(safeGlobal, safePerIp, SUBMIT_COOLDOWN_MILLIS);
             this.limiter = rebuilt;
-            this.cachedGlobalLimit = maxGlobal;
-            this.cachedPerIpLimit = maxPerIp;
+            this.cachedGlobalLimit = safeGlobal;
+            this.cachedPerIpLimit = safePerIp;
             return rebuilt;
         }
     }

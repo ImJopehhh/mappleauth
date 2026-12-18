@@ -1,11 +1,14 @@
 package net.mappleproject.mappleauth.paper.bridge;
 
+import io.papermc.paper.connection.PlayerConfigurationConnection;
+import io.papermc.paper.connection.PlayerConnection;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import net.kyori.adventure.title.Title;
 import net.mappleproject.mappleauth.MappleAuth;
 import net.mappleproject.mappleauth.common.bridge.BridgeAuthState;
 import net.mappleproject.mappleauth.common.bridge.BridgeCodec;
+import net.mappleproject.mappleauth.common.bridge.BridgeConfigRpc;
 import net.mappleproject.mappleauth.common.bridge.BridgeConstants;
 import net.mappleproject.mappleauth.common.bridge.BridgeMessageType;
 import net.mappleproject.mappleauth.common.bridge.HmacSigner;
@@ -24,7 +27,9 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
 
 /**
@@ -40,11 +45,20 @@ public class PaperBridgeListener implements PluginMessageListener {
     private final Map<UUID, PendingBridgeState> pendingStates = new ConcurrentHashMap<>();
     private final Set<UUID> verifiedConnections = ConcurrentHashMap.newKeySet();
     private final Set<UUID> bedrockSessions = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> preJoinWelcomedPlayers = ConcurrentHashMap.newKeySet();
+    private final Map<UUID, PendingConfigRpc> pendingConfigRpcs = new ConcurrentHashMap<>();
 
     private record PendingBridgeState(BridgeAuthState state, long receivedAtMillis) {
         boolean isExpired() {
             return (System.currentTimeMillis() - receivedAtMillis) > 30_000L;
         }
+    }
+
+    private record PendingConfigRpc(
+            UUID playerUuid,
+            CompletableFuture<BridgeConfigRpc.ConfigStateResponse> stateFuture,
+            CompletableFuture<BridgeConfigRpc.ConfigAuthResult> authFuture
+    ) {
     }
 
     public PaperBridgeListener(MappleAuth plugin, String sharedSecret, long maxClockSkewSeconds) {
@@ -59,9 +73,32 @@ public class PaperBridgeListener implements PluginMessageListener {
         if (!BridgeConstants.CHANNEL.equals(channel)) {
             return;
         }
+        handleInboundPacket(carrierPlayer.getName(), message);
+    }
 
+    @Override
+    public void onPluginMessageReceived(@NotNull String channel, @NotNull PlayerConnection connection, byte[] message) {
+        if (!BridgeConstants.CHANNEL.equals(channel)) {
+            return;
+        }
+        String sourceLabel = (connection instanceof PlayerConfigurationConnection cfg)
+                ? cfg.getProfile().getName()
+                : "ConfigConnection";
+        handleInboundPacket(sourceLabel, message);
+    }
+
+    private void handleInboundPacket(String sourceLabel, byte[] message) {
         try {
             BridgeCodec.DecodedBridgeMessage decoded = codec.decode(message);
+            if (decoded.type() == BridgeMessageType.CONFIG_STATE_RESPONSE && decoded.configStateResponse() != null) {
+                handleConfigStateResponse(decoded.configStateResponse());
+                return;
+            }
+            if (decoded.type() == BridgeMessageType.CONFIG_AUTH_RESULT && decoded.configAuthResult() != null) {
+                handleConfigAuthResult(decoded.configAuthResult());
+                return;
+            }
+
             UUID targetUuid = decoded.targetUuid();
             if (targetUuid == null) {
                 return;
@@ -74,10 +111,88 @@ public class PaperBridgeListener implements PluginMessageListener {
                 case TOS_ACCEPTED -> plugin.debug("Bridge", "Ignored inbound TOS_ACCEPTED echo on Paper.");
             }
         } catch (SecurityException se) {
-            plugin.getLogger().warning("[Bridge Security] Rejected spoofed or expired bridge packet via " + carrierPlayer.getName() + ": " + se.getMessage());
+            plugin.getLogger().warning("[Bridge Security] Rejected spoofed or expired bridge packet via " + sourceLabel + ": " + se.getMessage());
         } catch (Exception e) {
             plugin.getLogger().log(Level.SEVERE, "[Bridge] Error handling proxy bridge packet", e);
         }
+    }
+
+    private void handleConfigStateResponse(BridgeConfigRpc.ConfigStateResponse response) {
+        PendingConfigRpc pending = pendingConfigRpcs.remove(response.requestId());
+        if (pending != null && pending.stateFuture() != null && pending.playerUuid().equals(response.playerUuid())) {
+            pending.stateFuture().complete(response);
+        }
+    }
+
+    private void handleConfigAuthResult(BridgeConfigRpc.ConfigAuthResult result) {
+        PendingConfigRpc pending = pendingConfigRpcs.remove(result.requestId());
+        if (pending != null && pending.authFuture() != null && pending.playerUuid().equals(result.playerUuid())) {
+            pending.authFuture().complete(result);
+        }
+    }
+
+    public CompletableFuture<BridgeConfigRpc.ConfigStateResponse> requestConfigState(
+            PlayerConfigurationConnection conn,
+            UUID playerUuid,
+            String username,
+            String ip,
+            long timeoutMillis
+    ) {
+        UUID requestId = UUID.randomUUID();
+        CompletableFuture<BridgeConfigRpc.ConfigStateResponse> future = new CompletableFuture<BridgeConfigRpc.ConfigStateResponse>()
+                .orTimeout(Math.max(500L, timeoutMillis), TimeUnit.MILLISECONDS);
+        pendingConfigRpcs.put(requestId, new PendingConfigRpc(playerUuid, future, null));
+        future.whenComplete((res, err) -> pendingConfigRpcs.remove(requestId));
+
+        try {
+            byte[] payload = codec.encodeConfigStateRequest(
+                    new BridgeConfigRpc.ConfigStateRequest(requestId, playerUuid, username, ip)
+            );
+            conn.sendPluginMessage(plugin, BridgeConstants.CHANNEL, payload);
+        } catch (Throwable t) {
+            pendingConfigRpcs.remove(requestId);
+            future.completeExceptionally(t);
+        }
+        return future;
+    }
+
+    public CompletableFuture<BridgeConfigRpc.ConfigAuthResult> submitConfigAuth(
+            PlayerConfigurationConnection conn,
+            UUID playerUuid,
+            String username,
+            String ip,
+            String action,
+            String secretInput1,
+            String secretInput2,
+            String secretInput3,
+            boolean flag,
+            long timeoutMillis
+    ) {
+        UUID requestId = UUID.randomUUID();
+        CompletableFuture<BridgeConfigRpc.ConfigAuthResult> future = new CompletableFuture<BridgeConfigRpc.ConfigAuthResult>()
+                .orTimeout(Math.max(1000L, timeoutMillis), TimeUnit.MILLISECONDS);
+        pendingConfigRpcs.put(requestId, new PendingConfigRpc(playerUuid, null, future));
+        future.whenComplete((res, err) -> pendingConfigRpcs.remove(requestId));
+
+        try {
+            byte[] payload = codec.encodeConfigAuthSubmit(new BridgeConfigRpc.ConfigAuthSubmit(
+                    requestId, playerUuid, username, ip, action, secretInput1, secretInput2, secretInput3, flag
+            ));
+            conn.sendPluginMessage(plugin, BridgeConstants.CHANNEL, payload);
+        } catch (Throwable t) {
+            pendingConfigRpcs.remove(requestId);
+            future.completeExceptionally(t);
+        }
+        return future;
+    }
+
+    public void markPreJoinAuthenticated(UUID uuid) {
+        if (uuid == null) {
+            return;
+        }
+        verifiedConnections.add(uuid);
+        preJoinWelcomedPlayers.add(uuid);
+        plugin.getLimboManager().endBridgeHold(uuid);
     }
 
     private void handleAuthState(UUID targetUuid, BridgeAuthState state) {
@@ -121,7 +236,11 @@ public class PaperBridgeListener implements PluginMessageListener {
     public void cleanupPlayer(UUID uuid) {
         verifiedConnections.remove(uuid);
         bedrockSessions.remove(uuid);
+        preJoinWelcomedPlayers.remove(uuid);
         pendingStates.remove(uuid);
+        if (uuid != null) {
+            pendingConfigRpcs.entrySet().removeIf(entry -> uuid.equals(entry.getValue().playerUuid()));
+        }
     }
 
     private void applyAuthState(Player player, BridgeAuthState state) {
@@ -130,9 +249,12 @@ public class PaperBridgeListener implements PluginMessageListener {
                 return;
             }
             if (state.authenticated()) {
+                boolean skipWelcome = preJoinWelcomedPlayers.remove(player.getUniqueId());
                 plugin.getLimboManager().releaseFromLimbo(player);
-                showAuthenticatedUi(player, state);
-                plugin.notifyAdminIfUpdateAvailable(player);
+                if (!skipWelcome) {
+                    showAuthenticatedUi(player, state);
+                    plugin.notifyAdminIfUpdateAvailable(player);
+                }
             } else {
                 boolean dialogEnabled = plugin.getConfig().getBoolean("settings.enable-tos-dialog", true);
                 if (TosDialogPolicy.shouldShowTos(state.registered(), false, state.flaggedOfficial(), dialogEnabled)) {

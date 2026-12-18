@@ -4,7 +4,11 @@ public enum BridgeMessageType {
     AUTH_STATE((byte) 1),
     AUTH_UNLOCK((byte) 2),
     TOS_ACCEPTED((byte) 3),
-    HANDOFF_KICK((byte) 4);
+    HANDOFF_KICK((byte) 4),
+    CONFIG_STATE_REQUEST((byte) 5),
+    CONFIG_STATE_RESPONSE((byte) 6),
+    CONFIG_AUTH_SUBMIT((byte) 7),
+    CONFIG_AUTH_RESULT((byte) 8);
 
     private final byte code;
 

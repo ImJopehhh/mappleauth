@@ -27,6 +27,9 @@ public final class ProxyAuthSession {
     private volatile int failedAttempts;
     private volatile CancellableTask timeoutTask;
     private volatile CancellableTask reminderTask;
+    private volatile boolean inConfigDialog;
+    private volatile boolean configDialogAuthenticated;
+    private volatile boolean configDialogAutoSendPending;
 
     public ProxyAuthSession(
             UUID playerUuid,
@@ -137,6 +140,34 @@ public final class ProxyAuthSession {
         CancellableTask.cancelQuietly(reminderTask);
         this.timeoutTask = null;
         this.reminderTask = null;
+    }
+
+    public boolean isInConfigDialog() {
+        return inConfigDialog;
+    }
+
+    public void setInConfigDialog(boolean inConfigDialog) {
+        this.inConfigDialog = inConfigDialog;
+    }
+
+    public boolean isConfigDialogAuthenticated() {
+        return configDialogAuthenticated;
+    }
+
+    public synchronized void markAuthenticatedViaConfigDialog() {
+        this.inConfigDialog = false;
+        this.configDialogAuthenticated = true;
+        this.configDialogAutoSendPending = true;
+        setAuthenticated(true);
+        cancelTasks();
+    }
+
+    public synchronized boolean consumeConfigDialogAutoSend() {
+        if (!configDialogAutoSendPending) {
+            return false;
+        }
+        configDialogAutoSendPending = false;
+        return true;
     }
 
     public BridgeAuthState toBridgeAuthState() {

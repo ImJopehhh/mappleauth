@@ -29,7 +29,19 @@ public final class BridgeCodec {
     private final LongSupplier clock;
     private final SecureRandom random = new SecureRandom();
 
-    public record DecodedBridgeMessage(BridgeMessageType type, UUID targetUuid, BridgeAuthState authState, String detail) {
+    public record DecodedBridgeMessage(
+            BridgeMessageType type,
+            UUID targetUuid,
+            BridgeAuthState authState,
+            String detail,
+            BridgeConfigRpc.ConfigStateRequest configStateRequest,
+            BridgeConfigRpc.ConfigStateResponse configStateResponse,
+            BridgeConfigRpc.ConfigAuthSubmit configAuthSubmit,
+            BridgeConfigRpc.ConfigAuthResult configAuthResult
+    ) {
+        public DecodedBridgeMessage(BridgeMessageType type, UUID targetUuid, BridgeAuthState authState, String detail) {
+            this(type, targetUuid, authState, detail, null, null, null, null);
+        }
     }
 
     public BridgeCodec(HmacSigner signer, NonceReplayCache replayCache) {
@@ -118,6 +130,60 @@ public final class BridgeCodec {
         });
     }
 
+    public byte[] encodeConfigStateRequest(BridgeConfigRpc.ConfigStateRequest req) {
+        Objects.requireNonNull(req, "req must not be null");
+        return signFrame(BridgeMessageType.CONFIG_STATE_REQUEST, out -> {
+            writeUuid(out, req.requestId());
+            writeUuid(out, req.playerUuid());
+            writeNullableUtf(out, req.username());
+            writeNullableUtf(out, req.realIp());
+        });
+    }
+
+    public byte[] encodeConfigStateResponse(BridgeConfigRpc.ConfigStateResponse resp) {
+        Objects.requireNonNull(resp, "resp must not be null");
+        return signFrame(BridgeMessageType.CONFIG_STATE_RESPONSE, out -> {
+            writeUuid(out, resp.requestId());
+            writeUuid(out, resp.playerUuid());
+            out.writeBoolean(resp.authenticated());
+            out.writeBoolean(resp.registered());
+            out.writeBoolean(resp.requireTos());
+            writeNullableUtf(out, resp.uiMode());
+            out.writeLong(resp.dialogTimeoutSeconds());
+            out.writeInt(resp.maxPendingGlobal());
+            out.writeInt(resp.maxPendingPerIp());
+            out.writeLong(resp.lockedRemainingSeconds());
+            writeNullableUtf(out, resp.lockHeadline());
+        });
+    }
+
+    public byte[] encodeConfigAuthSubmit(BridgeConfigRpc.ConfigAuthSubmit submit) {
+        Objects.requireNonNull(submit, "submit must not be null");
+        return signFrame(BridgeMessageType.CONFIG_AUTH_SUBMIT, out -> {
+            writeUuid(out, submit.requestId());
+            writeUuid(out, submit.playerUuid());
+            writeNullableUtf(out, submit.username());
+            writeNullableUtf(out, submit.realIp());
+            writeNullableUtf(out, submit.action());
+            writeNullableUtf(out, submit.secretInput1());
+            writeNullableUtf(out, submit.secretInput2());
+            writeNullableUtf(out, submit.secretInput3());
+            out.writeBoolean(submit.flag());
+        });
+    }
+
+    public byte[] encodeConfigAuthResult(BridgeConfigRpc.ConfigAuthResult result) {
+        Objects.requireNonNull(result, "result must not be null");
+        return signFrame(BridgeMessageType.CONFIG_AUTH_RESULT, out -> {
+            writeUuid(out, result.requestId());
+            writeUuid(out, result.playerUuid());
+            out.writeUTF(result.status().name());
+            writeNullableUtf(out, result.action());
+            writeNullableUtf(out, result.feedbackMessage());
+            out.writeLong(result.lockedSeconds());
+        });
+    }
+
     public DecodedBridgeMessage decode(byte[] frame) {
         if (frame == null || frame.length < MIN_FRAME_BYTES || frame.length > BridgeConstants.MAX_FRAME_BYTES) {
             throw new SecurityException("Invalid bridge frame size");
@@ -152,28 +218,86 @@ public final class BridgeCodec {
                 throw new SecurityException("Replayed bridge packet detected");
             }
 
-            if (type == BridgeMessageType.AUTH_STATE) {
-                UUID uuid = readUuid(in);
-                String username = readNullableUtf(in);
-                AccountType accountType = AccountType.valueOf(in.readUTF());
-                boolean authenticated = in.readBoolean();
-                boolean registered = in.readBoolean();
-                boolean flaggedOfficial = in.readBoolean();
-                boolean sjbLinked = in.readBoolean();
-                String linkedJava = readNullableUtf(in);
-                String bedrockTag = readNullableUtf(in);
-                String realIp = readNullableUtf(in);
-                boolean hideInventory = in.available() > 0 && in.readBoolean();
-                BridgeAuthState state = new BridgeAuthState(
-                        uuid, username, accountType, authenticated, registered,
-                        flaggedOfficial, sjbLinked, linkedJava, bedrockTag, realIp, hideInventory
-                );
-                return new DecodedBridgeMessage(type, uuid, state, null);
-            } else {
-                UUID uuid = readUuid(in);
-                String detail = readNullableUtf(in);
-                return new DecodedBridgeMessage(type, uuid, null, detail);
-            }
+            return switch (type) {
+                case AUTH_STATE -> {
+                    UUID uuid = readUuid(in);
+                    String username = readNullableUtf(in);
+                    AccountType accountType = AccountType.valueOf(in.readUTF());
+                    boolean authenticated = in.readBoolean();
+                    boolean registered = in.readBoolean();
+                    boolean flaggedOfficial = in.readBoolean();
+                    boolean sjbLinked = in.readBoolean();
+                    String linkedJava = readNullableUtf(in);
+                    String bedrockTag = readNullableUtf(in);
+                    String realIp = readNullableUtf(in);
+                    boolean hideInventory = in.available() > 0 && in.readBoolean();
+                    BridgeAuthState state = new BridgeAuthState(
+                            uuid, username, accountType, authenticated, registered,
+                            flaggedOfficial, sjbLinked, linkedJava, bedrockTag, realIp, hideInventory
+                    );
+                    yield new DecodedBridgeMessage(type, uuid, state, null);
+                }
+                case CONFIG_STATE_REQUEST -> {
+                    UUID reqId = readUuid(in);
+                    UUID playerUuid = readUuid(in);
+                    String username = readNullableUtf(in);
+                    String realIp = readNullableUtf(in);
+                    yield new DecodedBridgeMessage(type, playerUuid, null, null,
+                            new BridgeConfigRpc.ConfigStateRequest(reqId, playerUuid, username, realIp),
+                            null, null, null);
+                }
+                case CONFIG_STATE_RESPONSE -> {
+                    UUID reqId = readUuid(in);
+                    UUID playerUuid = readUuid(in);
+                    boolean authenticated = in.readBoolean();
+                    boolean registered = in.readBoolean();
+                    boolean requireTos = in.readBoolean();
+                    String uiMode = readNullableUtf(in);
+                    long dialogTimeout = in.readLong();
+                    int maxGlobal = in.readInt();
+                    int maxPerIp = in.readInt();
+                    long lockedSec = in.readLong();
+                    String lockHeadline = readNullableUtf(in);
+                    yield new DecodedBridgeMessage(type, playerUuid, null, null,
+                            null,
+                            new BridgeConfigRpc.ConfigStateResponse(
+                                    reqId, playerUuid, authenticated, registered, requireTos,
+                                    uiMode, dialogTimeout, maxGlobal, maxPerIp, lockedSec, lockHeadline
+                            ),
+                            null, null);
+                }
+                case CONFIG_AUTH_SUBMIT -> {
+                    UUID reqId = readUuid(in);
+                    UUID playerUuid = readUuid(in);
+                    String username = readNullableUtf(in);
+                    String realIp = readNullableUtf(in);
+                    String action = readNullableUtf(in);
+                    String s1 = readNullableUtf(in);
+                    String s2 = readNullableUtf(in);
+                    String s3 = readNullableUtf(in);
+                    boolean flag = in.readBoolean();
+                    yield new DecodedBridgeMessage(type, playerUuid, null, null,
+                            null, null,
+                            new BridgeConfigRpc.ConfigAuthSubmit(reqId, playerUuid, username, realIp, action, s1, s2, s3, flag),
+                            null);
+                }
+                case CONFIG_AUTH_RESULT -> {
+                    UUID reqId = readUuid(in);
+                    UUID playerUuid = readUuid(in);
+                    BridgeConfigRpc.AuthStatus status = BridgeConfigRpc.AuthStatus.valueOf(in.readUTF());
+                    String action = readNullableUtf(in);
+                    String feedback = readNullableUtf(in);
+                    long lockedSec = in.readLong();
+                    yield new DecodedBridgeMessage(type, playerUuid, null, null,
+                            null, null, null,
+                            new BridgeConfigRpc.ConfigAuthResult(reqId, playerUuid, status, action, feedback, lockedSec));
+                }
+                default -> {
+                    UUID uuid = readUuid(in);
+                    String detail = readNullableUtf(in);
+                    yield new DecodedBridgeMessage(type, uuid, null, detail);
+                }
+            };
         } catch (SecurityException se) {
             throw se;
         } catch (Exception e) {

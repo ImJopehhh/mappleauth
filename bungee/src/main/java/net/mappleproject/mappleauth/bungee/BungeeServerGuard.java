@@ -182,8 +182,14 @@ public class BungeeServerGuard implements Listener {
             return;
         }
 
-        if (event.getSender() instanceof Server && event.getReceiver() instanceof ProxiedPlayer carrier) {
-            sessionManager.handleBackendBridgeMessage(carrier.getUniqueId(), event.getData());
+        if (event.getSender() instanceof Server server && event.getReceiver() instanceof ProxiedPlayer carrier) {
+            String sourceServer = server.getInfo() != null ? server.getInfo().getName() : null;
+            sessionManager.handleBackendBridgeMessage(
+                    carrier.getUniqueId(),
+                    sourceServer,
+                    event.getData(),
+                    reply -> server.sendData(BridgeConstants.CHANNEL, reply)
+            );
         }
     }
 

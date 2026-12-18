@@ -190,6 +190,7 @@ public class VelocityMappleAuth {
         AuthService authService = new AuthService(platformAdapter, authRepository, sessionManager);
         this.sessionManager.setActivityLogService(this.activityLogService);
         this.sessionManager.setResetCodeGuard(resetCodeGuard);
+        this.sessionManager.setPasswordResetRepository(passwordResetRepository);
         authService.setActivityLogService(this.activityLogService);
         authService.setPasswordResetSupport(passwordResetRepository, resetCodeGuard);
 

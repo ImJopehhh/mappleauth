@@ -347,12 +347,14 @@ public final class MappleAuth extends JavaPlugin {
         long maxSkew = getConfig().getLong("proxy.auth-lobby.max-clock-skew-seconds",
                 getConfig().getLong("proxy.bridge.max-clock-skew-seconds", 30L));
         this.dialogRenderer = new AuthDialogRenderer(this);
+        this.preJoinAuthTicketStore = new PreJoinAuthTicketStore();
         this.limboManager = new AuthLimboManager(this);
         this.bridgeListener = new PaperBridgeListener(this, secret, maxSkew);
 
         getServer().getMessenger().registerIncomingPluginChannel(this, BridgeConstants.CHANNEL, this.bridgeListener);
         getServer().getMessenger().registerOutgoingPluginChannel(this, BridgeConstants.CHANNEL);
 
+        getServer().getPluginManager().registerEvents(new PreJoinDialogAuthListener(this, this.preJoinAuthTicketStore), this);
         getServer().getPluginManager().registerEvents(new PlayerJoinListener(this), this);
         getServer().getPluginManager().registerEvents(new AuthLimboListener(this, limboManager), this);
         if (Bukkit.getPluginManager().isPluginEnabled("ProtocolLib")) {

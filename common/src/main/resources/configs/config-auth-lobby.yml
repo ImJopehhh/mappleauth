@@ -5,68 +5,92 @@
 # =====================================================================
 
 proxy:
-  # Synchronizes ToS Dialog, Virtual Limbo, and packet inventory hiding
-  # from the Proxy to Auth/Lobby Paper servers.
-  # Set enabled: false on Gameplay backends (Survival, Skyblock, etc.)
-  # that only need ProxyGuard anti-direct-connect protection.
+  # Auth-Lobby Bridge connects this Paper backend to your Velocity or BungeeCord Proxy.
+  # Powers Pre-Join Configuration Dialogs (1.21.6+), Limbo locks, ToS popups, and optional inventory hiding.
+  # Set enabled: false on Gameplay backends (Survival, Skyblock, etc.) that only need ProxyGuard protection.
   auth-lobby:
+    # Options:
+    # - true  : Enable signed Auth-Lobby synchronization & Pre-Join Configuration Dialog hosting on this server.
+    # - false : Run ProxyGuard-only mode (no Limbo, no Auth-Lobby bridge packets; ideal for gameplay servers).
     enabled: true
 
     # REQUIRED when auth-lobby.enabled is true:
-    # Paste the exact shared-secret from your Proxy's plugins/MappleAuth/config.yml.
-    # Minimum 32 characters. Enforces Fail-Closed Lockdown until configured.
+    # Paste the exact shared-secret from your Proxy's plugins/MappleAuth/config.yml (minimum 32 characters).
+    # Fail-Closed Lockdown blocks all joins until a valid secret is configured.
     shared-secret: ""
 
-    # Replay-protection clock tolerance (seconds)
+    # Maximum timestamp drift (seconds) accepted on signed Proxy <-> Backend bridge frames (replay protection).
     max-clock-skew-seconds: 30
 
-    # Disconnect timeout if no valid signed Proxy signal arrives after join (seconds)
+    # Timeout (seconds) waiting for a valid signed Proxy AUTH_STATE signal after joining Play phase before kicking.
     backend-handshake-timeout-seconds: 5
 
-  # Anti-direct-connect firewall for ALL backend servers (Lobby & Gameplay).
-  # Complements BungeeGuard and Velocity forwarding before player data is created.
+    # Timeout (milliseconds) waiting for Proxy CONFIG_STATE_RESPONSE during the Configuration Phase Pre-Join Dialog.
+    # If the proxy does not respond in time, MappleAuth fails safe into Play-phase Virtual Limbo (/login / /register).
+    config-rpc-timeout-ms: 2500
+
+  # Firewall protecting ALL backend servers (Auth/Lobby & Gameplay) against direct outsider TCP connections.
+  # Complements BungeeGuard and Velocity forwarding before player data or entities are created.
   proxy-guard:
+    # Enable/disable incoming direct-connection filtering (PacketEvents-backed).
     enabled: true
 
-    # Action when direct connection / unauthorized access is detected:
-    # - disconnect : Reject direct connection with a redirect message before player data is created
-    # - drop       : Silently drop incoming connection/packets so the backend cannot be detected by outsiders
+    # Action when an unauthorized direct connection (not from trusted-proxies) is detected:
+    # - disconnect : Immediately disconnect with disconnect-message instructing the user to join via the Proxy.
+    # - drop       : Silently drop packets and close the channel so port scanners see an unresponsive port.
     mode: disconnect
 
-    # Direct TCP IP addresses / CIDR ranges of your trusted Velocity or BungeeCord proxies
+    # Exact TCP IPs or CIDR ranges of your trusted Velocity / BungeeCord proxy nodes (e.g., "127.0.0.1", "10.0.0.0/8").
     trusted-proxies:
       - "127.0.0.1"
       - "::1"
 
-    # Block/hide Server List Ping (Status) from outside trusted-proxies
+    # Hide Server List Ping (MOTD/player count) responses from IPs outside trusted-proxies.
     protect-status-ping: true
 
-    # Message shown when mode is disconnect
+    # MiniMessage kick reason shown when proxy-guard.mode is set to disconnect.
     disconnect-message: "<gradient:#f5af19:#e17055><b>MappleAuth ProxyGuard</b></gradient><newline><newline><red>Direct connections to this backend server are not permitted.</red><newline><white>Please join through the main server proxy.</white>"
 
 settings:
+  # Enable verbose debug logging for Bridge packets, Configuration RPC, and Limbo enforcement.
   debug: false
+
+  # Asynchronous GitHub Releases update checker for this Paper backend JAR.
   update-checker:
+    # Check GitHub Releases asynchronously on startup and schedule intervals.
     enabled: true
+    # Notify online staff holding OP or mappleauth.admin.updatenotify when a newer backend release is available.
     notify-admins: true
+    # Minimum hours between background checks.
     check-interval-hours: 6
 
-  # Shows Paper Native Dialog API (1.21.6+) ToS agreement popup when instructed by Proxy
+  # Show Paper Native Dialog API (1.21.6+) ToS agreement popup when instructed by the Proxy.
   enable-tos-dialog: true
 
   cracked:
-    # Physical Virtual Limbo timeout (seconds) on this Auth/Lobby backend
+    # Fallback Play-phase Virtual Limbo timeout (seconds) when Pre-Join Dialog is unavailable or falls back to Limbo.
     timeout-seconds: 250
-    # Extra commands allowed while unauthenticated in Limbo (in addition to /login, /register, /resetpassword, /mauth, /help)
+    # Extra command names (without leading "/") permitted while unauthenticated in Limbo
+    # in addition to /login, /register, /resetpassword, /mauth, and /help.
     allowed-commands: []
 
 messages:
+  # Displayed when fail-closed lockdown or missing/expired Proxy handshake prevents joining safely.
   service-unavailable: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><gray>The authentication service is temporarily unavailable.</gray><newline><white>Please wait a moment and try reconnecting.</white>"
+  # Timeout kick template used by Config/Limbo timeout flows ({timeout} = timeout seconds).
   timeout-kick: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><gray>Authentication timed out ({timeout} seconds).</gray><newline><white>Please reconnect and log in promptly.</white>"
+
+  # Native Dialog appearance overrides used for ToS & Pre-Join Configuration Dialogs (Paper 1.21.6+).
   dialog:
+    # Dialog panel width in pixels.
     width: 340
+    # Button width in pixels.
     button-width: 290
+    # Dialog window title bar (supports MiniMessage).
     title: "<gradient:#f5af19:#e17055><b>MAPPLEAUTH</b></gradient> <dark_gray>•</dark_gray> <gold><b>Official Username Notice</b></gold>"
+    # Risk acknowledgement checkbox label displayed for unregistered Cracked accounts using Official names.
     checkbox: "<gold>I understand & accept the risk of data loss if claimed by the official account owner.</gold>"
+    # Confirmation button label in the standalone/Limbo ToS modal.
     proceed-button: "<gradient:#f5af19:#e17055><b>✔ I Understand & Proceed</b></gradient>"
+    # Disconnect button label rendered inside dialogs.
     disconnect-button: "<red><b>✕ Disconnect from Server</b></red>"

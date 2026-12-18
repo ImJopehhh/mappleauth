@@ -169,6 +169,16 @@ public class PlayerJoinListener implements Listener {
         }
 
         if (plugin.isProxyBridgeMode()) {
+            String ip = getPlayerIp(player);
+            if (plugin.getPreJoinAuthTicketStore() != null) {
+                Optional<AuthAction> preJoinAuth = plugin.getPreJoinAuthTicketStore().consume(uuid, ip);
+                if (preJoinAuth.isPresent()) {
+                    plugin.getBridgeListener().markPreJoinAuthenticated(uuid);
+                    plugin.getBridgeListener().consumePendingStateIfPresent(player);
+                    completePreJoinTicketWelcome(player, preJoinAuth.get() == AuthAction.REGISTER);
+                    return;
+                }
+            }
             plugin.getLimboManager().beginBridgeHold(uuid);
             if (!plugin.getBridgeListener().consumePendingStateIfPresent(player)) {
                 long timeoutSeconds = Math.max(1L, plugin.getConfig().getLong(
@@ -283,19 +293,7 @@ public class PlayerJoinListener implements Listener {
             Optional<AuthAction> preJoinAuth = plugin.getPreJoinAuthTicketStore().consume(uuid, ip);
             if (preJoinAuth.isPresent()) {
                 trackPostAuthAltJoin(player, ip);
-                boolean registeredNow = preJoinAuth.get() == AuthAction.REGISTER;
-                SchedulerUtil.runEntity(plugin, player, () -> {
-                    if (plugin.getLimboManager() != null) {
-                        plugin.getLimboManager().releaseFromLimbo(player);
-                    }
-                    AuthLimboManager.clearStaleLimboEffects(player);
-                    if (registeredNow) {
-                        PaperAuthWelcomeUI.showCrackedRegisterWelcome(player);
-                    } else {
-                        PaperAuthWelcomeUI.showCrackedLoginWelcome(player);
-                    }
-                    plugin.notifyAdminIfUpdateAvailable(player);
-                });
+                completePreJoinTicketWelcome(player, preJoinAuth.get() == AuthAction.REGISTER);
                 if (address != null && plugin.getProtocolListener() != null) {
                     plugin.getProtocolListener().removeSession(address);
                 }
@@ -444,6 +442,24 @@ public class PlayerJoinListener implements Listener {
 
     private void showSessionRestoredWelcome(Player player) {
         PaperAuthWelcomeUI.showCrackedAutoLoginWelcome(player);
+    }
+
+    private void completePreJoinTicketWelcome(Player player, boolean registeredNow) {
+        SchedulerUtil.runEntity(plugin, player, () -> {
+            if (!player.isOnline()) {
+                return;
+            }
+            if (plugin.getLimboManager() != null) {
+                plugin.getLimboManager().releaseFromLimbo(player);
+            }
+            AuthLimboManager.clearStaleLimboEffects(player);
+            if (registeredNow) {
+                PaperAuthWelcomeUI.showCrackedRegisterWelcome(player);
+            } else {
+                PaperAuthWelcomeUI.showCrackedLoginWelcome(player);
+            }
+            plugin.notifyAdminIfUpdateAvailable(player);
+        });
     }
 
     @EventHandler(priority = EventPriority.LOWEST)

@@ -402,6 +402,10 @@ public class AuthService {
     }
 
     public java.util.Optional<String> validateNewPassword(String password, String username) {
+        return validateNewPassword(plugin, password, username);
+    }
+
+    public static java.util.Optional<String> validateNewPassword(PlatformAdapter plugin, String password, String username) {
         boolean blockUsername = plugin.getConfig().getBoolean("settings.cracked.block-username-as-password", true);
         java.util.List<String> blocked = plugin.getConfig().getStringList("settings.cracked.blocked-passwords");
         return PasswordSecurityValidator.validate(password, username, blockUsername, blocked);

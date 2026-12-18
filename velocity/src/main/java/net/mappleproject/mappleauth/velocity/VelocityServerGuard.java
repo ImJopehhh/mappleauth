@@ -189,7 +189,13 @@ public class VelocityServerGuard {
         }
 
         if (event.getSource() instanceof ServerConnection serverConn) {
-            sessionManager.handleBackendBridgeMessage(serverConn.getPlayer().getUniqueId(), event.getData());
+            String sourceServer = serverConn.getServerInfo().getName();
+            sessionManager.handleBackendBridgeMessage(
+                    serverConn.getPlayer().getUniqueId(),
+                    sourceServer,
+                    event.getData(),
+                    reply -> serverConn.sendPluginMessage(BRIDGE_CHANNEL, reply)
+            );
         }
     }
 

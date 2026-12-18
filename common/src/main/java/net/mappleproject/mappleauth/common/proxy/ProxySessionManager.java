@@ -2,6 +2,7 @@ package net.mappleproject.mappleauth.common.proxy;
 
 import net.mappleproject.mappleauth.common.bridge.BridgeAuthState;
 import net.mappleproject.mappleauth.common.bridge.BridgeCodec;
+import net.mappleproject.mappleauth.common.bridge.BridgeConfigRpc;
 import net.mappleproject.mappleauth.common.bridge.BridgeMessageType;
 import net.mappleproject.mappleauth.common.platform.AuthSessionGateway;
 import net.mappleproject.mappleauth.common.platform.CancellableTask;
@@ -10,6 +11,7 @@ import net.mappleproject.mappleauth.common.platform.PlatformPlayer;
 import net.mappleproject.mappleauth.common.platform.PluginConfig;
 import net.mappleproject.mappleauth.database.AuthRepository;
 import net.mappleproject.mappleauth.database.BedrockSyncRepository.BedrockLink;
+import net.mappleproject.mappleauth.database.PasswordResetRepository;
 import net.mappleproject.mappleauth.floodgate.FloodgateService;
 import net.mappleproject.mappleauth.model.AccountType;
 import net.mappleproject.mappleauth.model.ActivityEventType;
@@ -18,6 +20,7 @@ import net.mappleproject.mappleauth.mojang.MojangService;
 import net.mappleproject.mappleauth.protocol.PreLoginRateLimiter;
 import net.mappleproject.mappleauth.service.ActivityLogService;
 import net.mappleproject.mappleauth.service.AltDetectionService;
+import net.mappleproject.mappleauth.service.AuthService;
 import net.mappleproject.mappleauth.service.BedrockSyncService;
 import net.mappleproject.mappleauth.service.BedrockSyncService.ReclaimResult;
 import net.mappleproject.mappleauth.service.ResetCodeGuard;
@@ -28,17 +31,20 @@ import net.mappleproject.mappleauth.util.ChatUI;
 import net.mappleproject.mappleauth.util.DurationParser;
 import net.mappleproject.mappleauth.util.PermissionNodes;
 import net.mappleproject.mappleauth.util.PluginExecutors;
+import org.mindrot.jbcrypt.BCrypt;
 
 import java.sql.Timestamp;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 
 /**
@@ -135,6 +141,7 @@ public class ProxySessionManager implements AuthSessionGateway {
     private volatile boolean lockdownMode;
     private volatile ActivityLogService activityLogService;
     private volatile ResetCodeGuard resetCodeGuard;
+    private volatile PasswordResetRepository passwordResetRepository;
     private volatile UpdateCheckerService updateChecker;
     private final CancellableTask cleanupTask;
 
@@ -204,6 +211,10 @@ public class ProxySessionManager implements AuthSessionGateway {
 
     public void setResetCodeGuard(ResetCodeGuard resetCodeGuard) {
         this.resetCodeGuard = resetCodeGuard;
+    }
+
+    public void setPasswordResetRepository(PasswordResetRepository passwordResetRepository) {
+        this.passwordResetRepository = passwordResetRepository;
     }
 
     @Override
@@ -974,7 +985,21 @@ public class ProxySessionManager implements AuthSessionGateway {
         if (session == null) {
             return;
         }
+        if (!session.isAuthenticated() && session.isInConfigDialog()) {
+            session.setInConfigDialog(false);
+            scheduleLimboTimers(player, session);
+        }
         sendAuthStateToBackend(session);
+        if (session.isAuthenticated() && session.consumeConfigDialogAutoSend()) {
+            session.cancelTasks();
+            if (altDetectionService != null) {
+                altDetectionService.trackJoin(player, session.getIp());
+            }
+            notifyAdminIfUpdateAvailable(player);
+            if (autoSendServer != null && !autoSendServer.isBlank()) {
+                messenger.connectPlayer(player.getUniqueId(), autoSendServer);
+            }
+        }
     }
 
     public void sendAuthStateToBackend(ProxyAuthSession session) {
@@ -997,6 +1022,15 @@ public class ProxySessionManager implements AuthSessionGateway {
     }
 
     public void handleBackendBridgeMessage(UUID carrierUuid, byte[] rawPayload) {
+        handleBackendBridgeMessage(carrierUuid, null, rawPayload, null);
+    }
+
+    public void handleBackendBridgeMessage(
+            UUID carrierUuid,
+            String sourceServerName,
+            byte[] rawPayload,
+            Consumer<byte[]> directReplySink
+    ) {
         if (!isBridgeEnabled() || rawPayload == null) {
             return;
         }
@@ -1012,6 +1046,20 @@ public class ProxySessionManager implements AuthSessionGateway {
                     activityLogService.log(ActivityEventType.TOS_ACCEPT, decoded.targetUuid(), tosName, null, null, tosIp, "Via Bridge");
                 }
                 plugin.debug("Bridge", "Recorded TOS_ACCEPTED via signed bridge for " + decoded.targetUuid());
+            } else if (decoded.type() == BridgeMessageType.CONFIG_STATE_REQUEST && decoded.configStateRequest() != null) {
+                if (!isAuthorizedConfigServer(sourceServerName)) {
+                    plugin.getLogger().warning("[Bridge Security] Rejected CONFIG_STATE_REQUEST from unauthorized server '"
+                            + sourceServerName + "' for carrier " + carrierUuid);
+                    return;
+                }
+                handleConfigStateRequest(carrierUuid, decoded.configStateRequest(), directReplySink);
+            } else if (decoded.type() == BridgeMessageType.CONFIG_AUTH_SUBMIT && decoded.configAuthSubmit() != null) {
+                if (!isAuthorizedConfigServer(sourceServerName)) {
+                    plugin.getLogger().warning("[Bridge Security] Rejected CONFIG_AUTH_SUBMIT from unauthorized server '"
+                            + sourceServerName + "' for carrier " + carrierUuid);
+                    return;
+                }
+                handleConfigAuthSubmit(carrierUuid, decoded.configAuthSubmit(), directReplySink);
             }
         } catch (SecurityException se) {
             plugin.getLogger().warning("[Bridge Security] Rejected invalid backend bridge message (carrier " + carrierUuid + "): " + se.getMessage());
@@ -1020,12 +1068,411 @@ public class ProxySessionManager implements AuthSessionGateway {
         }
     }
 
+    private boolean isAuthorizedConfigServer(String sourceServerName) {
+        return sourceServerName != null && ProxyRoutingPolicy.isAuthServer(sourceServerName, authServers);
+    }
+
+    private void sendConfigReply(UUID carrierUuid, Consumer<byte[]> directReplySink, byte[] payload) {
+        if (payload == null) {
+            return;
+        }
+        if (directReplySink != null) {
+            directReplySink.accept(payload);
+        } else {
+            messenger.sendToCurrentBackend(carrierUuid, payload);
+        }
+    }
+
+    private void sendConfigAuthResult(
+            UUID carrierUuid,
+            Consumer<byte[]> replySink,
+            BridgeConfigRpc.ConfigAuthSubmit submit,
+            BridgeConfigRpc.AuthStatus status,
+            String message,
+            long lockedSeconds
+    ) {
+        BridgeConfigRpc.ConfigAuthResult result = new BridgeConfigRpc.ConfigAuthResult(
+                submit.requestId(),
+                submit.playerUuid(),
+                status,
+                submit.action(),
+                message != null ? message : "",
+                lockedSeconds
+        );
+        sendConfigReply(carrierUuid, replySink, bridgeCodec.encodeConfigAuthResult(result));
+    }
+
+    private void handleConfigStateRequest(
+            UUID carrierUuid,
+            BridgeConfigRpc.ConfigStateRequest req,
+            Consumer<byte[]> replySink
+    ) {
+        UUID uuid = req.playerUuid();
+        ProxyAuthSession session = uuid != null ? sessions.get(uuid) : null;
+        PluginConfig cfg = plugin.getConfig();
+
+        boolean dialogEnabled = cfg.getBoolean("settings.cracked.pre-join-dialog.enabled", true);
+        String configuredMode = cfg.getString("settings.cracked.pre-join-dialog.mode", "AUTO");
+        configuredMode = configuredMode != null ? configuredMode.trim().toUpperCase(Locale.ROOT) : "AUTO";
+
+        boolean eligibleCrack = session != null && session.getAccountType() == AccountType.CRACK && !session.isSjbLinked();
+        boolean authenticated = session != null && session.isAuthenticated();
+        String effectiveMode = (dialogEnabled && eligibleCrack && !authenticated && !"LIMBO".equals(configuredMode))
+                ? configuredMode : "LIMBO";
+
+        long dialogTimeout = Math.max(15L, cfg.getLong("settings.cracked.pre-join-dialog.dialog-timeout-seconds", 120L));
+        int maxPendingGlobal = Math.max(1, cfg.getInt("settings.cracked.pre-join-dialog.max-pending-global", 60));
+        int maxPendingPerIp = Math.max(1, cfg.getInt("settings.cracked.pre-join-dialog.max-pending-per-ip", 2));
+
+        long lockRemaining = 0L;
+        String lockHeadline = "";
+        if (eligibleCrack && !authenticated) {
+            lockRemaining = passwordLockoutGuard.getRemainingLockoutSeconds(session.getUsername());
+            if (lockRemaining > 0L) {
+                lockHeadline = "Too many incorrect password attempts.";
+            } else if (!"LIMBO".equals(effectiveMode)) {
+                session.setInConfigDialog(true);
+                session.cancelTasks();
+            }
+        }
+
+        BridgeConfigRpc.ConfigStateResponse response = new BridgeConfigRpc.ConfigStateResponse(
+                req.requestId(),
+                uuid,
+                authenticated,
+                session != null && session.isRegistered(),
+                session != null && session.isFlaggedOfficial(),
+                effectiveMode,
+                dialogTimeout,
+                maxPendingGlobal,
+                maxPendingPerIp,
+                lockRemaining,
+                lockHeadline
+        );
+        sendConfigReply(carrierUuid, replySink, bridgeCodec.encodeConfigStateResponse(response));
+        plugin.debug("Bridge", "Sent CONFIG_STATE_RESPONSE for " + (session != null ? session.getUsername() : uuid)
+                + " (mode=" + effectiveMode + ", reg=" + response.registered() + ", lock=" + lockRemaining + "s)");
+    }
+
+    private void handleConfigAuthSubmit(
+            UUID carrierUuid,
+            BridgeConfigRpc.ConfigAuthSubmit submit,
+            Consumer<byte[]> replySink
+    ) {
+        String action = submit.action() != null ? submit.action().trim().toUpperCase(Locale.ROOT) : "";
+        UUID uuid = submit.playerUuid();
+        ProxyAuthSession session = uuid != null ? sessions.get(uuid) : null;
+
+        if ("DISCONNECT".equals(action)) {
+            if (session != null) {
+                session.setInConfigDialog(false);
+                session.cancelTasks();
+            }
+            if (uuid != null && activityLogService != null) {
+                activityLogService.markSkipQuitLogout(uuid);
+            }
+            sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.DISCONNECT,
+                    "You chose to disconnect from the server.", 0L);
+            return;
+        }
+
+        if (session == null || submit.username() == null || !session.getUsername().equalsIgnoreCase(submit.username())
+                || session.getAccountType() != AccountType.CRACK || session.isSjbLinked()) {
+            sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.RETRY,
+                    "Authentication session expired. Please reconnect.", 0L);
+            return;
+        }
+        if (session.isAuthenticated()) {
+            sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.SUCCESS,
+                    "Already authenticated.", 0L);
+            return;
+        }
+
+        String clientIp = session.getIp();
+        switch (action) {
+            case "REGISTER" -> processConfigRegister(carrierUuid, session, clientIp, submit, replySink);
+            case "LOGIN" -> processConfigLogin(carrierUuid, session, clientIp, submit, replySink);
+            case "RESET_PASSWORD" -> processConfigResetPassword(carrierUuid, session, clientIp, submit, replySink);
+            default -> sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.RETRY,
+                    "Unknown authentication action.", 0L);
+        }
+    }
+
+    private void processConfigRegister(
+            UUID carrierUuid,
+            ProxyAuthSession session,
+            String clientIp,
+            BridgeConfigRpc.ConfigAuthSubmit submit,
+            Consumer<byte[]> replySink
+    ) {
+        if (session.isRegistered()) {
+            sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.RETRY,
+                    "This account is already registered. Please log in instead.", 0L);
+            return;
+        }
+        if (session.isFlaggedOfficial() && !submit.flag()) {
+            sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.RETRY,
+                    "You must accept the Official Username Notice & ToS checkbox before registering.", 0L);
+            return;
+        }
+        String password = submit.secretInput1() != null ? submit.secretInput1() : "";
+        String confirm = submit.secretInput2() != null ? submit.secretInput2() : "";
+        if (!password.equals(confirm)) {
+            sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.RETRY,
+                    "Password confirmation does not match!", 0L);
+            return;
+        }
+        Optional<String> validationError = AuthService.validateNewPassword(plugin, password, session.getUsername());
+        if (validationError.isPresent()) {
+            sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.RETRY,
+                    validationError.get(), 0L);
+            return;
+        }
+
+        UUID uuid = session.getPlayerUuid();
+        String username = session.getUsername();
+        authRepository.findByUuid(uuid).thenCompose(optExisting -> {
+            if (optExisting.isPresent() && optExisting.get().isRegistered()) {
+                return CompletableFuture.completedFuture(new BridgeConfigRpc.ConfigAuthResult(
+                        submit.requestId(), uuid, BridgeConfigRpc.AuthStatus.RETRY, submit.action(),
+                        "This account is already registered. Please log in instead.", 0L
+                ));
+            }
+            return CompletableFuture.supplyAsync(
+                    () -> BCrypt.hashpw(password, BCrypt.gensalt(10)),
+                    PluginExecutors.safeBcryptExecutor(plugin)
+            ).thenCompose(hash -> {
+                int sessionHours = plugin.getConfig().getInt("settings.cracked.session-duration-hours", 3);
+                long nowMillis = System.currentTimeMillis();
+                Timestamp now = new Timestamp(nowMillis);
+                Timestamp sessionExpiry = new Timestamp(nowMillis + (sessionHours * 3600L * 1000L));
+                boolean existingTos = optExisting.isPresent() && optExisting.get().isTosAccepted();
+                boolean acceptedTosNow = session.isFlaggedOfficial() && submit.flag();
+                AuthPlayer newPlayer = new AuthPlayer(
+                        uuid, username, AccountType.CRACK, hash, false, null,
+                        sessionExpiry, now, now, clientIp, existingTos || acceptedTosNow
+                );
+                return authRepository.saveOrUpdate(newPlayer).thenApply(v -> {
+                    session.setRegistered(true);
+                    session.markAuthenticatedViaConfigDialog();
+                    transferGuardStates.remove(uuid);
+                    if (activityLogService != null) {
+                        if (acceptedTosNow && !existingTos) {
+                            activityLogService.log(ActivityEventType.TOS_ACCEPT, uuid, username, null, null, clientIp, "Via Pre-Join Dialog");
+                        }
+                        activityLogService.log(ActivityEventType.REGISTER, uuid, username, null, null, clientIp, "CRACK (Pre-Join Dialog)");
+                    }
+                    return new BridgeConfigRpc.ConfigAuthResult(
+                            submit.requestId(), uuid, BridgeConfigRpc.AuthStatus.SUCCESS, submit.action(),
+                            "Registration successful.", 0L
+                    );
+                });
+            });
+        }).whenComplete((res, err) -> {
+            if (err != null) {
+                plugin.getLogger().log(Level.SEVERE, "[Bridge] Error during config REGISTER for " + username, err);
+                sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.RETRY,
+                        "Registration failed due to internal error. Please try again.", 0L);
+            } else {
+                sendConfigReply(carrierUuid, replySink, bridgeCodec.encodeConfigAuthResult(res));
+            }
+        });
+    }
+
+    private void processConfigLogin(
+            UUID carrierUuid,
+            ProxyAuthSession session,
+            String clientIp,
+            BridgeConfigRpc.ConfigAuthSubmit submit,
+            Consumer<byte[]> replySink
+    ) {
+        String username = session.getUsername();
+        long remainingLock = passwordLockoutGuard.getRemainingLockoutSeconds(username);
+        if (remainingLock > 0L) {
+            sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.LOCKED,
+                    "Too many incorrect password attempts.", remainingLock);
+            return;
+        }
+        if (!session.isRegistered()) {
+            sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.RETRY,
+                    "This account is not registered yet.", 0L);
+            return;
+        }
+
+        UUID uuid = session.getPlayerUuid();
+        String password = submit.secretInput1() != null ? submit.secretInput1() : "";
+        authRepository.findByUuid(uuid).thenCompose(optExisting -> {
+            if (optExisting.isEmpty() || !optExisting.get().isRegistered() || optExisting.get().getPasswordHash() == null) {
+                return CompletableFuture.completedFuture(new BridgeConfigRpc.ConfigAuthResult(
+                        submit.requestId(), uuid, BridgeConfigRpc.AuthStatus.RETRY, submit.action(),
+                        "Account credentials unavailable. Please contact staff.", 0L
+                ));
+            }
+            String storedHash = optExisting.get().getPasswordHash();
+            return CompletableFuture.supplyAsync(() -> {
+                try {
+                    return BCrypt.checkpw(password, storedHash);
+                } catch (Exception e) {
+                    return false;
+                }
+            }, PluginExecutors.safeBcryptExecutor(plugin)).thenCompose(matches -> {
+                if (!matches) {
+                    int maxAttempts = plugin.getConfig().getInt("settings.cracked.max-failed-attempts", UsernameLockoutGuard.DEFAULT_MAX_ATTEMPTS);
+                    UsernameLockoutGuard.FailureOutcome outcome = passwordLockoutGuard.recordFailure(username, maxAttempts);
+                    if (activityLogService != null) {
+                        activityLogService.log(ActivityEventType.PASSWORD_FAIL_ATTEMPT, uuid, username, null, null, clientIp,
+                                "Pre-Join Dialog attempt " + outcome.attemptsInCycle() + "/" + outcome.maxAttempts());
+                        if (outcome.triggeredKick()) {
+                            activityLogService.markSkipQuitLogout(uuid);
+                            activityLogService.log(ActivityEventType.LOGIN_LOCKOUT, uuid, username, null, null, clientIp,
+                                    "Locked for " + DurationParser.formatDuration(outcome.lockDurationSeconds())
+                                            + " (" + outcome.attemptsInCycle() + " attempts)");
+                        }
+                    }
+                    if (outcome.triggeredKick()) {
+                        return CompletableFuture.completedFuture(new BridgeConfigRpc.ConfigAuthResult(
+                                submit.requestId(), uuid, BridgeConfigRpc.AuthStatus.LOCKED, submit.action(),
+                                "Too many incorrect password attempts.", outcome.lockDurationSeconds()
+                        ));
+                    }
+                    return CompletableFuture.completedFuture(new BridgeConfigRpc.ConfigAuthResult(
+                            submit.requestId(), uuid, BridgeConfigRpc.AuthStatus.RETRY, submit.action(),
+                            "Incorrect password! Attempts: " + outcome.attemptsInCycle() + "/" + outcome.maxAttempts(), 0L
+                    ));
+                }
+
+                passwordLockoutGuard.clearSuccess(username);
+                int sessionHours = plugin.getConfig().getInt("settings.cracked.session-duration-hours", 3);
+                Timestamp sessionExpiry = new Timestamp(System.currentTimeMillis() + (sessionHours * 3600L * 1000L));
+                return authRepository.updateSessionExpiry(uuid, clientIp, sessionExpiry).thenApply(v -> {
+                    session.markAuthenticatedViaConfigDialog();
+                    session.resetFailedAttempts();
+                    transferGuardStates.remove(uuid);
+                    if (activityLogService != null) {
+                        activityLogService.log(ActivityEventType.LOGIN, uuid, username, null, null, clientIp, "CRACK (Pre-Join Dialog)");
+                    }
+                    return new BridgeConfigRpc.ConfigAuthResult(
+                            submit.requestId(), uuid, BridgeConfigRpc.AuthStatus.SUCCESS, submit.action(),
+                            "Login successful.", 0L
+                    );
+                });
+            });
+        }).whenComplete((res, err) -> {
+            if (err != null) {
+                plugin.getLogger().log(Level.SEVERE, "[Bridge] Error during config LOGIN for " + username, err);
+                sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.RETRY,
+                        "Login failed due to internal error. Please try again.", 0L);
+            } else {
+                sendConfigReply(carrierUuid, replySink, bridgeCodec.encodeConfigAuthResult(res));
+            }
+        });
+    }
+
+    private void processConfigResetPassword(
+            UUID carrierUuid,
+            ProxyAuthSession session,
+            String clientIp,
+            BridgeConfigRpc.ConfigAuthSubmit submit,
+            Consumer<byte[]> replySink
+    ) {
+        String username = session.getUsername();
+        if (resetCodeGuard != null) {
+            long lockRemaining = resetCodeGuard.getRemainingLockoutSeconds(username);
+            if (lockRemaining > 0L) {
+                sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.LOCKED,
+                        "Too many invalid password reset code attempts.", lockRemaining);
+                return;
+            }
+        }
+        if (passwordResetRepository == null || resetCodeGuard == null) {
+            sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.RETRY,
+                    "Password reset via code is unavailable on this proxy.", 0L);
+            return;
+        }
+        if (!session.isRegistered()) {
+            sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.RETRY,
+                    "This account is not registered yet.", 0L);
+            return;
+        }
+        String rawCode = submit.secretInput1() != null ? submit.secretInput1().trim() : "";
+        String newPassword = submit.secretInput2() != null ? submit.secretInput2() : "";
+        String repeatPassword = submit.secretInput3() != null ? submit.secretInput3() : "";
+        if (rawCode.isEmpty()) {
+            sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.RETRY,
+                    "Please enter a valid reset code from an administrator.", 0L);
+            return;
+        }
+        if (!newPassword.equals(repeatPassword)) {
+            sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.RETRY,
+                    "Password confirmation does not match!", 0L);
+            return;
+        }
+        Optional<String> validationError = AuthService.validateNewPassword(plugin, newPassword, username);
+        if (validationError.isPresent()) {
+            sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.RETRY,
+                    validationError.get(), 0L);
+            return;
+        }
+
+        UUID uuid = session.getPlayerUuid();
+        passwordResetRepository.consumeValidCode(uuid, rawCode).thenCompose(consumed -> {
+            if (!consumed) {
+                UsernameLockoutGuard.FailureOutcome outcome = resetCodeGuard.recordFailure(username, ResetCodeGuard.MAX_ATTEMPTS_PER_CYCLE);
+                if (activityLogService != null) {
+                    activityLogService.log(ActivityEventType.RESET_CODE_FAIL_ATTEMPT, uuid, username, null, null, clientIp,
+                            "Pre-Join Dialog attempt " + outcome.attemptsInCycle() + "/" + outcome.maxAttempts());
+                    if (outcome.triggeredKick()) {
+                        activityLogService.markSkipQuitLogout(uuid);
+                        activityLogService.log(ActivityEventType.RESET_CODE_LOCKOUT, uuid, username, null, null, clientIp,
+                                "Locked for " + DurationParser.formatDuration(outcome.lockDurationSeconds())
+                                        + " (" + outcome.attemptsInCycle() + " attempts)");
+                    }
+                }
+                if (outcome.triggeredKick()) {
+                    return CompletableFuture.completedFuture(new BridgeConfigRpc.ConfigAuthResult(
+                            submit.requestId(), uuid, BridgeConfigRpc.AuthStatus.LOCKED, submit.action(),
+                            "Too many invalid password reset code attempts.", outcome.lockDurationSeconds()
+                    ));
+                }
+                return CompletableFuture.completedFuture(new BridgeConfigRpc.ConfigAuthResult(
+                        submit.requestId(), uuid, BridgeConfigRpc.AuthStatus.RETRY, submit.action(),
+                        "Invalid or expired reset code! Attempts: " + outcome.attemptsInCycle() + "/" + outcome.maxAttempts(), 0L
+                ));
+            }
+            return CompletableFuture.supplyAsync(
+                    () -> BCrypt.hashpw(newPassword, BCrypt.gensalt(10)),
+                    PluginExecutors.safeBcryptExecutor(plugin)
+            ).thenCompose(hash -> authRepository.updatePassword(uuid, hash)
+                    .thenCompose(v -> authRepository.clearSession(uuid))
+            ).thenApply(v -> {
+                resetCodeGuard.clearSuccess(username);
+                passwordLockoutGuard.clearSuccess(username);
+                if (activityLogService != null) {
+                    activityLogService.log(ActivityEventType.RESET_PASSWORD, uuid, username, null, null, clientIp,
+                            "Password reset via Pre-Join Dialog");
+                }
+                return new BridgeConfigRpc.ConfigAuthResult(
+                        submit.requestId(), uuid, BridgeConfigRpc.AuthStatus.RESET_OK, submit.action(),
+                        "Password updated! Please log in with your new password.", 0L
+                );
+            });
+        }).whenComplete((res, err) -> {
+            if (err != null) {
+                plugin.getLogger().log(Level.SEVERE, "[Bridge] Error during config RESET_PASSWORD for " + username, err);
+                sendConfigAuthResult(carrierUuid, replySink, submit, BridgeConfigRpc.AuthStatus.RETRY,
+                        "Password reset failed due to internal error. Please try again.", 0L);
+            } else {
+                sendConfigReply(carrierUuid, replySink, bridgeCodec.encodeConfigAuthResult(res));
+            }
+        });
+    }
+
     public void handleDisconnect(UUID uuid, String ip, String username) {
         transferGuardStates.remove(uuid);
         ProxyAuthSession removed = sessions.remove(uuid);
         if (removed != null) {
             removed.cancelTasks();
-            if (activityLogService != null && !activityLogService.consumeSkipQuitLogout(uuid)) {
+            if (removed.isAuthenticated() && activityLogService != null && !activityLogService.consumeSkipQuitLogout(uuid)) {
                 activityLogService.log(
                         removed.isSjbLinked() ? ActivityEventType.SJB_LOGOUT : ActivityEventType.LOGOUT,
                         uuid,
@@ -1049,6 +1496,9 @@ public class ProxySessionManager implements AuthSessionGateway {
     }
 
     private void scheduleLimboTimers(PlatformPlayer player, ProxyAuthSession session) {
+        if (session.isInConfigDialog()) {
+            return;
+        }
         UUID uuid = player.getUniqueId();
         int timeoutSeconds = Math.max(10, plugin.getConfig().getInt("settings.cracked.timeout-seconds", 250));
 
@@ -1074,7 +1524,7 @@ public class ProxySessionManager implements AuthSessionGateway {
                 .replace("{timeout}", String.valueOf(timeoutSeconds));
 
         CancellableTask timeoutTask = plugin.runAsyncTimer(() -> {
-            if (!isUnauthenticated(uuid) || !player.isOnline()) {
+            if (!isUnauthenticated(uuid) || !player.isOnline() || session.isInConfigDialog()) {
                 session.cancelTasks();
                 return;
             }

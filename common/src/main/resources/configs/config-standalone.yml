@@ -4,146 +4,167 @@
 # ========================================================
 
 database:
-  # Database type: SQLITE or MYSQL
+  # Database engine storing players, Mojang UUID cache, SJB links, reset codes, and admin audit logs.
+  # Options:
+  # - SQLITE : Embedded zero-config database file inside plugins/MappleAuth/.
+  # - MYSQL  : External MySQL / MariaDB database (recommended for external DB persistence/panels).
   type: SQLITE
 
-  # MySQL connection settings (used when database.type is MYSQL)
-  # Example configuration (for local or remote MySQL):
-  #   host: "localhost"
-  #   port: 3306
-  #   database: "mappledata"
-  #   username: "mappledata_user"
-  #   password: "your_strong_password"
+  # MySQL / MariaDB connection pool settings (used only when database.type is MYSQL).
   mysql:
+    # Database server hostname or IP address (e.g., "localhost").
     host: ""
+    # MySQL server TCP port (default: 3306).
     port: 3306
+    # Database schema name (e.g., "mappledata").
     database: ""
+    # Database username with read/write/DDL privileges.
     username: ""
+    # Database password.
     password: ""
+    # Enable TLS/SSL encryption for the MySQL connection.
     use-ssl: false
     pool:
+      # Maximum concurrent connections kept open in HikariCP.
       maximum-pool-size: 10
+      # Minimum warm idle connections maintained in the pool.
       minimum-idle: 2
+      # Timeout (ms) waiting for a pool connection before fail-closed database lockdown triggers.
       connection-timeout-ms: 10000
+      # Max idle time (ms) before excess connections are closed.
       idle-timeout-ms: 600000
+      # Max lifetime (ms) of any connection before clean rotation.
       max-lifetime-ms: 1800000
 
-  # SQLite settings (used when database.type is SQLITE)
+  # SQLite file configuration (used only when database.type is SQLITE).
   sqlite:
+    # SQLite file path relative to plugins/MappleAuth/.
     file: database.db
 
-  # Admin Activity Log settings (MySQL & SQLite)
+  # Persistent Admin Activity Log configuration & storage protection (MySQL & SQLite).
   activity-log:
+    # Enable recording authentication, SJB, security, and admin events queried via /mauthadmin log.
     enabled: true
+    # Auto-delete audit records older than this many days (0 = disable age-based pruning).
     retention-days: 30
+    # Maximum retained rows across the table; oldest rows are pruned automatically in chunks (default: 150000).
     max-rows: 150000
+    # Batch flush interval (seconds) for asynchronous non-blocking writes.
     batch-flush-seconds: 2
+    # Maximum queued events held in memory under load bursts before shedding excess events.
     max-queue-size: 2000
 
 settings:
-  # Debug mode: When true, internal debug logs (START packet injection, encryption negotiation, etc.) are shown.
-  # When false, only important notices, bridge status, and security warnings are logged.
+  # Debug logging: When true, prints detailed internal traces (encryption negotiation, Limbo hooks, dialog RPC).
+  # Sensitive values (passwords, reset codes, DB passwords) are never printed.
   debug: false
 
-  # Asynchronous GitHub Releases update checker (checks at startup & notifies OP / mappleauth.admin.updatenotify)
+  # Asynchronous GitHub Releases update checker (checks at startup and informs online admins).
   update-checker:
+    # Enable release version checks against GitHub Releases.
     enabled: true
+    # Send an update notice in chat to players holding OP or mappleauth.admin.updatenotify.
     notify-admins: true
+    # Minimum hours between background update checks.
     check-interval-hours: 6
 
-  # How many hours Mojang API lookup results are stored in the local database (L2 Cache)
+  # Hours Mojang profile & UUID verification results stay cached in SQL to prevent Mojang HTTP rate-limits.
   mojang-cache-hours: 24
 
-  # How long the authentication title is displayed when joining (in seconds)
+  # Display duration (seconds) for join and post-auth Title messages.
   title-duration-seconds: 5
 
-  # Tab List head icons on online-mode=false Paper servers (1.21+/26.x+):
-  # - OFFICIAL_ONLY : Show Tab List heads for Mojang-verified Official accounts only.
-  # - ALL           : Show Tab List head slots for all players (Official, Cracked, Bedrock).
-  # - DISABLED      : Leave Paper's default onlineMode=false behavior untouched.
+  # Controls Tab List head skin icons on offline-mode Paper servers (1.21+/26.x+):
+  # - OFFICIAL_ONLY : Show Tab List heads for Mojang-verified Official accounts only (recommended).
+  # - ALL           : Force onlineMode Tab List head slots for all accounts (Official, Cracked, Bedrock).
+  # - DISABLED      : Keep Paper's default onlineMode=false Tab List behavior untouched.
   tab-heads-mode: OFFICIAL_ONLY
 
   # ========================================================
   # Bedrock & Floodgate Settings
   # ========================================================
   bedrock:
-    # Default Bedrock username prefix from Floodgate (example: .Steve)
+    # Floodgate Bedrock username prefix configured in Floodgate/Geyser (default: ".").
     prefix: "."
 
     # SJB (Synchronization Java-Bedrock) linking mode:
-    # - OFFICIAL : Only Official (Microsoft) Java accounts can link with Bedrock.
-    #              (Secure and verified ownership).
-    # - BOTH     : Both Official and Cracked Java accounts can link.
-    #              (Skips extra database checks for lower I/O overhead).
+    # - OFFICIAL : Only Official (Mojang/Microsoft) Java accounts may link with Bedrock (strongest ownership lock).
+    # - BOTH     : Both Official and Cracked Java accounts may link. If an Official owner later logs in with a
+    #              conflicting Cracked username, the stale Cracked link is revoked automatically after verification.
     sjb-mode: OFFICIAL
 
   # ========================================================
   # Alt Account Detection Settings
   # ========================================================
   alts:
-    # Enable alt account tracking and detection
+    # Track IP-to-account relationships across joins.
     enabled: true
 
-    # Strict Mode: When true, registrations or logins exceeding the limits below are kicked.
-    # When false (Audit Mode), the system only logs and notifies staff.
+    # Policy when per-IP account caps are exceeded:
+    # - true  : Block/kick connections over the limit (Strict Mode).
+    # - false : Allow join, store audit data, and warn staff only (Audit Mode).
     strict-mode: false
 
-    # Maximum registered accounts allowed per IP address (0 = unlimited)
+    # Maximum distinct registered accounts allowed per IP address (0 = unlimited).
     max-accounts-per-ip: 3
 
-    # Maximum simultaneous online accounts allowed per IP address (0 = unlimited)
+    # Maximum simultaneous online accounts allowed from a single IP (0 = unlimited).
     max-concurrent-per-ip: 2
 
-    # Notify staff with mappleauth.admin.notify when a player joins with alt accounts
+    # Alert online staff (mappleauth.admin.notify) when a player shares an IP with multiple accounts.
     alert-staff-on-join: true
 
-    # Minimum number of associated alts on an IP required to trigger a staff alert
+    # Minimum alt count required on an IP before notifying staff.
     alert-threshold: 2
 
-    # Exempt Official (Microsoft) accounts from per-IP registration limits
+    # Exempt Mojang-verified Official accounts from max-accounts-per-ip enforcement.
     exempt-official-accounts: true
 
-    # Kick message when the concurrent IP limit is exceeded (only when strict-mode: true)
+    # Kick message shown when max-concurrent-per-ip is hit under strict-mode: true ({limit} = limit).
     concurrent-kick-message: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><red>Maximum simultaneous accounts limit reached from your network ({limit} max).</red>"
 
-    # Kick message when the registered accounts per-IP limit is exceeded (only when strict-mode: true)
+    # Kick message shown when max-accounts-per-ip is hit under strict-mode: true ({limit} = limit).
     limit-kick-message: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><red>Maximum registered accounts limit reached from your IP ({limit} max).</red>"
 
   # ========================================================
   # Cracked (Offline) Authentication Settings
   # ========================================================
   cracked:
-    # Authentication UI mode on Standalone Paper 1.21.6+:
-    # - DIALOG : Hold Java 1.21.6+ clients in pre-join Configuration Dialog (Bedrock/older clients fallback to LIMBO)
-    # - LIMBO  : Spawn into Virtual Limbo and authenticate via /login or /register commands
+    # Authentication UI mode for Cracked Java clients on Standalone Paper 1.21.6+:
+    # - DIALOG : Hold Java 1.21.6+ clients in a Pre-Join Configuration Dialog (Register/Login/Forgot Password).
+    #            Older clients (< 1.21.6), Bedrock/SJB, or any dialog rendering error safely fall back to LIMBO.
+    # - LIMBO  : Skip Pre-Join Dialog and hold unauthenticated Cracked players in Play-phase Virtual Limbo.
     auth-ui-mode: DIALOG
 
-    # Maximum time (seconds) a client can spend inside the pre-join Configuration Dialog before disconnect
+    # Maximum seconds a player can remain inside the Pre-Join Configuration Dialog before timeout disconnect (min 15s).
     dialog-timeout-seconds: 120
 
-    # Anti-bot connection limits for simultaneous pre-join Configuration Dialog sessions
+    # Global maximum simultaneous Pre-Join Dialog sessions permitted (protects against connection-holding bots).
     max-pending-config-global: 60
+
+    # Maximum simultaneous Pre-Join Dialog sessions allowed per single IP address.
     max-pending-config-per-ip: 2
 
-    # Auto-login session duration in hours for the exact same IP
+    # Hours an authenticated Cracked IP session remains valid for auto-login on reconnect (0 = require login every join).
     session-duration-hours: 3
 
-    # Maximum failed password attempts before per-username progressive lockout (15s -> 20s -> 30s -> 1m -> 5m -> 10m max)
+    # Failed password attempts before triggering progressive per-username lockout (15s -> 20s -> 30s -> 1m -> 5m -> 10m).
     max-failed-attempts: 5
 
-    # Maximum time (seconds) a player can stay in Limbo before being kicked
+    # Maximum seconds a player may remain unauthenticated inside Play-phase Virtual Limbo before timeout kick.
     timeout-seconds: 250
 
-    # Visually hide player inventory/hotbar while unauthenticated in Limbo (packet-level, zero item loss)
+    # Visually mask inventory/hotbar slots at the packet level while in Limbo (requires ProtocolLib; zero item loss).
     hide-inventory: true
 
-    # Extra commands allowed while unauthenticated in Limbo (in addition to /login, /register, /mauth, /help)
+    # Extra command names (without leading "/") permitted while unauthenticated in Limbo
+    # alongside built-ins (/login, /register, /resetpassword, /mauth, /help).
     allowed-commands: []
 
-    # Reject passwords matching the player's username on /register or /changepassword
+    # Reject passwords identical to the player's username on /register, /changepassword, and /resetpassword.
     block-username-as-password: true
 
-    # Common/weak passwords blocked on /register or /changepassword (case-insensitive)
+    # Case-insensitive list of common/weak passwords forbidden on register, changepassword, and resetpassword.
     blocked-passwords:
       - "123456"
       - "1234567"
@@ -178,37 +199,46 @@ settings:
       - "sandi123"
 
   security:
-    # Pre-login connection rate limiter before DB / Mojang API queries (anti-bot flood protection)
+    # Pre-Login flood protection executed before Mojang HTTP lookups or database queries.
     rate-limit:
+      # Enable sliding-window Pre-Login rate limiting.
       enabled: true
+      # Max incoming login handshakes accepted per IP inside per-ip-window-seconds.
       max-per-ip-per-window: 8
+      # Window duration (seconds) for the per-IP Pre-Login counter.
       per-ip-window-seconds: 10
+      # Global incoming handshake cap per second across the entire server.
       max-global-per-second: 120
 
-    # Circuit breaker when api.mojang.com / fallback encounters consecutive errors or HTTP 429
+    # Circuit breaker preventing Mojang API outages/HTTP 429 limits from blocking login threads.
     mojang-circuit-breaker:
+      # Consecutive failures before tripping the circuit open temporarily.
       failure-threshold: 5
+      # Cooldown (seconds) before allowing a probe request to Mojang API again.
       cooldown-seconds: 30
 
   # ========================================================
   # Policy for Cracked Players Using Official Mojang Usernames
   # ========================================================
-  # allow-cracked-on-official-name:
-  #   - true  : Cracked players are allowed to join as CRACKED (Offline Mode).
-  #             If enable-tos-dialog is enabled, they are shown a ToS data-risk dialog.
-  #   - false : Cracked launchers using an Official username are immediately kicked (Strict Mode).
+  # Controls Cracked launchers connecting with a username owned by a Mojang Official account:
+  # - true  : Allow as Cracked (unregistered players must acknowledge the ToS data-loss warning).
+  # - false : Reject Cracked clients using Official usernames immediately (Strict Mode).
   allow-cracked-on-official-name: true
 
-  # Show Paper Dialog API ToS agreement popup for cracked players using an official username
+  # Show Paper Dialog API ToS data-risk acceptance prompt for unregistered Cracked players using an Official username.
   enable-tos-dialog: true
 
-  # Kick message if a cracked launcher attempts to join an account that is locked as Official
+  # Kick message shown to Cracked launchers blocked by Strict Mode or an Official-locked account ({player} = username).
   official-spoof-kick-message: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><gray>The account <b><yellow>{player}</yellow></b> is verified as an <gold><b>Official Account</b></gold>.</gray><newline><white>Please use the official Minecraft launcher to log in.</white>"
 
 messages:
+  # Displayed when fail-closed database lockdown rejects logins safely.
   service-unavailable: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><gray>The authentication service is temporarily unavailable.</gray><newline><white>Please wait a moment and try reconnecting.</white>"
+  # Displayed when the Pre-Login rate-limiter throttles excessive connection attempts.
   connection-throttled: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><yellow>Connection throttled.</yellow><newline><gray>Please wait a few moments before reconnecting.</gray>"
+  # Kick message displayed when a player explicitly ends their session with /logout.
   logout-kick: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><green>You have successfully logged out from the server.</green><newline><gray>Your auto-login session has been terminated.<newline><white>Please reconnect to log in again.</white>"
+  # Timeout kick template shown in Pre-Join Dialog and Limbo timeouts ({timeout} = timeout seconds).
   timeout-kick: "<gradient:#f5af19:#e17055><b>MappleAuth Security</b></gradient><newline><newline><gray>Authentication timed out ({timeout} seconds).</gray><newline><white>Please reconnect and log in promptly.</white>"
 
   title:
@@ -222,10 +252,17 @@ messages:
       main: "<gradient:#f5af19:#e17055><bold>AUTHENTICATED</bold></gradient>"
       sub: "<gray>Status: <yellow><bold>CRACK</bold></yellow></gray>"
 
+  # Appearance and copy customization for Paper Native Dialog API popups (MC 1.21.6+).
   dialog:
+    # Dialog panel width in pixels.
     width: 340
+    # Primary button width in pixels.
     button-width: 290
+    # Dialog title header (MiniMessage supported).
     title: "<gradient:#f5af19:#e17055><b>MAPPLEAUTH</b></gradient> <dark_gray>•</dark_gray> <gold><b>Official Username Notice</b></gold>"
+    # Risk acknowledgement checkbox label displayed to unregistered Cracked accounts using Official names.
     checkbox: "<gold>I understand & accept the risk of data loss if claimed by the official account owner.</gold>"
+    # Submit button label for standalone Limbo ToS confirmation dialogs.
     proceed-button: "<gradient:#f5af19:#e17055><b>✔ I Understand & Proceed</b></gradient>"
+    # Disconnect button label inside dialogs.
     disconnect-button: "<red><b>✕ Disconnect from Server</b></red>"
